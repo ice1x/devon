@@ -1,5 +1,7 @@
 //! Nodes, hashes, types and type checks. No storage and no drevo here.
 
+mod bytes;
 mod node;
 
+pub use bytes::{DecodeError, VERSION};
 pub use node::{Hash, Kind, Node};

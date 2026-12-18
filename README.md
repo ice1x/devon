@@ -93,7 +93,7 @@ Core
 
 - [x] 00001 - Cargo workspace: `devon-core`, `devon-store`, `devon-eval`, `devon-cli`; CI runs test, clippy, fmt
 - [x] 00002 - Node type: kind, inputs, data
-- [ ] 00003 - Canonical bytes of a node, with a format version
+- [x] 00003 - Canonical bytes of a node, with a format version
 - [ ] 00004 - BLAKE3 hash of a node; same content gives the same hash
 
 Storage
