@@ -1,0 +1,436 @@
+//! Every point of "PoC is done when" in README.md, checked with the
+//! real `devon` tool and a drevo store on disk.
+
+use std::process::Command;
+
+const DEVON: &str = env!("CARGO_BIN_EXE_devon");
+
+/// A new empty folder for one test.
+fn store(test: &str) -> String {
+    let folder = std::env::temp_dir().join(format!("devon-{test}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&folder);
+    folder.join("db").to_str().unwrap().to_owned()
+}
+
+/// Run a program and give what it printed.
+fn output(command: &mut Command) -> String {
+    let output = command.output().unwrap();
+    let error = String::from_utf8_lossy(&output.stderr);
+    assert!(output.status.success(), "{error}");
+    String::from_utf8(output.stdout).unwrap()
+}
+
+/// Run a script from the top folder.
+fn script(name: &str, store: &str) -> String {
+    let script = format!("{}/../../{name}", env!("CARGO_MANIFEST_DIR"));
+    let mut shell = Command::new("sh");
+    output(
+        shell
+            .arg(script)
+            .env("DEVON", DEVON)
+            .env("DEVON_STORE", store),
+    )
+}
+
+fn demo(store: &str) -> String {
+    script("demo.sh", store)
+}
+
+fn devon(store: &str, args: &[&str]) -> String {
+    output(Command::new(DEVON).args(["--store", store]).args(args))
+}
+
+/// Run `devon`, which must fail, and give the error text.
+fn fail(store: &str, args: &[&str]) -> String {
+    let output = Command::new(DEVON)
+        .args(["--store", store])
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(!output.status.success(), "{args:?} must fail");
+    assert!(output.stdout.is_empty(), "{args:?} must print nothing");
+    String::from_utf8(output.stderr).unwrap().trim().to_owned()
+}
+
+/// Save a node and give its short hash.
+fn node(store: &str, json: &str) -> String {
+    devon(store, &["add-node", json]).trim().to_owned()
+}
+
+fn int(store: &str, value: i64) -> String {
+    node(store, &format!(r#"{{"kind": "Int", "value": {value}}}"#))
+}
+
+fn with_inputs(kind: &str, inputs: &[&str]) -> String {
+    format!(
+        r#"{{"kind": "{kind}", "inputs": ["{}"]}}"#,
+        inputs.join(r#"", ""#)
+    )
+}
+
+/// The first word of every line: the hashes, without the names.
+fn hashes(lines: &str) -> Vec<&str> {
+    lines
+        .lines()
+        .map(|line| line.split_whitespace().next().unwrap())
+        .collect()
+}
+
+#[test]
+fn the_same_node_saved_twice_has_one_hash_and_is_stored_once() {
+    let store = store("twice");
+    let first = int(&store, 5);
+    assert_eq!(devon(&store, &["reindex"]), "1 nodes\n");
+    assert_eq!(node(&store, r#"{"value": 5, "kind": "Int"}"#), first);
+    assert_eq!(devon(&store, &["reindex"]), "1 nodes\n");
+}
+
+#[test]
+fn a_node_that_breaks_its_typing_rule_is_rejected() {
+    let store = store("typing");
+    let five = int(&store, 5);
+    let flag = node(&store, &with_inputs("Less", &[&five, &five]));
+    let cases = [
+        (
+            with_inputs("Add", &[&five, &flag]),
+            "error: Add #",
+            ": input 1 must be Int, but it is Bool",
+        ),
+        (
+            with_inputs("Mul", &[&five]),
+            "error: Mul #",
+            ": needs 2 inputs, but has 1",
+        ),
+        (
+            with_inputs("If", &[&five, &five, &five]),
+            "error: If #",
+            ": input 0 must be Bool, but it is Int",
+        ),
+        (
+            with_inputs("If", &[&flag, &five, &flag]),
+            "error: If #",
+            ": input 2 must be Int, but it is Bool",
+        ),
+    ];
+    for (json, start, end) in cases {
+        let text = fail(&store, &["add-node", &json]);
+        assert!(text.starts_with(start) && text.ends_with(end), "{text}");
+    }
+    assert_eq!(
+        devon(&store, &["reindex"]),
+        "2 nodes\n",
+        "nothing bad is stored"
+    );
+}
+
+#[test]
+fn a_wrong_function_or_call_is_rejected() {
+    let store = store("function");
+    demo(&store);
+    let five = int(&store, 5);
+    let flag = node(&store, &with_inputs("Less", &[&five, &five]));
+    let signature = node(
+        &store,
+        r#"{"kind": "Signature", "params": ["Int"], "result": "Int"}"#,
+    );
+    let bool_param = node(
+        &store,
+        r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Bool"}"#,
+    );
+    let second = node(
+        &store,
+        r#"{"kind": "Param", "depth": 0, "index": 1, "type": "Int"}"#,
+    );
+    // A body of type Int that reads parameter 0 as Bool.
+    let pick = node(&store, &with_inputs("If", &[&bool_param, &five, &five]));
+    let cases = [
+        // The body does not match the signature.
+        (
+            with_inputs("Fn", &[&signature, &flag]),
+            "error: Fn #",
+            ": input 1 must be Int, but it is Bool",
+        ),
+        (
+            with_inputs("Fn", &[&signature, &pick]),
+            "error: Fn #",
+            ": parameter 0 is used as Bool, but the signature says Int",
+        ),
+        (
+            with_inputs("Fn", &[&signature, &second]),
+            "error: Fn #",
+            ": the signature has no parameter 1",
+        ),
+        (
+            with_inputs("Fn", &[&five, &five]),
+            "error: Fn #",
+            ": input 0 must be a signature node",
+        ),
+        // The arguments do not match the function.
+        (
+            with_inputs("Call", &["max", &five, &flag]),
+            "error: Call #",
+            ": input 2 must be Int, but it is Bool",
+        ),
+        (
+            with_inputs("Call", &["max", &five]),
+            "error: Call #",
+            ": needs 3 inputs, but has 2",
+        ),
+        (
+            with_inputs("Call", &[&five, &five]),
+            "error: Call #",
+            ": input 0 must be a function, but it is Int",
+        ),
+    ];
+    for (json, start, end) in cases {
+        let text = fail(&store, &["add-node", &json]);
+        assert!(text.starts_with(start) && text.ends_with(end), "{text}");
+    }
+}
+
+#[test]
+fn a_parameter_outside_every_function_is_rejected() {
+    let store = store("unbound");
+    // A piece of a body can be stored, but it is not a program.
+    let param = node(
+        &store,
+        r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Int"}"#,
+    );
+    let far = node(
+        &store,
+        r#"{"kind": "Param", "depth": 1, "index": 0, "type": "Int"}"#,
+    );
+    let signature = node(
+        &store,
+        r#"{"kind": "Signature", "params": [], "result": "Int"}"#,
+    );
+    let function = node(&store, &with_inputs("Fn", &[&signature, &far]));
+    for (hash, place) in [(&param, "(0, 0)"), (&function, "(0, 0)")] {
+        for command in ["check", "run"] {
+            let text = fail(&store, &[command, hash]);
+            let end = format!(": parameter {place} is outside every Fn");
+            assert!(
+                text.starts_with("error: ") && text.ends_with(&end),
+                "{text}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_rename_changes_no_hash() {
+    let store = store("rename");
+    demo(&store);
+    let before = devon(&store, &["deps", "max", "--depth", "9"]);
+    let max = hashes(&before)[0].to_owned();
+    devon(
+        &store,
+        &["name", "biggest", "max", "--params", "left,right"],
+    );
+    devon(&store, &["name", "max", &max, "--params", "x,y"]);
+    let after = devon(&store, &["deps", "biggest", "--depth", "9"]);
+    assert_eq!(hashes(&after), hashes(&before));
+    assert_eq!(
+        after.lines().next().unwrap(),
+        format!("{max} Fn = biggest(left, right) = max(x, y)")
+    );
+    assert_eq!(devon(&store, &["run", "biggest", "2", "9"]), "9\n");
+}
+
+/// Save `(2 + 3) * (2 + 3)` and `2 + 2`. Gives 2, 3, the sum, the product, the double.
+fn square(store: &str) -> [String; 5] {
+    let (two, three) = (int(store, 2), int(store, 3));
+    let sum = node(store, &with_inputs("Add", &[&two, &three]));
+    let product = node(store, &with_inputs("Mul", &[&sum, &sum]));
+    let double = node(store, &with_inputs("Add", &[&two, &two]));
+    [two, three, sum, product, double]
+}
+
+#[test]
+fn deps_with_depth_1_prints_only_the_node_and_its_direct_inputs() {
+    let store = store("deps");
+    let [_, _, sum, product, _] = square(&store);
+    let want = format!("{product} Mul\n  {sum} Add\n  {sum} Add\n");
+    assert_eq!(devon(&store, &["deps", &product, "--depth", "1"]), want);
+}
+
+#[test]
+fn dependents_lists_every_node_that_uses_a_hash() {
+    let store = store("dependents");
+    let [two, three, sum, product, double] = square(&store);
+    let mut users = [format!("{sum} Add"), format!("{double} Add")];
+    users.sort();
+    assert_eq!(
+        devon(&store, &["dependents", &two]),
+        users.join("\n") + "\n"
+    );
+    assert_eq!(
+        devon(&store, &["dependents", &three]),
+        format!("{sum} Add\n")
+    );
+    assert_eq!(
+        devon(&store, &["dependents", &sum]),
+        format!("{product} Mul\n")
+    );
+    assert_eq!(devon(&store, &["dependents", &product]), "\n");
+}
+
+#[test]
+fn reindex_gives_the_same_answers() {
+    let store = store("reindex");
+    demo(&store);
+    let all = square(&store);
+    let ask = || {
+        let mut answers = vec![devon(&store, &["deps", "factorial", "--depth", "9"])];
+        for hash in &all {
+            answers.push(devon(&store, &["deps", hash, "--depth", "9"]));
+            answers.push(devon(&store, &["dependents", hash]));
+        }
+        answers
+    };
+    let before = ask();
+    assert!(devon(&store, &["reindex"]).ends_with(" nodes\n"));
+    assert_eq!(ask(), before);
+}
+
+#[test]
+fn a_hash_prefix_that_is_not_unique_is_a_clear_error() {
+    let store = store("prefix");
+    // 17 hashes and 16 first characters: two hashes start the same.
+    let all: Vec<_> = (0..17).map(|n| int(&store, n)).collect();
+    let shared = |hash: &&String| all.iter().filter(|other| other[..1] == hash[..1]).count() > 1;
+    let start = &all.iter().find(shared).unwrap()[..1];
+    let text = fail(&store, &["show", start]);
+    assert!(
+        text.starts_with(&format!(r#"error: "{start}" is the start of "#)),
+        "{text}"
+    );
+    assert!(text.ends_with("give more characters"), "{text}");
+    // A longer start works.
+    assert!(devon(&store, &["show", &all[0]]).contains(r#""value":0"#));
+}
+
+#[test]
+fn data_survives_a_restart() {
+    let store = store("restart");
+    // Every call of the tool is a new process that opens the store again.
+    let [_, _, _, product, _] = square(&store);
+    devon(&store, &["name", "square", &product]);
+    assert_eq!(devon(&store, &["run", "square"]), "25\n");
+    assert_eq!(
+        hashes(&devon(&store, &["deps", "square", "--depth", "2"])).len(),
+        5
+    );
+}
+
+/// The lines of one part of a Cargo.toml file.
+fn part(manifest: &str, title: &str) -> String {
+    let lines = manifest.lines().skip_while(|line| *line != title).skip(1);
+    lines.take_while(|line| !line.starts_with('[')).collect()
+}
+
+#[test]
+fn the_core_and_the_interpreter_do_not_need_drevo() {
+    let folder = concat!(env!("CARGO_MANIFEST_DIR"), "/..");
+    let read = |name: &str| std::fs::read_to_string(format!("{folder}/{name}/Cargo.toml")).unwrap();
+    // The core needs no store at all. The interpreter uses a store only
+    // in its tests, and those tests use the in-memory one.
+    for name in ["devon-core", "devon-eval"] {
+        let needs = part(&read(name), "[dependencies]");
+        assert!(
+            !needs.contains("drevo") && !needs.contains("devon-store"),
+            "{name}: {needs}"
+        );
+    }
+    assert!(part(&read("devon-store"), "[dependencies]").contains("drevo"));
+    for file in [
+        "devon-core/src/check.rs",
+        "devon-eval/src/lib.rs",
+        "devon-store/src/memory.rs",
+    ] {
+        let code = std::fs::read_to_string(format!("{folder}/{file}")).unwrap();
+        assert!(
+            !code.contains("Drevo"),
+            "{file} must not use the drevo store"
+        );
+    }
+}
+
+#[test]
+fn the_demo_programs_give_correct_results() {
+    let store = store("demo");
+    let text = demo(&store);
+    let results: Vec<_> = text.lines().filter(|line| line.contains(" = ")).collect();
+    let want = [
+        "five = 5",
+        "add(2, 3) = 5",
+        "max(7, 4) = 7",
+        "factorial(5) = 120",
+        "sum_to(100) = 5050",
+    ];
+    assert_eq!(results, want, "{text}");
+
+    // Every call was a new process, so the data is on disk.
+    assert_eq!(devon(&store, &["run", "max", "-1", "-9"]), "-1\n");
+    assert_eq!(devon(&store, &["run", "factorial", "0"]), "1\n");
+    assert_eq!(
+        devon(&store, &["run", "factorial", "20"]),
+        "2432902008176640000\n"
+    );
+    assert_eq!(devon(&store, &["run", "sum_to", "0"]), "0\n");
+    assert_eq!(devon(&store, &["check", "factorial"]), "Fn(Int) -> Int\n");
+
+    // The demo again makes nothing new: same output, same nodes.
+    let nodes = devon(&store, &["deps", "factorial", "--depth", "9"]);
+    assert_eq!(demo(&store), text);
+    assert_eq!(devon(&store, &["deps", "factorial", "--depth", "9"]), nodes);
+}
+
+#[test]
+fn a_changed_function_gets_a_new_hash_and_the_old_one_still_runs() {
+    let store = store("demo-change");
+    demo(&store);
+    let old = devon(&store, &["deps", "factorial", "--depth", "1"]);
+    let text = script("demo-change.sh", &store);
+    let new = devon(&store, &["deps", "factorial", "--depth", "1"]);
+
+    let (old, new): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
+    let hash = |line: &str| line.trim().split(' ').next().unwrap().to_owned();
+    let (old_fn, new_fn) = (hash(old[0]), hash(new[0]));
+    assert_ne!(old_fn, new_fn, "a new body gives a new Fn hash");
+    assert_eq!(old[1], new[1], "the signature is the same node");
+    assert_ne!(old[2], new[2]);
+    assert_eq!(
+        new[0],
+        format!("{new_fn} Fn = factorial(n)"),
+        "the name moved"
+    );
+
+    let call = hash(&devon(&store, &["deps", "six", "--depth", "0"]));
+    let mut named = [
+        format!("{old_fn} Fn = factorial(n)"),
+        format!("{call} Call = six"),
+    ];
+    named.sort();
+    let want = [
+        "Preview of the change:",
+        "2 nodes and 2 names would change",
+        &named[0],
+        &named[1],
+        &format!("factorial -> {new_fn}"),
+        &format!("old = {old_fn}"),
+        &format!("new = {new_fn}"),
+        "new factorial(5) = 120",
+        "old factorial(5) = 120",
+        "six = 6",
+        "Still using the old function:",
+        &format!("{call} Call = six"),
+    ];
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines[lines.len() - want.len()..], want, "{text}");
+
+    // The old function is still in the store, without a name.
+    assert_eq!(devon(&store, &["run", &old_fn, "6"]), "720\n");
+    let line = devon(&store, &["deps", &old_fn, "--depth", "0"]);
+    assert_eq!(line, format!("{old_fn} Fn\n"));
+}
