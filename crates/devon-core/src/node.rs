@@ -1,8 +1,6 @@
 //! A node of the program graph.
 
-/// The name of a node: the hash of its content.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Debug)]
-pub struct Hash(pub [u8; 32]);
+use crate::Hash;
 
 /// What a node does. A kind carries its own data, so data never
 /// mismatches the kind.

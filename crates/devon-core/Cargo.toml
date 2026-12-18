@@ -11,3 +11,6 @@ workspace = true
 
 [dev-dependencies]
 proptest = "1.12.0"
+
+[dependencies]
+blake3 = "1.8.9"
