@@ -153,6 +153,18 @@ impl<'a> Checker<'a> {
         };
         let checked = match &node.kind {
             Kind::Fn => self.function(hash, &node.inputs)?,
+            // An external node has the type of its signature and no body.
+            Kind::External(_) => {
+                let &[signature] = &node.inputs[..] else {
+                    let (want, got) = (1, node.inputs.len());
+                    return Err(fail(Problem::Inputs { want, got }));
+                };
+                let Kind::Signature(signature) = self.node(signature)?.kind else {
+                    return Err(fail(Problem::NotSignature));
+                };
+                let (ty, free) = (Type::Fn(Box::new(signature)), Free::new());
+                Checked { ty, free }
+            }
             kind => {
                 let mut free = Free::new();
                 if let Kind::Param { depth, index, ty } = kind {
@@ -303,7 +315,7 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
             expect(inputs, &[Int, value.clone(), body]).and(Ok(value))
         }
         Kind::Signature(_) => expect(inputs, &[]).and(Err(Problem::NotValue)),
-        Kind::Fn => unreachable!("Fn has its own rule in the checker"),
+        Kind::Fn | Kind::External(_) => unreachable!("it has its own rule in the checker"),
     }
 }
 
@@ -657,6 +669,50 @@ mod tests {
         assert_eq!(g.problem(bad), Problem::Inputs { want: 3, got: 2 });
         let bad = g.add(Kind::Match, &[int, on_int, flag]);
         assert_eq!(g.problem(bad), Problem::NoRule { got: Int });
+    }
+
+    #[test]
+    fn an_external_node_has_the_type_of_its_signature() {
+        use crate::External;
+        let g = Graph::default();
+        let external = |symbol: &str| {
+            let (package, version) = ("http".to_string(), "1.2".to_string());
+            let (symbol, lock) = (symbol.to_string(), [7; 32]);
+            Kind::External(Box::new(External {
+                package,
+                version,
+                symbol,
+                lock,
+            }))
+        };
+        let params = vec![Type::Text];
+        let signature = g.add(
+            Kind::Signature(Signature {
+                params,
+                result: Int,
+            }),
+            &[],
+        );
+        let get = g.add(external("get"), &[signature]);
+        assert_eq!(g.check(get), Ok(Type::function([Type::Text], Int)));
+        // The same signature and another thing: another node.
+        assert_ne!(g.add(external("post"), &[signature]), get);
+        // It is called like any function.
+        let url = g.add(Kind::Text("https://example.com".into()), &[]);
+        assert_eq!(g.check(g.add(Kind::Call, &[get, url])), Ok(Int));
+        let wrong = Problem::Input {
+            index: 1,
+            want: Type::Text,
+            got: Int,
+        };
+        assert_eq!(g.problem(g.add(Kind::Call, &[get, g.int(1)])), wrong);
+
+        assert_eq!(
+            g.problem(g.add(external("get"), &[url])),
+            Problem::NotSignature
+        );
+        let none = Problem::Inputs { want: 1, got: 0 };
+        assert_eq!(g.problem(g.add(external("get"), &[])), none);
     }
 
     #[test]

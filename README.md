@@ -91,6 +91,19 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - `Match` runs only the branch of the case that happened.
 - Not here yet: subtraction, division, date arithmetic, text functions. Add them as new kinds when a program needs them.
 
+### External nodes
+
+A library thing we use, like an HTTP call, is one `External` node. It is not broken into smaller nodes.
+
+- Input: its signature node. Data: `package`, `version`, `symbol` (the name of the thing in the package) and `lock` (the hash of the lock file).
+- It has no body. Its type is its signature, so it is called like any function.
+- All of the data is in the hash. A new library version, or a new lock file, gives a new node; `replace` shows what uses the old one.
+- The interpreter cannot run it alone: "an external node needs a binding to run".
+
+```json
+{"kind": "External", "package": "requests", "version": "2.32.3", "symbol": "get", "lock": "<64 hex>", "inputs": ["<signature>"]}
+```
+
 ### Storage
 
 Three roles. Each is a Rust trait with an in-memory version (for tests) and a drevo version (on disk).
@@ -252,7 +265,7 @@ Text syntax, visual editor, strings, lists, records, I/O, recursion, speed work,
 Do not start before the PoC is done.
 
 - [x] 00031 - Business types: `Decimal`, `Money` (amount, currency, rounding), `Date` and `DateTime` (time zone always given), `Duration`, `Option<T>`, `Result<T, E>`, `Text` (UTF-8)
-- [ ] 00032 - External nodes: one node per library thing we use (for example `HttpRequest`); no body; hash = signature + package name + version + lock file hash
+- [x] 00032 - External nodes: one node per library thing we use (for example `HttpRequest`); no body; hash = signature + package name + version + lock file hash
 - [ ] 00033 - Bindings: data that connects an external node to a real function in a target language; one generic binding runtime per language
 - [ ] 00034 - Web flow with one framework: request -> typed input -> pure handler node -> response; route table in the graph
 - [ ] 00035 - Compiled mode: generate Rust from the graph; cache compiled nodes by hash; same results as the interpreter

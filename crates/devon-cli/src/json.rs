@@ -12,10 +12,13 @@
 //! `{"kind": "None", "type": "Int"}`, `{"kind": "Ok", "error": "Text", ...}`,
 //! `{"kind": "Err", "ok": "Int", ...}`
 //!
+//! `{"kind": "External", "package": "requests", "version": "2.32.3",
+//! "symbol": "get", "lock": "<64 hex>", "inputs": ["<signature>"]}`
+//!
 //! A type is a name like `"Int"`, or `{"params": [...], "result": ...}`
 //! for a function, `{"option": ...}`, or `{"ok": ..., "error": ...}`.
 
-use devon_core::{Hash, Kind, Node, Signature, Type};
+use devon_core::{External, Hash, Kind, Node, Signature, Type};
 use devon_store::Result;
 use serde_json::{Value, json};
 
@@ -50,6 +53,15 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
                 .ok_or("Round needs \"places\" from 0 to 255")?,
             mode: text(json, "mode")?.parse()?,
         },
+        "External" => Kind::External(Box::new(External {
+            package: text(json, "package")?.into(),
+            version: text(json, "version")?.into(),
+            symbol: text(json, "symbol")?.into(),
+            lock: text(json, "lock")?
+                .parse::<Hash>()
+                .map_err(|_| "\"lock\" is the hash of the lock file: 64 hex characters")?
+                .0,
+        })),
         "None" => Kind::None(to_type(&json["type"])?),
         "Ok" => Kind::Ok(to_type(&json["error"])?),
         "Err" => Kind::Err(to_type(&json["ok"])?),
@@ -137,6 +149,12 @@ pub fn from_node(node: &Node, show: impl Fn(Hash) -> String) -> Value {
         Kind::Duration(duration) => json!({ "value": duration.to_string() }),
         Kind::Money(currency) => json!({ "currency": currency.to_string() }),
         Kind::Round { places, mode } => json!({ "places": places, "mode": mode.to_string() }),
+        Kind::External(external) => json!({
+            "package": external.package,
+            "version": external.version,
+            "symbol": external.symbol,
+            "lock": Hash(external.lock).to_string(),
+        }),
         Kind::None(ty) => json!({ "type": from_type(ty) }),
         Kind::Ok(error) => json!({ "error": from_type(error) }),
         Kind::Err(ok) => json!({ "ok": from_type(ok) }),
