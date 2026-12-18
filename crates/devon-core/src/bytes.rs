@@ -13,7 +13,8 @@
 //! (i64) and offset minutes (i16); a duration is milliseconds (i64).
 
 use crate::{
-    Currency, Date, DateTime, Decimal, Duration, Hash, Kind, Node, Rounding, Signature, Type,
+    Currency, Date, DateTime, Decimal, Duration, External, Hash, Kind, Node, Rounding, Signature,
+    Type,
 };
 use std::fmt;
 
@@ -60,9 +61,18 @@ impl Node {
                 write_type(&mut out, ty);
             }
             Kind::Signature(signature) => write_signature(&mut out, signature),
-            Kind::Text(text) => {
-                out.extend((text.len() as u32).to_le_bytes());
-                out.extend(text.as_bytes());
+            Kind::Text(text) => write_text(&mut out, text),
+            Kind::External(external) => {
+                let External {
+                    package,
+                    version,
+                    symbol,
+                    lock,
+                } = &**external;
+                [package, version, symbol]
+                    .iter()
+                    .for_each(|text| write_text(&mut out, text));
+                out.extend(lock);
             }
             Kind::Decimal(decimal) => {
                 out.extend(decimal.units().to_le_bytes());
@@ -106,12 +116,7 @@ impl Node {
                 ty: read_type(b)?,
             },
             9 => Kind::Signature(read_signature(b)?),
-            10 => {
-                let length = u32::from_le_bytes(take(b)?) as usize;
-                let (text, rest) = b.split_at_checked(length).ok_or(DecodeError::Length)?;
-                *b = rest;
-                Kind::Text(String::from_utf8(text.to_vec()).map_err(|_| DecodeError::Data)?)
-            }
+            10 => Kind::Text(read_text(b)?),
             11 => {
                 let (units, [scale]) = (i128::from_le_bytes(take(b)?), take(b)?);
                 // Only the one form without zeros at the end is allowed.
@@ -139,6 +144,12 @@ impl Node {
             20 => Kind::Ok(read_type(b)?),
             21 => Kind::Err(read_type(b)?),
             22 => Kind::Match,
+            23 => Kind::External(Box::new(External {
+                package: read_text(b)?,
+                version: read_text(b)?,
+                symbol: read_text(b)?,
+                lock: take(b)?,
+            })),
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -174,7 +185,20 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Ok(_) => 20,
         Kind::Err(_) => 21,
         Kind::Match => 22,
+        Kind::External(_) => 23,
     }
+}
+
+fn write_text(out: &mut Vec<u8>, text: &str) {
+    out.extend((text.len() as u32).to_le_bytes());
+    out.extend(text.as_bytes());
+}
+
+fn read_text(b: &mut &[u8]) -> Result<String, DecodeError> {
+    let length = u32::from_le_bytes(take(b)?) as usize;
+    let (text, rest) = b.split_at_checked(length).ok_or(DecodeError::Length)?;
+    *b = rest;
+    String::from_utf8(text.to_vec()).map_err(|_| DecodeError::Data)
 }
 
 fn write_signature(out: &mut Vec<u8>, signature: &Signature) {
@@ -306,6 +330,16 @@ mod tests {
             ty().prop_map(Kind::None),
             ty().prop_map(Kind::Ok),
             ty().prop_map(Kind::Err),
+            (".{0,8}", ".{0,8}", ".{0,8}", any::<[u8; 32]>()).prop_map(
+                |(package, version, symbol, lock)| {
+                    Kind::External(Box::new(External {
+                        package,
+                        version,
+                        symbol,
+                        lock,
+                    }))
+                }
+            ),
         ]
     }
 
@@ -371,6 +405,32 @@ mod tests {
     }
 
     #[test]
+    fn an_external_node_has_a_fixed_layout() {
+        let external = External {
+            package: "http".into(),
+            version: "1.2".into(),
+            symbol: "get".into(),
+            lock: [7; 32],
+        };
+        let node = Node::new(Kind::External(Box::new(external)), [Hash([9; 32])]);
+        let mut want = vec![1, 23, 1, 0, 0, 0];
+        want.extend([9; 32]);
+        want.extend([4, 0, 0, 0]);
+        want.extend(b"http");
+        want.extend([3, 0, 0, 0]);
+        want.extend(b"1.2");
+        want.extend([3, 0, 0, 0]);
+        want.extend(b"get");
+        want.extend([7; 32]);
+        assert_eq!(node.to_bytes(), want);
+        assert_eq!(Node::from_bytes(&want), Ok(node));
+        assert_eq!(
+            Node::from_bytes(&want[..want.len() - 1]),
+            Err(DecodeError::Length)
+        );
+    }
+
+    #[test]
     fn data_in_a_second_form_is_rejected() {
         let node = |tag: u8, data: &[u8]| Node::from_bytes(&[&[1, tag, 0, 0, 0, 0], data].concat());
         let decimal =
@@ -396,7 +456,7 @@ mod tests {
         assert_eq!(node(15, b"usd"), Err(DecodeError::Data));
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(19, &[11]), Err(DecodeError::Type(11)));
-        assert_eq!(node(23, &[]), Err(DecodeError::Kind(23)));
+        assert_eq!(node(24, &[]), Err(DecodeError::Kind(24)));
     }
 
     #[test]
