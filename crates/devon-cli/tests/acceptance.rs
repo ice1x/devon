@@ -606,6 +606,7 @@ fn a_change_is_reviewed_by_its_history_and_examples() {
         assert_eq!(said, format!("pass [\"{n}\"] -> {gives}\n"));
     }
     let old = devon(&store, &["review", "factorial", "approved"]);
+    devon(&store, &["link", "factorial", "implements", "REQ-1"]);
     script("demo-change.sh", &store);
 
     // Every call is a new process: the records are on disk.
@@ -619,19 +620,23 @@ fn a_change_is_reviewed_by_its_history_and_examples() {
         hash(line(&old, 0)),
         "before is the approved hash"
     );
+    let end = " same signature\nexamples: 3 pass, 0 fail\nlinks: 1, 1 stale\nstatus: open\n";
+    assert!(new.ends_with(end), "{new}");
+
+    // The link was made for the old body: it is stale until made again.
+    let link = devon(&store, &["links", "factorial"]);
     assert!(
-        new.ends_with(" same signature\nexamples: 3 pass, 0 fail\nstatus: open\n"),
-        "{new}"
+        link.starts_with("factorial IMPLEMENTS REQ-1 at ") && link.contains(", stale: now "),
+        "{link}"
     );
+    devon(&store, &["link", "factorial", "implements", "REQ-1"]);
     devon(
         &store,
         &["review", "factorial", "approved", "--note", "same results"],
     );
     let report = devon(&store, &["review", "factorial"]);
-    assert!(
-        report.ends_with("\nstatus: approved same results\n"),
-        "{report}"
-    );
+    let end = "\nlinks: 1, 0 stale\nstatus: approved same results\n";
+    assert!(report.ends_with(end), "{report}");
 }
 
 /// The lines of one part of a Cargo.toml file.
