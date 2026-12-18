@@ -201,3 +201,7 @@ Their code is written elsewhere. If Devon needs a feature from them or finds a b
 - Who can change a signature: only people, or AI with approval?
 - rhizodat Rust crates are not published yet. Use them from git, or wait?
 - Does the node store stay in drevo after the PoC?
+
+## License
+
+MIT or Apache-2.0, at your option. See [LICENSE-MIT](LICENSE-MIT) and [LICENSE-APACHE](LICENSE-APACHE).
