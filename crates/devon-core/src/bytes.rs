@@ -62,6 +62,10 @@ impl Node {
             }
             Kind::Signature(signature) => write_signature(&mut out, signature),
             Kind::Text(text) => write_text(&mut out, text),
+            Kind::Binding { target, function } => {
+                write_text(&mut out, target);
+                write_text(&mut out, function);
+            }
             Kind::External(external) => {
                 let External {
                     package,
@@ -150,6 +154,10 @@ impl Node {
                 symbol: read_text(b)?,
                 lock: take(b)?,
             })),
+            24 => Kind::Binding {
+                target: read_text(b)?,
+                function: read_text(b)?,
+            },
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -186,6 +194,7 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Err(_) => 21,
         Kind::Match => 22,
         Kind::External(_) => 23,
+        Kind::Binding { .. } => 24,
     }
 }
 
@@ -330,6 +339,7 @@ mod tests {
             ty().prop_map(Kind::None),
             ty().prop_map(Kind::Ok),
             ty().prop_map(Kind::Err),
+            (".{0,8}", ".{0,8}").prop_map(|(target, function)| Kind::Binding { target, function }),
             (".{0,8}", ".{0,8}", ".{0,8}", any::<[u8; 32]>()).prop_map(
                 |(package, version, symbol, lock)| {
                     Kind::External(Box::new(External {
@@ -456,7 +466,16 @@ mod tests {
         assert_eq!(node(15, b"usd"), Err(DecodeError::Data));
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(19, &[11]), Err(DecodeError::Type(11)));
-        assert_eq!(node(24, &[]), Err(DecodeError::Kind(24)));
+        assert_eq!(node(25, &[]), Err(DecodeError::Kind(25)));
+        let binding = Kind::Binding {
+            target: "py".into(),
+            function: "f".into(),
+        };
+        let bytes = Node::new(binding, []).to_bytes();
+        assert_eq!(
+            bytes,
+            [1, 24, 0, 0, 0, 0, 2, 0, 0, 0, b'p', b'y', 1, 0, 0, 0, b'f']
+        );
     }
 
     #[test]

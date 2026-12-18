@@ -45,6 +45,8 @@ pub enum Problem {
     NotFunction { got: Type },
     /// The kind has no rule for an input 0 of this type.
     NoRule { got: Type },
+    /// A binding points to a node that is not external.
+    NotExternal,
 }
 
 /// The parameters that a node reads from functions around it:
@@ -80,7 +82,10 @@ impl fmt::Display for Problem {
                 write!(f, "input {index} must be {want}, but it is {got}")
             }
             Self::NotSignature => f.write_str("input 0 must be a signature node"),
-            Self::NotValue => f.write_str("a signature is not a value"),
+            Self::NotValue => f.write_str("this node is not a value"),
+            Self::NotExternal => {
+                f.write_str("input 0 must be an external node: only they have bindings")
+            }
             Self::Param {
                 index,
                 want: Some(want),
@@ -123,6 +128,32 @@ impl<'a> Checker<'a> {
     pub fn new(get: Lookup<'a>) -> Self {
         let seen = HashMap::new();
         Self { get, seen }
+    }
+
+    /// Check a node before it is saved. A signature and a binding are
+    /// not values, so they have their own small rules.
+    pub fn check_node(&mut self, hash: Hash) -> Result<(), TypeError> {
+        let node = self.node(hash)?;
+        let kind = node.kind.name();
+        let fail = |problem| {
+            Err(TypeError::Node {
+                hash,
+                kind,
+                problem,
+            })
+        };
+        match (&node.kind, &node.inputs[..]) {
+            (Kind::Signature(_), []) => Ok(()),
+            (Kind::Binding { .. }, [external]) => match self.node(*external)?.kind {
+                Kind::External(_) => self.check_part(*external).map(drop),
+                _ => fail(Problem::NotExternal),
+            },
+            (Kind::Binding { .. }, inputs) => fail(Problem::Inputs {
+                want: 1,
+                got: inputs.len(),
+            }),
+            _ => self.check_part(hash).map(drop),
+        }
     }
 
     /// The type of a whole program: a node that reads no parameters
@@ -315,6 +346,7 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
             expect(inputs, &[Int, value.clone(), body]).and(Ok(value))
         }
         Kind::Signature(_) => expect(inputs, &[]).and(Err(Problem::NotValue)),
+        Kind::Binding { .. } => Err(Problem::NotValue),
         Kind::Fn | Kind::External(_) => unreachable!("it has its own rule in the checker"),
     }
 }
@@ -713,6 +745,52 @@ mod tests {
         );
         let none = Problem::Inputs { want: 1, got: 0 };
         assert_eq!(g.problem(g.add(external("get"), &[])), none);
+    }
+
+    #[test]
+    fn a_binding_is_only_for_an_external_node() {
+        use crate::External;
+        let g = Graph::default();
+        let check_node =
+            |hash| Checker::new(&|h| Ok(g.0.borrow().get(&h).cloned())).check_node(hash);
+        let problem = |hash| match check_node(hash) {
+            Err(TypeError::Node { problem, .. }) => problem,
+            other => panic!("{other:?}"),
+        };
+        let binding = || Kind::Binding {
+            target: "interpreter".into(),
+            function: "text.length".into(),
+        };
+        let signature = g.add(
+            Kind::Signature(Signature {
+                params: vec![Type::Text],
+                result: Int,
+            }),
+            &[],
+        );
+        let (package, version, symbol) = ("rust-std".into(), "1".into(), "len".into());
+        let external = External {
+            package,
+            version,
+            symbol,
+            lock: [0; 32],
+        };
+        let external = g.add(Kind::External(Box::new(external)), &[signature]);
+
+        let bound = g.add(binding(), &[external]);
+        assert_eq!(check_node(bound), Ok(()));
+        assert_eq!(check_node(signature), Ok(()));
+        assert_eq!(check_node(external), Ok(()));
+        // Our own code cannot hide behind a binding.
+        let own = g.function(&[], Int, g.int(1));
+        assert_eq!(problem(g.add(binding(), &[own])), Problem::NotExternal);
+        assert_eq!(
+            problem(g.add(binding(), &[])),
+            Problem::Inputs { want: 1, got: 0 }
+        );
+        // A binding is not a value: nothing can read it or run it.
+        assert_eq!(g.problem(bound), Problem::NotValue);
+        assert_eq!(problem(g.add(Kind::Some, &[bound])), Problem::NotValue);
     }
 
     #[test]

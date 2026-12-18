@@ -104,6 +104,22 @@ A library thing we use, like an HTTP call, is one `External` node. It is not bro
 {"kind": "External", "package": "requests", "version": "2.32.3", "symbol": "get", "lock": "<64 hex>", "inputs": ["<signature>"]}
 ```
 
+### Bindings
+
+A binding connects an external node to a real function of one target language. Each language has one generic binding runtime: a table from a function name to real code.
+
+- A binding is a node: `Binding` with a `target`, a `function` name, and the external node as its input. It is data, not a value: nothing can read it or run it.
+- Only an external node can have a binding. Our own logic cannot hide behind one.
+- The active binding of a node is found by the name `bind/<target>/<hash of the external node>`. `devon bind <external> <function> [--target T]` saves the binding and sets that name. A name can move, so a wrong binding is replaced, not deleted.
+- A binding is checked on save: the function must exist in the runtime, with the signature of the external node. Bindings for a target that this tool cannot run are saved as they are; that target checks them when it builds. Examples are checked too once examples exist (task 00037).
+- The first target is `interpreter`. Its runtime is in `crates/devon-eval/src/host.rs`: `text.length`, `text.upper`, `int.parse`, `decimal.from_int`.
+- Inside one run, a call of a bound node with the same inputs runs once, like any node.
+
+```
+devon bind length text.length
+devon run length "hello"
+```
+
 ### Storage
 
 Three roles. Each is a Rust trait with an in-memory version (for tests) and a drevo version (on disk).
@@ -140,6 +156,7 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `run <name or hash> [args]` | Run and print the result |
 | `replace <old> <new>` | Show which named functions would change (preview only) |
 | `reindex` | Build the graph index again from the node store |
+| `bind <external> <function> [--target T]` | Bind an external node to a real function |
 
 A node in JSON. `inputs` are hashes or names. `show` prints the same form, with the `hash`.
 
@@ -266,7 +283,7 @@ Do not start before the PoC is done.
 
 - [x] 00031 - Business types: `Decimal`, `Money` (amount, currency, rounding), `Date` and `DateTime` (time zone always given), `Duration`, `Option<T>`, `Result<T, E>`, `Text` (UTF-8)
 - [x] 00032 - External nodes: one node per library thing we use (for example `HttpRequest`); no body; hash = signature + package name + version + lock file hash
-- [ ] 00033 - Bindings: data that connects an external node to a real function in a target language; one generic binding runtime per language
+- [x] 00033 - Bindings: data that connects an external node to a real function in a target language; one generic binding runtime per language
 - [ ] 00034 - Web flow with one framework: request -> typed input -> pure handler node -> response; route table in the graph
 - [ ] 00035 - Compiled mode: generate Rust from the graph; cache compiled nodes by hash; same results as the interpreter
 - [ ] 00036 - Second target language and second framework
@@ -294,7 +311,7 @@ Their code is written elsewhere. If Devon needs a feature from them or finds a b
 
 - `Int(1)` and other small nodes are used almost everywhere. Should `dependents` stop at the nearest named `Fn`?
 - Effects later: an effect system like Unison abilities, or keep all effects in the shell?
-- Bindings: YAML, nodes, or both? How far can signature checks go in dynamic languages?
+- How far can signature checks of bindings go in dynamic languages?
 - Who can change a signature: only people, or AI with approval?
 - rhizodat Rust crates are not published yet. Use them from git, or wait?
 - Does the node store stay in drevo after the PoC?
