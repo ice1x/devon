@@ -70,7 +70,7 @@ Three roles. Each is a Rust trait with an in-memory version (for tests) and a dr
 ### Runtime
 
 - A tree-walking interpreter. Input: a hash or a name, and argument values.
-- It caches results inside one run. Cache key: the node hash plus the arguments of the functions around it that the node can reach through `Param`.
+- It keeps results inside one run, so a shared node runs once. A node that reads no parameters has one result for the run. A node that reads parameters has one result for each call it depends on, so a loop does not compute again what stays the same between steps.
 - An error shows the hash and kind of the failed node.
 
 ### CLI
@@ -119,7 +119,7 @@ Interpreter
 - [x] 00013 - Run `Int`, `Add`, `Mul`, `Less`, `If`
 - [x] 00014 - Run `Fn`, `Param`, `Call`
 - [x] 00015 - Run `Loop`
-- [ ] 00016 - Cache results inside one run
+- [x] 00016 - Cache results inside one run
 - [ ] 00017 - Errors show the hash and kind of the failed node
 
 drevo
