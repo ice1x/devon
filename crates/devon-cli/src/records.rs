@@ -95,3 +95,45 @@ pub fn review(store: &impl RecordStore, hash: Hash) -> Result<(String, String)> 
         fields.next().unwrap_or_default(),
     ))
 }
+
+const LINK: &str = "link";
+
+/// A knowledge link: a name or a hash `IMPLEMENTS` a requirement, is
+/// `DOCUMENTED_BY` a text or was `DECIDED_IN` a decision. It keeps the
+/// hash it was made at, so it becomes stale when the name moves.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Link {
+    pub subject: String,
+    pub relation: String,
+    pub target: String,
+    pub at: Hash,
+}
+
+/// Save a link. The same link again moves it to the new hash.
+pub fn save_link(store: &mut impl RecordStore, link: &Link) -> Result<()> {
+    let key = serde_json::to_string(&[&link.subject, &link.relation, &link.target])?;
+    store.write(LINK, &key, vec![link.at.to_string()])
+}
+
+/// Every link, sorted by subject, relation and target.
+pub fn links(store: &impl RecordStore) -> Result<Vec<Link>> {
+    let link = |record: devon_store::Record| {
+        let [subject, relation, target]: [String; 3] = serde_json::from_str(&record.key)?;
+        let at = record.fields.first().ok_or("a link has no hash")?.parse()?;
+        Ok(Link {
+            subject,
+            relation,
+            target,
+            at,
+        })
+    };
+    let mut links = store
+        .current(LINK)?
+        .into_iter()
+        .map(link)
+        .collect::<Result<Vec<_>>>()?;
+    links.sort_by(|a, b| {
+        (&a.subject, &a.relation, &a.target).cmp(&(&b.subject, &b.relation, &b.target))
+    });
+    Ok(links)
+}
