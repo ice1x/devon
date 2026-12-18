@@ -19,14 +19,20 @@ fn output(command: &mut Command) -> String {
     String::from_utf8(output.stdout).unwrap()
 }
 
-fn demo(store: &str) -> String {
-    let script = concat!(env!("CARGO_MANIFEST_DIR"), "/../../demo.sh");
+/// Run a script from the top folder.
+fn script(name: &str, store: &str) -> String {
+    let script = format!("{}/../../{name}", env!("CARGO_MANIFEST_DIR"));
+    let mut shell = Command::new("sh");
     output(
-        Command::new("sh")
+        shell
             .arg(script)
             .env("DEVON", DEVON)
             .env("DEVON_STORE", store),
     )
+}
+
+fn demo(store: &str) -> String {
+    script("demo.sh", store)
 }
 
 fn devon(store: &str, args: &[&str]) -> String {
@@ -61,4 +67,53 @@ fn the_demo_programs_give_correct_results() {
     let nodes = devon(&store, &["deps", "factorial", "--depth", "9"]);
     assert_eq!(demo(&store), text);
     assert_eq!(devon(&store, &["deps", "factorial", "--depth", "9"]), nodes);
+}
+
+#[test]
+fn a_changed_function_gets_a_new_hash_and_the_old_one_still_runs() {
+    let store = store("demo-change");
+    demo(&store);
+    let old = devon(&store, &["deps", "factorial", "--depth", "1"]);
+    let text = script("demo-change.sh", &store);
+    let new = devon(&store, &["deps", "factorial", "--depth", "1"]);
+
+    let (old, new): (Vec<_>, Vec<_>) = (old.lines().collect(), new.lines().collect());
+    let hash = |line: &str| line.trim().split(' ').next().unwrap().to_owned();
+    let (old_fn, new_fn) = (hash(old[0]), hash(new[0]));
+    assert_ne!(old_fn, new_fn, "a new body gives a new Fn hash");
+    assert_eq!(old[1], new[1], "the signature is the same node");
+    assert_ne!(old[2], new[2]);
+    assert_eq!(
+        new[0],
+        format!("{new_fn} Fn = factorial(n)"),
+        "the name moved"
+    );
+
+    let call = hash(&devon(&store, &["deps", "six", "--depth", "0"]));
+    let mut named = [
+        format!("{old_fn} Fn = factorial(n)"),
+        format!("{call} Call = six"),
+    ];
+    named.sort();
+    let want = [
+        "Preview of the change:",
+        "2 nodes and 2 names would change",
+        &named[0],
+        &named[1],
+        &format!("factorial -> {new_fn}"),
+        &format!("old = {old_fn}"),
+        &format!("new = {new_fn}"),
+        "new factorial(5) = 120",
+        "old factorial(5) = 120",
+        "six = 6",
+        "Still using the old function:",
+        &format!("{call} Call = six"),
+    ];
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines[lines.len() - want.len()..], want, "{text}");
+
+    // The old function is still in the store, without a name.
+    assert_eq!(devon(&store, &["run", &old_fn, "6"]), "720\n");
+    let line = devon(&store, &["deps", &old_fn, "--depth", "0"]);
+    assert_eq!(line, format!("{old_fn} Fn\n"));
 }
