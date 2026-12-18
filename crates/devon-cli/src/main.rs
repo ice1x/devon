@@ -5,9 +5,10 @@ mod json;
 mod short;
 mod web;
 
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use devon_core::{Checker, Hash, Kind, Node, Route, Type};
-use devon_eval::{FUNCTIONS, Interpreter, TARGET, Value, compiled::generate, host};
+use devon_eval::compiled::generate;
+use devon_eval::{FUNCTIONS, Interpreter, PYTHON, TARGET, Value, host, python_app, python_program};
 use devon_store::{Drevo, GraphIndex, Name, NameStore, NodeStore, Result, reindex, save};
 use serde_json::json;
 use short::Hashes;
@@ -23,6 +24,13 @@ struct Cli {
     store: PathBuf,
     #[command(subcommand)]
     command: Command,
+}
+
+/// A language that Devon makes code in.
+#[derive(Clone, Copy, ValueEnum)]
+enum Target {
+    Rust,
+    Python,
 }
 
 #[derive(Subcommand)]
@@ -49,6 +57,8 @@ enum Command {
         #[arg(long)]
         body: bool,
     },
+    /// Write the routes and their handlers as one Python web app
+    Export { file: PathBuf },
     /// Serve the routes over HTTP on this machine
     Serve {
         #[arg(long, default_value_t = 8080)]
@@ -58,9 +68,9 @@ enum Command {
     Check { node: String },
     /// Run a program and print the result
     Run {
-        /// Build the program as Rust and run that. Put it before the node
+        /// Make code in this language and run that. Put it before the node
         #[arg(long)]
-        compiled: bool,
+        target: Option<Target>,
         node: String,
         /// Arguments of the function, in the text form of their types
         #[arg(allow_hyphen_values = true)]
@@ -215,9 +225,9 @@ fn params(store: &impl NodeStore, hash: Hash) -> Result<(Type, Vec<Type>)> {
     Ok((program, params))
 }
 
-/// The host function that the active binding of an external node names.
-fn bound<S: NodeStore + NameStore>(store: &S, external: Hash) -> Option<String> {
-    let name = store.name(&binding_name(TARGET, external)).ok()??;
+/// The function that the active binding of an external node names.
+fn bound<S: NodeStore + NameStore>(store: &S, target: &str, external: Hash) -> Option<String> {
+    let name = store.name(&binding_name(target, external)).ok()??;
     match store.node(name.hash).ok()??.kind {
         Kind::Binding { function, .. } => Some(function),
         _ => None,
@@ -228,7 +238,7 @@ fn bound<S: NodeStore + NameStore>(store: &S, external: Hash) -> Option<String> 
 /// its name.
 fn execute<S: NodeStore + NameStore>(store: &S, hash: Hash, args: Vec<Value>) -> Result<Value> {
     let get = |hash| store.node(hash);
-    let bindings = |external| host(&bound(store, external)?).map(|(_, call)| call);
+    let bindings = |external| host(&bound(store, TARGET, external)?).map(|(_, call)| call);
     let mut interpreter = Interpreter::new(&get).with_bindings(&bindings);
     Ok(interpreter.run_program(hash, args)?)
 }
@@ -270,11 +280,7 @@ fn run<S: NodeStore + GraphIndex + NameStore>(
                 .check(hash)?
                 .to_string())
         }
-        Command::Run {
-            node,
-            args,
-            compiled,
-        } => {
+        Command::Run { node, args, target } => {
             let hash = resolve(store, &known, &node)?;
             // The signature says how to read each argument.
             let (program, params) = params(store, hash)?;
@@ -286,10 +292,17 @@ fn run<S: NodeStore + GraphIndex + NameStore>(
             let values = params.iter().zip(&args);
             let values = values.map(|(ty, text)| Value::parse(ty, text));
             let values = values.collect::<std::result::Result<_, _>>()?;
-            if compiled {
-                let external = |external| bound(store, external);
-                let source = generate(&|hash| store.node(hash), hash, &external)?;
-                return build::run(build, hash, &source, &args);
+            let get = |hash| store.node(hash);
+            match target {
+                Some(Target::Rust) => {
+                    let source = generate(&get, hash, &|node| bound(store, TARGET, node))?;
+                    return build::run(build, hash, &source, &args);
+                }
+                Some(Target::Python) => {
+                    let source = python_program(&get, hash, &|node| bound(store, PYTHON, node))?;
+                    return build::python(build, hash, &source, &args);
+                }
+                None => {}
             }
             Ok(execute(store, hash, values)?.to_string())
         }
@@ -313,6 +326,15 @@ fn run<S: NodeStore + GraphIndex + NameStore>(
             let params = vec![];
             store.set(Name { name, hash, params })?;
             Ok(text)
+        }
+        Command::Export { file } => {
+            let routes = web::routes(store)?;
+            let external = |node| bound(store, PYTHON, node);
+            std::fs::write(
+                &file,
+                python_app(&|hash| store.node(hash), &routes, &external)?,
+            )?;
+            Ok(format!("{} routes -> {}", routes.len(), file.display()))
         }
         Command::Serve { port } => web::serve(store, port).map(|()| String::new()),
         Command::Deps { node, depth } => {

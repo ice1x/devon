@@ -4,7 +4,7 @@
 //! table is the `Route` nodes that have a name starting with `route/`.
 
 use crate::{execute, params};
-use devon_core::Kind;
+use devon_core::{Hash, Kind, Route};
 use devon_eval::Value;
 use devon_store::{NameStore, NodeStore, Result};
 use std::io::Write;
@@ -33,6 +33,23 @@ pub fn respond<S: NodeStore + NameStore>(
     handle(store, method, target, body).unwrap_or_else(|error| reply(500, error))
 }
 
+/// The route table: each route with a `route/` name, and its handler.
+pub fn routes<S: NodeStore + NameStore>(store: &S) -> Result<Vec<(Route, Hash)>> {
+    let mut routes = vec![];
+    for name in store
+        .names()?
+        .iter()
+        .filter(|name| name.name.starts_with(PREFIX))
+    {
+        if let Some(node) = store.node(name.hash)?
+            && let (Kind::Route(route), [handler]) = (node.kind, &node.inputs[..])
+        {
+            routes.push((*route, *handler));
+        }
+    }
+    Ok(routes)
+}
+
 fn handle<S: NodeStore + NameStore>(
     store: &S,
     method: &str,
@@ -40,15 +57,8 @@ fn handle<S: NodeStore + NameStore>(
     body: &str,
 ) -> Result<Reply> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
-    for name in store.names()? {
-        let node = store.node(name.hash)?;
-        let Some((Kind::Route(route), [handler])) =
-            node.as_ref().map(|node| (&node.kind, &node.inputs[..]))
-        else {
-            continue;
-        };
-        let values = matched(&route.path, path)
-            .filter(|_| name.name.starts_with(PREFIX) && route.method == method);
+    for (route, handler) in routes(store)? {
+        let values = matched(&route.path, path).filter(|_| route.method == method);
         let Some(mut values) = values else {
             continue;
         };
@@ -60,13 +70,13 @@ fn handle<S: NodeStore + NameStore>(
         }
         values.extend(route.body.then(|| body.to_owned()));
         // The signature of the handler says how to read each value.
-        let (_, types) = params(store, *handler)?;
+        let (_, types) = params(store, handler)?;
         let args = types
             .iter()
             .zip(&values)
             .map(|(ty, text)| Value::parse(ty, text));
         return Ok(match args.collect::<std::result::Result<_, _>>() {
-            Ok(args) => answer(execute(store, *handler, args)?),
+            Ok(args) => answer(execute(store, handler, args)?),
             Err(error) => reply(400, error),
         });
     }
