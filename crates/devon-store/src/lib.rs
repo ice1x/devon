@@ -12,7 +12,7 @@ mod memory;
 pub use drevo::Drevo;
 pub use memory::Memory;
 
-use devon_core::{Checker, Hash, Kind, Node};
+use devon_core::{Checker, Hash, Node};
 
 /// Any storage error.
 pub type Error = Box<dyn std::error::Error + Send + Sync>;
@@ -65,14 +65,11 @@ pub fn save<S: NodeStore + GraphIndex>(store: &mut S, node: &Node) -> Result<Has
     if store.node(hash)?.is_some() {
         return Ok(hash);
     }
-    // A signature node alone is fine, but it is not a value to check.
-    if !matches!(node.kind, Kind::Signature(_)) || !node.inputs.is_empty() {
-        let get = |h| match h == hash {
-            true => Ok(Some(node.clone())),
-            false => store.node(h),
-        };
-        Checker::new(&get).check_part(hash)?;
-    }
+    let get = |h| match h == hash {
+        true => Ok(Some(node.clone())),
+        false => store.node(h),
+    };
+    Checker::new(&get).check_node(hash)?;
     store.put(node)?;
     store.add(hash, &node.inputs)?;
     Ok(hash)
@@ -93,7 +90,7 @@ pub fn reindex<S: NodeStore + GraphIndex>(store: &mut S) -> Result<usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use devon_core::{Problem, Signature, Type, TypeError};
+    use devon_core::{Kind, Problem, Signature, Type, TypeError};
 
     fn problem(result: Result<Hash>) -> Problem {
         match *result.unwrap_err().downcast::<TypeError>().unwrap() {

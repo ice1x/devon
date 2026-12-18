@@ -52,6 +52,12 @@ pub enum Kind {
     /// A thing from a library, like an HTTP call. Input: its signature
     /// node. It has no body: a binding outside the graph does the work.
     External(Box<External>),
+    /// Connects an external node (the input) to a real function of one
+    /// target language. It is data for a build or a run, not a value.
+    Binding {
+        target: String,
+        function: String,
+    },
 }
 
 /// Which library thing an external node stands for. All of it is part
@@ -101,6 +107,7 @@ impl Kind {
             Self::Err(_) => "Err",
             Self::Match => "Match",
             Self::External(_) => "External",
+            Self::Binding { .. } => "Binding",
         }
     }
 }

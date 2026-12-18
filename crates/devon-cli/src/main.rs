@@ -5,7 +5,7 @@ mod short;
 
 use clap::{Parser, Subcommand};
 use devon_core::{Checker, Hash, Kind, Node, Type};
-use devon_eval::{Interpreter, Value};
+use devon_eval::{FUNCTIONS, Interpreter, TARGET, Value, host};
 use devon_store::{Drevo, GraphIndex, Name, NameStore, NodeStore, Result, reindex, save};
 use serde_json::json;
 use short::Hashes;
@@ -26,6 +26,13 @@ struct Cli {
 enum Command {
     /// Check a node, save it, print its hash
     AddNode { json: String },
+    /// Bind an external node to a real function of a target language
+    Bind {
+        external: String,
+        function: String,
+        #[arg(long, default_value = TARGET)]
+        target: String,
+    },
     /// Type-check a node and everything under it, print its type
     Check { node: String },
     /// Run a program and print the result
@@ -99,6 +106,7 @@ fn line(store: &(impl NodeStore + NameStore), known: &Hashes, hash: Hash) -> Res
         Kind::DateTime(moment) => line += &format!(" {moment}"),
         Kind::Duration(duration) => line += &format!(" {duration}"),
         Kind::Money(currency) => line += &format!(" {currency}"),
+        Kind::Binding { target, function } => line += &format!(" {target} {function}"),
         Kind::External(external) => {
             line += &format!(
                 " {} {} {}",
@@ -142,6 +150,36 @@ fn deps<S: NodeStore + GraphIndex + NameStore>(
     Ok(())
 }
 
+/// The name that makes a binding the active one for its external node.
+fn binding_name(target: &str, external: Hash) -> String {
+    format!("bind/{target}/{external}")
+}
+
+/// A binding for the interpreter must name a real host function with
+/// the signature of the external node.
+fn check_binding(store: &impl NodeStore, node: &Node) -> Result<()> {
+    let (Kind::Binding { target, function }, [external]) = (&node.kind, &node.inputs[..]) else {
+        return Ok(());
+    };
+    let Some(Kind::External(_)) = store.node(*external)?.map(|node| node.kind) else {
+        return Ok(()); // `save` gives the error.
+    };
+    let Kind::Signature(want) = stored(store, stored(store, *external)?.inputs[0])?.kind else {
+        return Ok(());
+    };
+    match host(function) {
+        _ if target != TARGET => Ok(()),
+        Some((signature, _)) if signature == want => Ok(()),
+        Some((signature, _)) => {
+            Err(format!("the function {function} is {signature}, but the node is {want}").into())
+        }
+        None => {
+            let known = FUNCTIONS.join(", ");
+            Err(format!("the interpreter has no function \"{function}\"; it has: {known}").into())
+        }
+    }
+}
+
 /// Read one argument of a program as a value of this type.
 fn argument(ty: &Type, text: &str) -> Result<Value> {
     let value = match ty {
@@ -171,9 +209,24 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
             let node = json::to_node(&serde_json::from_str(&json)?, |text| {
                 resolve(store, &known, text)
             })?;
+            check_binding(store, &node)?;
             let hash = save(store, &node)?;
             known.add(hash);
             Ok(known.short(hash))
+        }
+        Command::Bind {
+            external,
+            function,
+            target,
+        } => {
+            let external = resolve(store, &known, &external)?;
+            let text = format!("{} -> {target} {function}", known.short(external));
+            let name = binding_name(&target, external);
+            let node = Node::new(Kind::Binding { target, function }, [external]);
+            check_binding(store, &node)?;
+            let (hash, params) = (save(store, &node)?, vec![]);
+            store.set(Name { name, hash, params })?;
+            Ok(text)
         }
         Command::Check { node } => {
             let hash = resolve(store, &known, &node)?;
@@ -200,7 +253,16 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
                 .zip(&args)
                 .map(|(ty, text)| argument(ty, text));
             let args = args.collect::<Result<_>>()?;
-            Ok(Interpreter::new(&get).run_program(hash, args)?.to_string())
+            // The active binding of an external node is found by its name.
+            let bindings = |external| {
+                let name = store.name(&binding_name(TARGET, external)).ok()??;
+                match store.node(name.hash).ok()??.kind {
+                    Kind::Binding { function, .. } => host(&function).map(|(_, call)| call),
+                    _ => None,
+                }
+            };
+            let mut interpreter = Interpreter::new(&get).with_bindings(&bindings);
+            Ok(interpreter.run_program(hash, args)?.to_string())
         }
         Command::Deps { node, depth } => {
             let mut lines = vec![];
@@ -1028,6 +1090,109 @@ mod tests {
         assert!(
             text.ends_with(": input 0 must be a signature node"),
             "{text}"
+        );
+    }
+
+    /// Save an external node `Fn(Text) -> result` and give its hash.
+    fn external(store: &mut Memory, symbol: &str, result: &str) -> String {
+        let signature =
+            format!(r#"{{"kind": "Signature", "params": ["Text"], "result": {result}}}"#);
+        let signature = devon(store, &["add-node", &signature]).unwrap();
+        let lock = "00".repeat(32);
+        let node = format!(
+            r#"{{"kind": "External", "package": "rust-std", "version": "1.100", "symbol": "{symbol}", "lock": "{lock}", "inputs": ["{signature}"]}}"#
+        );
+        devon(store, &["add-node", &node]).unwrap()
+    }
+
+    #[test]
+    fn a_bound_external_node_runs() {
+        let mut store = Memory::default();
+        let length = external(&mut store, "chars().count", r#""Int""#);
+        devon(&mut store, &["name", "length", &length, "--params", "text"]).unwrap();
+        let text = error(&mut store, &["run", "length", "привет"]);
+        assert!(
+            text.ends_with(": an external node needs a binding to run"),
+            "{text}"
+        );
+
+        let said = devon(&mut store, &["bind", "length", "text.length"]).unwrap();
+        assert_eq!(said, format!("{length} -> interpreter text.length"));
+        assert_eq!(
+            devon(&mut store, &["run", "length", "привет"]).unwrap(),
+            "6"
+        );
+        // The binding is a node that uses the external node.
+        let users = devon(&mut store, &["dependents", "length"]).unwrap();
+        assert!(
+            users.contains(" Binding interpreter text.length = bind/interpreter/"),
+            "{users}"
+        );
+        // The same binding again changes nothing.
+        let before = store.hashes().unwrap();
+        devon(&mut store, &["bind", "length", "text.length"]).unwrap();
+        assert_eq!(store.hashes().unwrap(), before);
+
+        // Our own code calls it like any function.
+        let word = devon(
+            &mut store,
+            &["add-node", r#"{"kind": "Text", "value": "abc"}"#],
+        )
+        .unwrap();
+        let call = format!(r#"{{"kind": "Call", "inputs": ["length", "{word}"]}}"#);
+        let call = devon(&mut store, &["add-node", &call]).unwrap();
+        assert_eq!(devon(&mut store, &["run", &call]).unwrap(), "3");
+    }
+
+    #[test]
+    fn a_binding_is_checked_when_it_is_saved() {
+        let mut store = Memory::default();
+        let length = external(&mut store, "len", r#""Int""#);
+        let upper = external(&mut store, "upper", r#""Text""#);
+        let text = error(&mut store, &["bind", &upper, "text.length"]);
+        assert_eq!(
+            text,
+            "the function text.length is Fn(Text) -> Int, but the node is Fn(Text) -> Text"
+        );
+        let text = error(&mut store, &["bind", &length, "text.size"]);
+        let known = "text.length, text.upper, int.parse, decimal.from_int";
+        assert_eq!(
+            text,
+            format!(r#"the interpreter has no function "text.size"; it has: {known}"#)
+        );
+        // `add-node` checks the same things.
+        let node = format!(
+            r#"{{"kind": "Binding", "target": "interpreter", "function": "text.upper", "inputs": ["{length}"]}}"#
+        );
+        assert!(error(&mut store, &["add-node", &node]).starts_with("the function text.upper is"));
+        // Only an external node can have a binding.
+        let own = devon(&mut store, &["add-node", r#"{"kind": "Int", "value": 1}"#]).unwrap();
+        let text = error(&mut store, &["bind", &own, "text.length"]);
+        assert!(
+            text.ends_with(": input 0 must be an external node: only they have bindings"),
+            "{text}"
+        );
+        assert_eq!(store.names().unwrap(), []);
+
+        // Another target cannot be checked here. Its own runtime does that.
+        let said = devon(
+            &mut store,
+            &["bind", &upper, "str.upper", "--target", "python"],
+        )
+        .unwrap();
+        assert_eq!(said, format!("{upper} -> python str.upper"));
+        let text = error(&mut store, &["run", &upper, "abc"]);
+        assert!(
+            text.ends_with(": an external node needs a binding to run"),
+            "{text}"
+        );
+        // A binding can move: the name points to the new one.
+        devon(&mut store, &["bind", &upper, "text.upper"]).unwrap();
+        assert_eq!(devon(&mut store, &["run", &upper, "abc"]).unwrap(), "ABC");
+        assert_eq!(
+            store.names().unwrap().len(),
+            2,
+            "one active binding for each target"
         );
     }
 

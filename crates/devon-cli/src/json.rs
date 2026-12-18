@@ -15,6 +15,9 @@
 //! `{"kind": "External", "package": "requests", "version": "2.32.3",
 //! "symbol": "get", "lock": "<64 hex>", "inputs": ["<signature>"]}`
 //!
+//! `{"kind": "Binding", "target": "interpreter", "function": "text.length",
+//! "inputs": ["<external>"]}`
+//!
 //! A type is a name like `"Int"`, or `{"params": [...], "result": ...}`
 //! for a function, `{"option": ...}`, or `{"ok": ..., "error": ...}`.
 
@@ -62,6 +65,10 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
                 .map_err(|_| "\"lock\" is the hash of the lock file: 64 hex characters")?
                 .0,
         })),
+        "Binding" => Kind::Binding {
+            target: text(json, "target")?.into(),
+            function: text(json, "function")?.into(),
+        },
         "None" => Kind::None(to_type(&json["type"])?),
         "Ok" => Kind::Ok(to_type(&json["error"])?),
         "Err" => Kind::Err(to_type(&json["ok"])?),
@@ -155,6 +162,7 @@ pub fn from_node(node: &Node, show: impl Fn(Hash) -> String) -> Value {
             "symbol": external.symbol,
             "lock": Hash(external.lock).to_string(),
         }),
+        Kind::Binding { target, function } => json!({ "target": target, "function": function }),
         Kind::None(ty) => json!({ "type": from_type(ty) }),
         Kind::Ok(error) => json!({ "error": from_type(error) }),
         Kind::Err(ok) => json!({ "ok": from_type(ok) }),

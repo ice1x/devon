@@ -1,5 +1,9 @@
 //! The tree-walking interpreter.
 
+mod host;
+
+pub use host::{FUNCTIONS, HostFn, TARGET, host};
+
 use devon_core::{
     Checker, Currency, Date, DateTime, Decimal, Duration, Hash, Kind, Lookup, Node, Type, TypeError,
 };
@@ -43,6 +47,8 @@ pub struct Closure {
     function: Hash,
     body: Hash,
     env: Env,
+    /// The real function, if this is a bound external node.
+    host: Option<HostFn>,
 }
 
 /// The arguments of one call, and the frame of the function around it.
@@ -122,6 +128,8 @@ pub enum Fault {
     Currency,
     /// An external node cannot run here: it needs a binding.
     External,
+    /// The real function behind an external node failed.
+    Host(String),
     /// The node does not type-check, so it cannot run.
     Unchecked,
 }
@@ -146,6 +154,7 @@ impl fmt::Display for Fault {
             Self::Overflow => "the result does not fit in its type",
             Self::Currency => "the two amounts have different currencies",
             Self::External => "an external node needs a binding to run",
+            Self::Host(error) => return write!(f, "the bound function failed: {error}"),
             Self::Unchecked => "the node does not type-check",
         })
     }
@@ -161,7 +170,11 @@ pub struct Interpreter<'a> {
     nodes: HashMap<Hash, Rc<(Node, Slot)>>,
     /// Results of nodes that read no parameters.
     closed: HashMap<Hash, Value>,
+    bindings: Option<Bindings<'a>>,
 }
+
+/// Gives the real function that an external node is bound to.
+pub type Bindings<'a> = &'a dyn Fn(Hash) -> Option<HostFn>;
 
 /// Where the result of a node is kept.
 #[derive(Clone, Copy)]
@@ -181,7 +194,14 @@ impl<'a> Interpreter<'a> {
             checker: Checker::new(get),
             nodes: HashMap::new(),
             closed: HashMap::new(),
+            bindings: None,
         }
+    }
+
+    /// Let external nodes run through these bindings.
+    pub fn with_bindings(mut self, bindings: Bindings<'a>) -> Self {
+        self.bindings = Some(bindings);
+        self
     }
 
     /// Check a program, then run it. A function is called with `args`;
@@ -344,6 +364,7 @@ impl<'a> Interpreter<'a> {
                         function,
                         body,
                         env,
+                        host: None,
                     })))
                 }
                 _ => Err(fail(Fault::Unchecked)),
@@ -373,12 +394,33 @@ impl<'a> Interpreter<'a> {
                 })
             }
             Kind::Signature(_) => Err(fail(Fault::Unchecked)),
-            Kind::External(_) => Err(fail(Fault::External)),
+            Kind::External(_) => match self.bindings.and_then(|bindings| bindings(hash)) {
+                Some(host) => {
+                    let (function, body, env, host) = (hash, hash, None, Some(host));
+                    Ok(Value::Fn(Rc::new(Closure {
+                        function,
+                        body,
+                        env,
+                        host,
+                    })))
+                }
+                None => Err(fail(Fault::External)),
+            },
+            Kind::Binding { .. } => Err(fail(Fault::Unchecked)),
         }
     }
 
     /// Run the body of a function in a new frame with these arguments.
     fn apply(&mut self, function: &Closure, args: Vec<Value>) -> Result<Value, EvalError> {
+        if let Some(host) = function.host {
+            let (hash, kind) = (function.function, "External");
+            let fail = |error| EvalError::Node {
+                hash,
+                kind,
+                fault: Fault::Host(error),
+            };
+            return host(&args).map_err(fail);
+        }
         let (outer, cache) = (function.env.clone(), RefCell::default());
         let frame = Frame { args, outer, cache };
         self.run(function.body, &Some(Rc::new(frame)))
@@ -981,6 +1023,60 @@ mod tests {
         );
         let option = Value::Option(None);
         assert!(run(&g, with_tax, &[money("1"), option]).is_err());
+    }
+
+    #[test]
+    fn a_bound_external_node_runs_a_real_function() {
+        use devon_core::External;
+        let mut g = Graph::default();
+        let external = |g: &mut Graph, symbol: &str, result: Type| {
+            let signature = Signature {
+                params: vec![Type::Text],
+                result,
+            };
+            let signature = g.add(Kind::Signature(signature), &[]);
+            let (package, version) = ("rust-std".into(), "1.100".into());
+            let external = External {
+                package,
+                version,
+                symbol: symbol.into(),
+                lock: [0; 32],
+            };
+            g.add(Kind::External(Box::new(external)), &[signature])
+        };
+        let length = external(&mut g, "length", Type::Int);
+        let broken = external(&mut g, "broken", Type::Int);
+        let parse = external(&mut g, "parse", Type::result(Type::Int, Type::Text));
+        let bindings = move |hash| -> Option<HostFn> {
+            match hash {
+                hash if hash == length => host("text.length").map(|(_, call)| call),
+                hash if hash == parse => host("int.parse").map(|(_, call)| call),
+                hash if hash == broken => Some(|_| Err("no network".into())),
+                _ => None,
+            }
+        };
+        let run = |g: &Graph, hash| {
+            let get = |h| g.0.node(h);
+            let result = Interpreter::new(&get).with_bindings(&bindings).eval(hash);
+            result.map_or_else(|error| error.to_string(), |value| value.to_string())
+        };
+
+        let word = g.text("привет");
+        let call = g.add(Kind::Call, &[length, word]);
+        let twice = g.add(Kind::Add, &[call, call]);
+        assert_eq!(run(&g, twice), "12");
+        // A bound node is a function value: Match can use it as a branch.
+        let some = g.add(Kind::Some, &[word]);
+        let zero = g.int(0);
+        let open = g.add(Kind::Match, &[some, length, zero]);
+        assert_eq!(run(&g, open), "6");
+        let number = g.text("42");
+        let parsed = g.add(Kind::Call, &[parse, number]);
+        assert_eq!(run(&g, parsed), "Ok(42)");
+
+        let failed = g.add(Kind::Call, &[broken, word]);
+        let text = format!("External {broken:?}: the bound function failed: no network");
+        assert_eq!(run(&g, failed), text);
     }
 
     #[test]
