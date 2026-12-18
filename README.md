@@ -174,9 +174,11 @@ Done
 
 - [x] 00028 - Demo programs: `add(2, 3)`, `max(a, b)`, `factorial(n)`, `sum_to(n)`
 - [x] 00029 - Demo: change `factorial`; the name moves, the old hash still runs
-- [ ] 00030 - Acceptance tests for every point in "PoC is done when"
+- [x] 00030 - Acceptance tests for every point in "PoC is done when"
 
 ### PoC is done when
+
+Each point has a test in `crates/devon-cli/tests/acceptance.rs`. It runs the real tool on a drevo store.
 
 - The same node saved twice gives the same hash and is stored once.
 - A node that breaks its typing rule is rejected with a clear error.
