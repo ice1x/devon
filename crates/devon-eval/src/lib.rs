@@ -2,10 +2,8 @@
 
 pub mod compiled;
 mod host;
-mod python;
 
 pub use host::{FUNCTIONS, HostFn, TARGET, host};
-pub use python::{PYTHON, python_app, python_program};
 
 use devon_core::{
     Checker, Currency, Date, DateTime, Decimal, Duration, Hash, Kind, Lookup, Node, Type, TypeError,
@@ -187,7 +185,7 @@ pub enum Fault {
     /// The node does not type-check, so it cannot run.
     Unchecked,
     /// A target language cannot run this node yet.
-    Target(&'static str),
+    Target(String),
 }
 
 impl fmt::Display for EvalError {

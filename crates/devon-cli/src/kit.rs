@@ -1,0 +1,340 @@
+//! The test kit every target must pass.
+//!
+//! It makes many small programs in a store of its own: arithmetic at
+//! the limits, every rounding mode, money in two currencies, text,
+//! calendar days, moments, durations, options, results, loops, calls,
+//! closures, and arguments that cannot be read. Each runs in the
+//! interpreter and in the target; the lines must be the same.
+
+use crate::target::Target;
+use crate::{build, execute, records::arguments};
+use devon_core::{Currency, Decimal, Hash, Kind, Node, Rounding, Signature, Type};
+use devon_store::{Memory, NodeStore, Result, save};
+use std::path::Path;
+
+/// A program and the text of its arguments.
+type Case = (Hash, Vec<String>);
+
+pub struct Kit(pub Memory);
+
+impl Kit {
+    pub fn add(&mut self, kind: Kind, inputs: &[Hash]) -> Hash {
+        save(&mut self.0, &Node::new(kind, inputs)).expect("kit programs type-check")
+    }
+
+    pub fn param(&mut self, depth: u32, index: u32, ty: Type) -> Hash {
+        self.add(Kind::Param { depth, index, ty }, &[])
+    }
+
+    pub fn function(&mut self, params: Vec<Type>, result: Type, body: Hash) -> Hash {
+        let signature = self.add(Kind::Signature(Signature { params, result }), &[]);
+        self.add(Kind::Fn, &[signature, body])
+    }
+
+    /// A function that gives its argument back: it tests reading text.
+    fn same(&mut self, ty: Type) -> Hash {
+        let x = self.param(0, 0, ty.clone());
+        self.function(vec![ty.clone()], ty, x)
+    }
+}
+
+const NUMBERS: [&str; 14] = [
+    "0",
+    "1",
+    "-1",
+    "0.5",
+    "-2.5",
+    "2.5",
+    "1.005",
+    "-1.005",
+    "0.0001",
+    "12.34",
+    "99999999999999999999999999999999999999",
+    "170141183460469231731687303715884105727",
+    "-170141183460469231731687303715884105728",
+    "0.00000000000000000000000000000000000001",
+];
+
+fn cases(kit: &mut Kit) -> Vec<Case> {
+    let mut cases = vec![];
+    let closed = |cases: &mut Vec<Case>, hash| cases.push((hash, vec![]));
+
+    let ints = [0, 1, -7, i64::MAX, i64::MIN].map(|n| kit.add(Kind::Int(n), &[]));
+    for (a, b) in ints.iter().flat_map(|a| ints.iter().map(move |b| (*a, *b))) {
+        for kind in [Kind::Add, Kind::Mul, Kind::Less, Kind::Equal] {
+            closed(&mut cases, kit.add(kind, &[a, b]));
+        }
+    }
+    let decimals: Vec<_> = NUMBERS
+        .iter()
+        .filter_map(|text| text.parse::<Decimal>().ok())
+        .collect();
+    let decimals: Vec<_> = decimals
+        .into_iter()
+        .map(|d| kit.add(Kind::Decimal(d), &[]))
+        .collect();
+    for (a, b) in decimals
+        .iter()
+        .flat_map(|a| decimals.iter().map(move |b| (*a, *b)))
+    {
+        for kind in [Kind::Add, Kind::Mul, Kind::Less, Kind::Equal] {
+            closed(&mut cases, kit.add(kind, &[a, b]));
+        }
+    }
+    let currencies = ["USD", "JPY"].map(|code| code.parse::<Currency>().unwrap());
+    for &number in &decimals {
+        for (mode, _) in Rounding::ALL {
+            for places in 0..4 {
+                closed(&mut cases, kit.add(Kind::Round { places, mode }, &[number]));
+            }
+        }
+        let usd = kit.add(Kind::Money(currencies[0]), &[number]);
+        let jpy = kit.add(Kind::Money(currencies[1]), &[decimals[3]]);
+        for kind in [Kind::Add, Kind::Less, Kind::Equal] {
+            closed(&mut cases, kit.add(kind.clone(), &[usd, jpy]));
+            closed(&mut cases, kit.add(kind, &[usd, usd]));
+        }
+        closed(&mut cases, kit.add(Kind::Mul, &[usd, number]));
+        let round = Kind::Round {
+            places: 2,
+            mode: Rounding::HalfEven,
+        };
+        closed(&mut cases, kit.add(round, &[usd]));
+    }
+
+    let texts =
+        ["", "abc", "привет", "a\"b\\c\n{x}"].map(|text| kit.add(Kind::Text(text.into()), &[]));
+    for (a, b) in texts
+        .iter()
+        .flat_map(|a| texts.iter().map(move |b| (*a, *b)))
+    {
+        for kind in [Kind::Add, Kind::Less, Kind::Equal] {
+            closed(&mut cases, kit.add(kind, &[a, b]));
+        }
+    }
+
+    // Reading arguments, good and bad, by the type of the parameter.
+    let read: [(Type, &[&str]); 8] = [
+        (
+            Type::Int,
+            &["42", "-0", "+5", "9223372036854775808", "4x", ""],
+        ),
+        (Type::Bool, &["true", "false", "True", "1"]),
+        (Type::Text, &["", "a b", "{x}"]),
+        (
+            Type::Decimal,
+            &["12.50", "-0.0", "1e3", ".5", "5.", "-", "+1", "1٣"],
+        ),
+        (
+            Type::Money,
+            &["12.50 USD", "-1 JPY", "1 usd", "1USD", "1  USD", "x USD"],
+        ),
+        (
+            Type::Date,
+            &[
+                "2026-12-18",
+                "0001-01-01",
+                "9999-12-31",
+                "2024-02-29",
+                "2023-02-29",
+                "2026-1-18",
+                "10000-01-01",
+            ],
+        ),
+        (
+            Type::DateTime,
+            &[
+                "2026-12-18T09:30:00+03:00",
+                "2026-12-18T09:30:00Z",
+                "2026-12-18T09:30:00.250-05:30",
+                "2026-12-18T09:30:00+24:00",
+                "0001-01-01T00:00:00+00:01",
+                "9999-12-31T23:59:59.999-23:59",
+                "2026-12-18T24:00:00Z",
+                "2026-12-18T09:30:00",
+                "2026-12-18T09:30:00.5Z",
+            ],
+        ),
+        (
+            Type::Duration,
+            &[
+                "90s",
+                "0.25s",
+                "-3600s",
+                "0.0005s",
+                "1s5",
+                "9223372036854775.807s",
+                "9223372036854775.808s",
+            ],
+        ),
+    ];
+    for (ty, texts) in read {
+        let same = kit.same(ty);
+        cases.extend(texts.iter().map(|text| (same, vec![text.to_string()])));
+    }
+
+    // A moment plus a duration, and durations at their limits.
+    let (moment, duration) = (
+        kit.param(0, 0, Type::DateTime),
+        kit.param(0, 1, Type::Duration),
+    );
+    let later = kit.add(Kind::Add, &[moment, duration]);
+    let less = kit.add(Kind::Less, &[later, moment]);
+    let plus = kit.function(vec![Type::DateTime, Type::Duration], Type::DateTime, later);
+    let earlier = kit.function(vec![Type::DateTime, Type::Duration], Type::Bool, less);
+    for (at, by) in [
+        ("2026-12-18T09:30:00+03:00", "90s"),
+        ("2026-12-31T23:59:59.999Z", "0.001s"),
+        ("9999-12-31T23:59:59Z", "1s"),
+        ("0001-01-01T00:00:00Z", "-0.001s"),
+        ("2026-12-18T09:30:00-05:30", "-86400s"),
+    ] {
+        cases.push((plus, vec![at.into(), by.into()]));
+        cases.push((earlier, vec![at.into(), by.into()]));
+    }
+    let (a, b) = (
+        kit.param(0, 0, Type::Duration),
+        kit.param(0, 1, Type::Duration),
+    );
+    let sum = kit.add(Kind::Add, &[a, b]);
+    let sum = kit.function(vec![Type::Duration; 2], Type::Duration, sum);
+    cases.push((sum, vec!["9223372036854775.807s".into(), "0.001s".into()]));
+    cases.push((sum, vec!["1.5s".into(), "-0.25s".into()]));
+    let (a, b) = (kit.param(0, 0, Type::Date), kit.param(0, 1, Type::Date));
+    let before = kit.add(Kind::Less, &[a, b]);
+    let before = kit.function(vec![Type::Date; 2], Type::Bool, before);
+    cases.push((before, vec!["2026-12-18".into(), "2027-01-01".into()]));
+
+    // Options, results, Match, If, Loop, Call and a closure.
+    let x = kit.param(0, 0, Type::Int);
+    let zero = ints[0];
+    let positive = kit.add(Kind::Less, &[zero, x]);
+    let some = kit.add(Kind::Some, &[x]);
+    let none = kit.add(Kind::None(Type::Int), &[]);
+    let pick = kit.add(Kind::If, &[positive, some, none]);
+    let maybe = kit.function(vec![Type::Int], Type::option(Type::Int), pick);
+    let ok = kit.add(Kind::Ok(Type::Text), &[x]);
+    let error = kit.add(Kind::Err(Type::Int), &[texts[2]]);
+    let result = kit.add(Kind::If, &[positive, ok, error]);
+    let checked = kit.function(vec![Type::Int], Type::result(Type::Int, Type::Text), result);
+    let double = kit.add(Kind::Add, &[x, x]);
+    let double = kit.function(vec![Type::Int], Type::Int, double);
+    let length = kit.add(Kind::Int(-1), &[]);
+    let text = kit.param(0, 0, Type::Text);
+    let minus = kit.function(vec![Type::Text], Type::Int, length);
+    let _ = text;
+    let maybe_call = kit.add(Kind::Call, &[maybe, x]);
+    let matched = kit.add(Kind::Match, &[maybe_call, double, zero]);
+    let checked_call = kit.add(Kind::Call, &[checked, x]);
+    let matched_result = kit.add(Kind::Match, &[checked_call, double, minus]);
+    for (body, result) in [
+        (maybe_call, Type::option(Type::Int)),
+        (checked_call, Type::result(Type::Int, Type::Text)),
+        (matched, Type::Int),
+        (matched_result, Type::Int),
+    ] {
+        let program = kit.function(vec![Type::Int], result, body);
+        for arg in ["5", "-5", "4611686018427387904"] {
+            cases.push((program, vec![arg.into()]));
+        }
+    }
+    // sum_to(n): a loop whose body reads a parameter of the outer function.
+    let (value, step, outer) = (
+        kit.param(0, 0, Type::Int),
+        kit.param(0, 1, Type::Int),
+        kit.param(1, 0, Type::Int),
+    );
+    let plus_outer = kit.add(Kind::Add, &[step, outer]);
+    let next = kit.add(Kind::Add, &[value, plus_outer]);
+    let body = kit.function(vec![Type::Int, Type::Int], Type::Int, next);
+    let n = kit.param(0, 0, Type::Int);
+    let looped = kit.add(Kind::Loop, &[n, zero, body]);
+    let sum_to = kit.function(vec![Type::Int], Type::Int, looped);
+    for arg in ["0", "-3", "100", "20000"] {
+        cases.push((sum_to, vec![arg.into()]));
+    }
+    cases
+}
+
+/// Run the kit in the interpreter and in a target. Gives the number of
+/// cases, or the cases that differ.
+pub fn check(target: &Target, folder: &Path) -> Result<usize> {
+    let mut kit = Kit(Memory::default());
+    let cases = cases(&mut kit);
+    let store = &kit.0;
+    let want: Vec<String> = cases
+        .iter()
+        .map(|(program, args)| {
+            let value =
+                arguments(store, *program, args).and_then(|args| execute(store, *program, args));
+            let line =
+                value.map_or_else(|error| format!("error: {error}"), |value| value.to_string());
+            line.replace('\\', "\\\\").replace('\n', "\\n")
+        })
+        .collect();
+    let source = target.kit(&|hash| store.node(hash), &cases, &|_| None)?;
+    let got = build::script(folder, target, "kit", &source, &[])?;
+    let got: Vec<_> = got.lines().collect();
+    let mut wrong = vec![];
+    for (at, (case, want)) in cases.iter().zip(&want).enumerate() {
+        let got = got.get(at).copied().unwrap_or("(nothing)");
+        if got != want {
+            let kind = store.node(case.0)?.map_or("", |node| node.kind.name());
+            wrong.push(format!(
+                "{kind} {:?} {:?}: want {want}, got {got}",
+                case.0, case.1
+            ));
+        }
+    }
+    match wrong.len() {
+        0 if got.len() == cases.len() => Ok(cases.len()),
+        0 => Err(format!(
+            "the kit printed {} lines for {} cases",
+            got.len(),
+            cases.len()
+        )
+        .into()),
+        count => {
+            wrong.truncate(10);
+            let first = wrong.join("\n");
+            Err(format!("{count} of {} cases differ:\n{first}", cases.len()).into())
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(test: &str) -> std::path::PathBuf {
+        let folder = std::env::temp_dir().join(format!("devon-kit-{test}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        folder
+    }
+
+    #[test]
+    fn the_python_target_passes_the_kit() {
+        let target = Target::load(&folder("none"), "python").unwrap();
+        assert!(check(&target, &folder("python")).unwrap() > 1000);
+    }
+
+    #[test]
+    fn a_target_with_a_bug_fails_the_kit_with_the_cases_that_differ() {
+        let targets = folder("targets");
+        crate::target::copy(&targets, "python", &targets.join("bad")).unwrap();
+        let file = targets.join("bad/target.txt");
+        let text = std::fs::read_to_string(&file).unwrap();
+        // The two branches of `If` change places.
+        let text = text.replace(
+            "{1}(e) if T[{i}].truth({0}(e)) else {2}(e)",
+            "{2}(e) if T[{i}].truth({0}(e)) else {1}(e)",
+        );
+        std::fs::write(&file, text).unwrap();
+        let target = Target::load(&targets, "bad").unwrap();
+        let error = check(&target, &folder("bad")).unwrap_err().to_string();
+        assert!(
+            error.starts_with("12 of 1163 cases differ:\nFn "),
+            "{error}"
+        );
+    }
+}
