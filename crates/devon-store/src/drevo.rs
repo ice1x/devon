@@ -2,6 +2,8 @@
 //!
 //! A Devon node is a drevo node with the label `Node`. Its `hash` and
 //! its canonical `bytes` are hex text, because drevo has no byte type.
+//! `kind` and `data` say the same for people and agents that read the
+//! graph with Cypher, like drevo-mcp; Devon reads only `bytes`.
 //! The graph index is `READS` edges from a node to its inputs. The
 //! property `at` is the place of the input. A node with no `bytes` is
 //! known to the index only. One version of a record is a drevo node
@@ -71,8 +73,12 @@ impl NodeStore for Drevo {
         let params = [
             ("hash", text(hash)),
             ("bytes", text(to_hex(&node.to_bytes()))),
+            ("kind", text(node.kind.name())),
+            ("data", text(format!("{:?}", node.kind))),
         ];
-        self.run("MERGE (n:Node {hash: $hash}) SET n.bytes = $bytes", params)?;
+        let query =
+            "MERGE (n:Node {hash: $hash}) SET n.bytes = $bytes, n.kind = $kind, n.data = $data";
+        self.run(query, params)?;
         Ok(hash)
     }
 
@@ -248,6 +254,34 @@ mod tests {
     #[test]
     fn drevo_can_be_indexed_again() {
         contract::reindex_gives_the_same_index(Drevo::open(folder("reindex").join("db")).unwrap());
+    }
+
+    #[test]
+    fn an_agent_can_read_a_node_with_cypher() {
+        let mut store = Drevo::open(folder("cypher").join("db")).unwrap();
+        let five = save(&mut store, &Node::new(Kind::Int(5), [])).unwrap();
+        let sum = save(&mut store, &Node::new(Kind::Add, [five, five])).unwrap();
+        store
+            .set(Name {
+                name: "ten".into(),
+                hash: sum,
+                params: vec![],
+            })
+            .unwrap();
+        // The queries of README.md, part "AI context".
+        let query = "MATCH (r:Record {kind: 'name', key: $name}) \
+                     RETURN r.fields[0] ORDER BY r.time DESC LIMIT 1";
+        let rows = store.run(query, [("name", text("ten"))]).unwrap();
+        assert_eq!(rows, [[text(sum)]]);
+        let query = "MATCH (n:Node {hash: $hash})-[r:READS]->(i:Node) \
+                     RETURN r.at, i.kind, i.data, i.hash ORDER BY r.at";
+        let rows = store.run(query, [("hash", text(sum))]).unwrap();
+        let input = |at| vec![Value::Integer(at), text("Int"), text("Int(5)"), text(five)];
+        assert_eq!(rows, [input(0), input(1)]);
+        let query =
+            "MATCH (u:Node)-[:READS]->(n:Node {hash: $hash}) RETURN DISTINCT u.kind, u.hash";
+        let rows = store.run(query, [("hash", text(five))]).unwrap();
+        assert_eq!(rows, [[text("Add"), text(sum)]]);
     }
 
     #[test]
