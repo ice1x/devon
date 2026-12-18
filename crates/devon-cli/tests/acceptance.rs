@@ -370,6 +370,49 @@ fn business_values_are_stored_and_run() {
     );
 }
 
+#[test]
+fn the_web_server_answers_through_a_route() {
+    use std::io::{BufRead, BufReader, Read, Write};
+    let store = store("web");
+    demo(&store);
+    devon(&store, &["route", "GET", "/max/{}/{}", "max"]);
+
+    let mut server = Command::new(DEVON);
+    server.args(["--store", &store, "serve", "--port", "0"]);
+    let mut server = server.stdout(std::process::Stdio::piped()).spawn().unwrap();
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().unwrap())
+        .read_line(&mut line)
+        .unwrap();
+    let address = line
+        .trim()
+        .strip_prefix("listening on http://")
+        .unwrap()
+        .to_owned();
+
+    let ask = |target: &str| {
+        let mut stream = std::net::TcpStream::connect(&address).unwrap();
+        let request = format!("GET {target} HTTP/1.1\r\nHost: devon\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        let status = answer.split(' ').nth(1).unwrap().to_owned();
+        (status, answer.rsplit("\r\n\r\n").next().unwrap().to_owned())
+    };
+    let answers = [ask("/max/7/40"), ask("/max/7/x"), ask("/none")];
+    server.kill().unwrap();
+    server.wait().unwrap();
+    assert_eq!(answers[0], ("200".into(), "40".into()));
+    assert_eq!(
+        answers[1],
+        (
+            "400".into(),
+            r#"argument "x" is not a value of type Int"#.into()
+        )
+    );
+    assert_eq!(answers[2], ("404".into(), "no route for GET /none".into()));
+}
+
 /// The lines of one part of a Cargo.toml file.
 fn part(manifest: &str, title: &str) -> String {
     let lines = manifest.lines().skip_while(|line| *line != title).skip(1);

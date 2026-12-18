@@ -2,9 +2,10 @@
 
 mod json;
 mod short;
+mod web;
 
 use clap::{Parser, Subcommand};
-use devon_core::{Checker, Hash, Kind, Node, Type};
+use devon_core::{Checker, Hash, Kind, Node, Route, Type};
 use devon_eval::{FUNCTIONS, Interpreter, TARGET, Value, host};
 use devon_store::{Drevo, GraphIndex, Name, NameStore, NodeStore, Result, reindex, save};
 use serde_json::json;
@@ -32,6 +33,24 @@ enum Command {
         function: String,
         #[arg(long, default_value = TARGET)]
         target: String,
+    },
+    /// Send web requests that fit a path to a handler function
+    Route {
+        method: String,
+        /// Like `/orders/{}`: each `{}` is one value for the handler
+        path: String,
+        handler: String,
+        /// Query keys to read, like `page,size`
+        #[arg(long, value_delimiter = ',')]
+        query: Vec<String>,
+        /// Give the request body to the last parameter
+        #[arg(long)]
+        body: bool,
+    },
+    /// Serve the routes over HTTP on this machine
+    Serve {
+        #[arg(long, default_value_t = 8080)]
+        port: u16,
     },
     /// Type-check a node and everything under it, print its type
     Check { node: String },
@@ -107,6 +126,7 @@ fn line(store: &(impl NodeStore + NameStore), known: &Hashes, hash: Hash) -> Res
         Kind::Duration(duration) => line += &format!(" {duration}"),
         Kind::Money(currency) => line += &format!(" {currency}"),
         Kind::Binding { target, function } => line += &format!(" {target} {function}"),
+        Kind::Route(route) => line += &format!(" {} {}", route.method, route.path),
         Kind::External(external) => {
             line += &format!(
                 " {} {} {}",
@@ -180,6 +200,31 @@ fn check_binding(store: &impl NodeStore, node: &Node) -> Result<()> {
     }
 }
 
+/// The type of a whole program and the types of its parameters.
+fn params(store: &impl NodeStore, hash: Hash) -> Result<(Type, Vec<Type>)> {
+    let program = Checker::new(&|hash| store.node(hash)).check(hash)?;
+    let params = match &program {
+        Type::Fn(signature) => signature.params.clone(),
+        _ => vec![],
+    };
+    Ok((program, params))
+}
+
+/// Run a program. The active binding of an external node is found by
+/// its name.
+fn execute<S: NodeStore + NameStore>(store: &S, hash: Hash, args: Vec<Value>) -> Result<Value> {
+    let get = |hash| store.node(hash);
+    let bindings = |external| {
+        let name = store.name(&binding_name(TARGET, external)).ok()??;
+        match store.node(name.hash).ok()??.kind {
+            Kind::Binding { function, .. } => host(&function).map(|(_, call)| call),
+            _ => None,
+        }
+    };
+    let mut interpreter = Interpreter::new(&get).with_bindings(&bindings);
+    Ok(interpreter.run_program(hash, args)?)
+}
+
 /// Read one argument of a program as a value of this type.
 fn argument(ty: &Type, text: &str) -> Result<Value> {
     let value = match ty {
@@ -236,13 +281,8 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
         }
         Command::Run { node, args } => {
             let hash = resolve(store, &known, &node)?;
-            let get = |hash| store.node(hash);
             // The signature says how to read each argument.
-            let program = Checker::new(&get).check(hash)?;
-            let params = match &program {
-                Type::Fn(signature) => &signature.params[..],
-                _ => &[],
-            };
+            let (program, params) = params(store, hash)?;
             if params.len() != args.len() {
                 return Err(
                     format!("the arguments do not match the program type {program}").into(),
@@ -252,18 +292,30 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
                 .iter()
                 .zip(&args)
                 .map(|(ty, text)| argument(ty, text));
-            let args = args.collect::<Result<_>>()?;
-            // The active binding of an external node is found by its name.
-            let bindings = |external| {
-                let name = store.name(&binding_name(TARGET, external)).ok()??;
-                match store.node(name.hash).ok()??.kind {
-                    Kind::Binding { function, .. } => host(&function).map(|(_, call)| call),
-                    _ => None,
-                }
-            };
-            let mut interpreter = Interpreter::new(&get).with_bindings(&bindings);
-            Ok(interpreter.run_program(hash, args)?.to_string())
+            Ok(execute(store, hash, args.collect::<Result<_>>()?)?.to_string())
         }
+        Command::Route {
+            method,
+            path,
+            handler,
+            query,
+            body,
+        } => {
+            let handler = resolve(store, &known, &handler)?;
+            let text = format!("{method} {path} -> {}", known.short(handler));
+            let name = format!("{}{method} {path}", web::PREFIX);
+            let route = Route {
+                method,
+                path,
+                query,
+                body,
+            };
+            let hash = save(store, &Node::new(Kind::Route(Box::new(route)), [handler]))?;
+            let params = vec![];
+            store.set(Name { name, hash, params })?;
+            Ok(text)
+        }
+        Command::Serve { port } => web::serve(store, port).map(|()| String::new()),
         Command::Deps { node, depth } => {
             let mut lines = vec![];
             let hash = resolve(store, &known, &node)?;
@@ -1193,6 +1245,174 @@ mod tests {
             store.names().unwrap().len(),
             2,
             "one active binding for each target"
+        );
+    }
+
+    /// Ask the web adapter and give the status and the body.
+    fn web(store: &Memory, method: &str, target: &str, body: &str) -> (u16, String) {
+        let reply = web::respond(store, method, target, body);
+        (reply.status, reply.body)
+    }
+
+    #[test]
+    fn a_request_goes_through_a_route_to_a_handler() {
+        let mut store = Memory::default();
+        let (max, _) = max(&mut store);
+        with_tax(&mut store);
+        let said = devon(&mut store, &["route", "GET", "/max/{}/{}", &max]).unwrap();
+        assert_eq!(said, format!("GET /max/{{}}/{{}} -> {max}"));
+        devon(
+            &mut store,
+            &["route", "GET", "/tax/{}", "with_tax", "--query", "rate"],
+        )
+        .unwrap();
+
+        assert_eq!(web(&store, "GET", "/max/2/31", ""), (200, "31".into()));
+        assert_eq!(
+            web(&store, "GET", "/max/-2/-31?x=1", ""),
+            (200, "-2".into())
+        );
+        assert_eq!(
+            web(&store, "GET", "/tax/10.99%20EUR?rate=1.2", ""),
+            (200, "13.19 EUR".into())
+        );
+        // Bad input is the fault of the client.
+        let (status, body) = web(&store, "GET", "/max/2/many", "");
+        assert_eq!(
+            (status, body.as_str()),
+            (400, r#"argument "many" is not a value of type Int"#)
+        );
+        let (status, body) = web(&store, "GET", "/tax/10.99%20EUR", "");
+        assert_eq!(
+            (status, body.as_str()),
+            (400, r#"the query value "rate" is missing"#)
+        );
+        for (method, target) in [
+            ("POST", "/max/2/3"),
+            ("GET", "/max/2"),
+            ("GET", "/min/2/3"),
+            ("GET", "/"),
+        ] {
+            let (status, body) = web(&store, method, target, "");
+            let path = target.split('?').next().unwrap();
+            assert_eq!(
+                (status, body),
+                (404, format!("no route for {method} {path}"))
+            );
+        }
+        // An error inside the program is the fault of the server.
+        let (status, body) = web(
+            &store,
+            "GET",
+            "/tax/99999999999999999999999999999999999999%20EUR?rate=10",
+            "",
+        );
+        assert_eq!(status, 500);
+        assert!(
+            body.ends_with(": the result does not fit in its type"),
+            "{body}"
+        );
+    }
+
+    #[test]
+    fn the_body_and_the_result_have_types() {
+        let mut store = Memory::default();
+        // POST /length gives the body to a bound external node.
+        let length = external(&mut store, "len", r#""Int""#);
+        devon(&mut store, &["bind", &length, "text.length"]).unwrap();
+        devon(&mut store, &["route", "POST", "/length", &length, "--body"]).unwrap();
+        assert_eq!(web(&store, "POST", "/length", "привет"), (200, "6".into()));
+
+        // A Result: an error value is a 400.
+        let parse = external(&mut store, "parse", r#"{"ok": "Int", "error": "Text"}"#);
+        devon(&mut store, &["bind", &parse, "int.parse"]).unwrap();
+        devon(&mut store, &["route", "GET", "/parse/{}", &parse]).unwrap();
+        assert_eq!(web(&store, "GET", "/parse/42", ""), (200, "42".into()));
+        assert_eq!(
+            web(&store, "GET", "/parse/4x", ""),
+            (400, r#""4x" is not a whole number"#.into())
+        );
+
+        // An Option: nothing is a 404. positive(x) = if 0 < x then Some(x) else None
+        let mut add = |json: &str| devon(&mut store, &["add-node", json]).unwrap();
+        let x = add(r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Int"}"#);
+        let zero = add(r#"{"kind": "Int", "value": 0}"#);
+        let less = add(&format!(
+            r#"{{"kind": "Less", "inputs": ["{zero}", "{x}"]}}"#
+        ));
+        let some = add(&format!(r#"{{"kind": "Some", "inputs": ["{x}"]}}"#));
+        let none = add(r#"{"kind": "None", "type": "Int"}"#);
+        let pick = add(&format!(
+            r#"{{"kind": "If", "inputs": ["{less}", "{some}", "{none}"]}}"#
+        ));
+        let signature =
+            add(r#"{"kind": "Signature", "params": ["Int"], "result": {"option": "Int"}}"#);
+        let positive = add(&format!(
+            r#"{{"kind": "Fn", "inputs": ["{signature}", "{pick}"]}}"#
+        ));
+        devon(&mut store, &["route", "GET", "/positive/{}", &positive]).unwrap();
+        assert_eq!(web(&store, "GET", "/positive/7", ""), (200, "7".into()));
+        assert_eq!(
+            web(&store, "GET", "/positive/-7", ""),
+            (404, "not found".into())
+        );
+    }
+
+    #[test]
+    fn a_route_is_a_node_and_a_name() {
+        let mut store = Memory::default();
+        let (max, five) = max(&mut store);
+        devon(&mut store, &["route", "GET", "/max/{}/{}", &max]).unwrap();
+        let route = store
+            .name("route/GET /max/{}/{}")
+            .unwrap()
+            .unwrap()
+            .hash
+            .to_string();
+        let shown = devon(&mut store, &["show", &route]).unwrap();
+        assert!(
+            shown.contains(r#""method":"GET","names""#) && shown.contains(r#""path":"/max/{}/{}""#),
+            "{shown}"
+        );
+        assert_eq!(
+            devon(&mut store, &["add-node", &shown]).unwrap(),
+            route[..8]
+        );
+        let users = devon(&mut store, &["dependents", &max]).unwrap();
+        assert_eq!(
+            users,
+            format!(
+                "{} Route GET /max/{{}}/{{}} = route/GET /max/{{}}/{{}}",
+                &route[..8]
+            )
+        );
+
+        // A route that does not fit its handler is rejected.
+        let text = error(&mut store, &["route", "GET", "/max/{}", &max]);
+        assert!(
+            text.ends_with(": the route gives 1 values, but the handler takes 2"),
+            "{text}"
+        );
+        let text = error(&mut store, &["route", "GET", "/five", &five]);
+        assert!(
+            text.ends_with(": input 0 must be a function, but it is Int"),
+            "{text}"
+        );
+        // A route moves to another handler: the name points to a new node.
+        with_tax(&mut store);
+        devon(&mut store, &["route", "GET", "/max/{}/{}", "with_tax"]).unwrap();
+        assert_eq!(
+            web(&store, "GET", "/max/2%20USD/1.5", ""),
+            (200, "3 USD".into())
+        );
+        assert_eq!(
+            store
+                .names()
+                .unwrap()
+                .iter()
+                .filter(|name| name.name.starts_with("route/"))
+                .count(),
+            1
         );
     }
 

@@ -58,6 +58,29 @@ pub enum Kind {
         target: String,
         function: String,
     },
+    /// One line of the web route table: which requests go to the
+    /// handler function (the input). It is data, not a value.
+    Route(Box<Route>),
+}
+
+/// How a web request becomes the arguments of a handler. The values
+/// are given to the parameters in this order: path, query, body.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Route {
+    pub method: String,
+    /// Like `/orders/{}/items`: each `{}` is one value.
+    pub path: String,
+    /// The keys of the query string to read.
+    pub query: Vec<String>,
+    /// Give the request body to the last parameter, as text.
+    pub body: bool,
+}
+
+impl Route {
+    /// How many values the route gives to the handler.
+    pub fn values(&self) -> usize {
+        self.path.matches("{}").count() + self.query.len() + usize::from(self.body)
+    }
 }
 
 /// Which library thing an external node stands for. All of it is part
@@ -108,6 +131,7 @@ impl Kind {
             Self::Match => "Match",
             Self::External(_) => "External",
             Self::Binding { .. } => "Binding",
+            Self::Route(_) => "Route",
         }
     }
 }

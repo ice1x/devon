@@ -18,10 +18,13 @@
 //! `{"kind": "Binding", "target": "interpreter", "function": "text.length",
 //! "inputs": ["<external>"]}`
 //!
+//! `{"kind": "Route", "method": "GET", "path": "/orders/{}", "query": ["page"],
+//! "body": false, "inputs": ["<handler>"]}`
+//!
 //! A type is a name like `"Int"`, or `{"params": [...], "result": ...}`
 //! for a function, `{"option": ...}`, or `{"ok": ..., "error": ...}`.
 
-use devon_core::{External, Hash, Kind, Node, Signature, Type};
+use devon_core::{External, Hash, Kind, Node, Route, Signature, Type};
 use devon_store::Result;
 use serde_json::{Value, json};
 
@@ -69,6 +72,16 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
             target: text(json, "target")?.into(),
             function: text(json, "function")?.into(),
         },
+        "Route" => Kind::Route(Box::new(Route {
+            method: text(json, "method")?.into(),
+            path: text(json, "path")?.into(),
+            query: match &json["query"] {
+                Value::Null => vec![],
+                keys => serde_json::from_value(keys.clone())
+                    .map_err(|_| "\"query\" is a list of texts")?,
+            },
+            body: json["body"].as_bool().unwrap_or(false),
+        })),
         "None" => Kind::None(to_type(&json["type"])?),
         "Ok" => Kind::Ok(to_type(&json["error"])?),
         "Err" => Kind::Err(to_type(&json["ok"])?),
@@ -163,6 +176,12 @@ pub fn from_node(node: &Node, show: impl Fn(Hash) -> String) -> Value {
             "lock": Hash(external.lock).to_string(),
         }),
         Kind::Binding { target, function } => json!({ "target": target, "function": function }),
+        Kind::Route(route) => json!({
+            "method": route.method,
+            "path": route.path,
+            "query": route.query,
+            "body": route.body,
+        }),
         Kind::None(ty) => json!({ "type": from_type(ty) }),
         Kind::Ok(error) => json!({ "error": from_type(error) }),
         Kind::Err(ok) => json!({ "ok": from_type(ok) }),
