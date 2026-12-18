@@ -5,7 +5,15 @@
 //! `{"kind": "Param", "depth": 0, "index": 1, "type": "Int"}`
 //! `{"kind": "Signature", "params": ["Int"], "result": "Bool"}`
 //!
-//! A function type is `{"params": [...], "result": ...}`.
+//! `{"kind": "Decimal", "value": "12.50"}`: also `Text`, `Date`,
+//! `DateTime` and `Duration`, always with the value as text.
+//! `{"kind": "Money", "currency": "USD", "inputs": ["<decimal>"]}`
+//! `{"kind": "Round", "places": 2, "mode": "half_even", "inputs": [...]}`
+//! `{"kind": "None", "type": "Int"}`, `{"kind": "Ok", "error": "Text", ...}`,
+//! `{"kind": "Err", "ok": "Int", ...}`
+//!
+//! A type is a name like `"Int"`, or `{"params": [...], "result": ...}`
+//! for a function, `{"option": ...}`, or `{"ok": ..., "error": ...}`.
 
 use devon_core::{Hash, Kind, Node, Signature, Type};
 use devon_store::Result;
@@ -26,6 +34,25 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
         "Loop" => Kind::Loop,
         "Call" => Kind::Call,
         "Fn" => Kind::Fn,
+        "Equal" => Kind::Equal,
+        "Some" => Kind::Some,
+        "Match" => Kind::Match,
+        "Text" => Kind::Text(text(json, "value")?.into()),
+        "Decimal" => Kind::Decimal(text(json, "value")?.parse()?),
+        "Date" => Kind::Date(text(json, "value")?.parse()?),
+        "DateTime" => Kind::DateTime(text(json, "value")?.parse()?),
+        "Duration" => Kind::Duration(text(json, "value")?.parse()?),
+        "Money" => Kind::Money(text(json, "currency")?.parse()?),
+        "Round" => Kind::Round {
+            places: json["places"]
+                .as_u64()
+                .and_then(|n| u8::try_from(n).ok())
+                .ok_or("Round needs \"places\" from 0 to 255")?,
+            mode: text(json, "mode")?.parse()?,
+        },
+        "None" => Kind::None(to_type(&json["type"])?),
+        "Ok" => Kind::Ok(to_type(&json["error"])?),
+        "Err" => Kind::Err(to_type(&json["ok"])?),
         "Signature" => Kind::Signature(signature(json)?),
         "Param" => Kind::Param {
             depth: number(json, "depth")?,
@@ -45,6 +72,14 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
     Ok(Node { kind, inputs })
 }
 
+/// The text under a key.
+fn text<'a>(json: &'a Value, key: &str) -> Result<&'a str> {
+    let kind = json["kind"].as_str().unwrap_or("the node");
+    Ok(json[key]
+        .as_str()
+        .ok_or_else(|| format!("{kind} needs a text \"{key}\""))?)
+}
+
 fn number(json: &Value, key: &str) -> Result<u32> {
     let number = json[key].as_u64().and_then(|n| u32::try_from(n).ok());
     Ok(number.ok_or_else(|| format!("Param needs a small whole number \"{key}\""))?)
@@ -60,14 +95,30 @@ fn signature(json: &Value) -> Result<Signature> {
     })
 }
 
+const SIMPLE: [Type; 8] = [
+    Type::Int,
+    Type::Bool,
+    Type::Text,
+    Type::Decimal,
+    Type::Money,
+    Type::Date,
+    Type::DateTime,
+    Type::Duration,
+];
+
 fn to_type(json: &Value) -> Result<Type> {
+    let simple = |name: &str| SIMPLE.into_iter().find(|ty| ty.to_string() == name);
     match json {
-        Value::String(name) if name == "Int" => Ok(Type::Int),
-        Value::String(name) if name == "Bool" => Ok(Type::Bool),
-        Value::Object(_) => Ok(Type::Fn(Box::new(signature(json)?))),
-        other => {
-            Err(format!("{other} is not a type: use \"Int\", \"Bool\" or a function type").into())
+        Value::Object(parts) if parts.contains_key("option") => {
+            Ok(Type::option(to_type(&json["option"])?))
         }
+        Value::Object(parts) if parts.contains_key("ok") => Ok(Type::result(
+            to_type(&json["ok"])?,
+            to_type(&json["error"])?,
+        )),
+        Value::Object(_) => Ok(Type::Fn(Box::new(signature(json)?))),
+        Value::String(name) => Ok(simple(name).ok_or_else(|| format!("\"{name}\" is not a type"))?),
+        other => Err(format!("{other} is not a type").into()),
     }
 }
 
@@ -79,6 +130,16 @@ pub fn from_node(node: &Node, show: impl Fn(Hash) -> String) -> Value {
             json!({ "depth": depth, "index": index, "type": from_type(ty) })
         }
         Kind::Signature(signature) => from_signature(signature),
+        Kind::Text(text) => json!({ "value": text }),
+        Kind::Decimal(decimal) => json!({ "value": decimal.to_string() }),
+        Kind::Date(date) => json!({ "value": date.to_string() }),
+        Kind::DateTime(moment) => json!({ "value": moment.to_string() }),
+        Kind::Duration(duration) => json!({ "value": duration.to_string() }),
+        Kind::Money(currency) => json!({ "currency": currency.to_string() }),
+        Kind::Round { places, mode } => json!({ "places": places, "mode": mode.to_string() }),
+        Kind::None(ty) => json!({ "type": from_type(ty) }),
+        Kind::Ok(error) => json!({ "error": from_type(error) }),
+        Kind::Err(ok) => json!({ "ok": from_type(ok) }),
         _ => json!({}),
     };
     json["hash"] = show(node.hash()).into();
@@ -97,6 +158,8 @@ fn from_signature(signature: &Signature) -> Value {
 fn from_type(ty: &Type) -> Value {
     match ty {
         Type::Fn(signature) => from_signature(signature),
+        Type::Option(value) => json!({ "option": from_type(value) }),
+        Type::Result(ok, error) => json!({ "ok": from_type(ok), "error": from_type(error) }),
         simple => simple.to_string().into(),
     }
 }

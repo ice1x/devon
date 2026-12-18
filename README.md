@@ -36,8 +36,8 @@ Name: the first trees appeared in the Devonian period, and drevo means "tree". I
 | Kind | Inputs | Output |
 |---|---|---|
 | `Int` | data: a number | `Int` |
-| `Add`, `Mul` | `a: Int`, `b: Int` | `Int` |
-| `Less` | `a: Int`, `b: Int` | `Bool` |
+| `Add`, `Mul` | `a: T`, `b: T` | `T` |
+| `Less`, `Equal` | `a: T`, `b: T` | `Bool` |
 | `If` | `cond: Bool`, `then: T`, `else: T` | `T` |
 | `Loop` | `count: Int`, `init: T`, `body: Fn(T, Int) -> T` | `T` |
 | `Call` | `fn`, `args...` | result type of `fn` |
@@ -45,13 +45,51 @@ Name: the first trees appeared in the Devonian period, and drevo means "tree". I
 | `Fn` | signature, body | `Fn(...)` |
 | `Param` | data: `depth`, `index`, type | that type |
 
-- Types: `Int` (64-bit signed), `Bool`, `Fn(T1, ..., Tn) -> T`.
+- Types: `Int` (64-bit signed), `Bool`, `Fn(T1, ..., Tn) -> T`, and the business types below.
 - `Param` is a position, not a name. `depth` 0 is the nearest `Fn` around it, 1 is the next one out. A `Loop` body reads a value of the outer function with `depth = 1`.
 - `Param` also holds its type, so every node has a type on its own. An `Fn` checks that the parameters in its body match its signature.
 - A node can be saved before the `Fn` around it exists. `check` and `run` need a whole program: no parameter may point outside every `Fn`.
 - `Loop` runs its body `count` times. The body gets the value so far and the step number, from 0. A count below 1 runs nothing.
-- Arithmetic is checked: a result that does not fit in 64 bits is an error.
+- Arithmetic is checked: a result that does not fit in its type is an error.
 - All nodes are pure: no I/O, no shared state. No recursion; use `Loop`.
+
+### Business types
+
+Each type has one exact meaning, in whole numbers only, so every target language can give the same results.
+
+| Type | What it is | Text form |
+|---|---|---|
+| `Text` | UTF-8 text | as it is |
+| `Decimal` | exact number: 128-bit units and up to 38 fraction digits | `12.5` |
+| `Money` | a decimal amount and a currency of three capital letters | `12.5 USD` |
+| `Date` | a day of the calendar, year 1 to 9999 | `2026-12-18` |
+| `DateTime` | a moment in milliseconds, with its offset from UTC | `2026-12-18T09:30:00+03:00` |
+| `Duration` | milliseconds | `90s`, `0.25s` |
+| `Option<T>` | a value or nothing | `Some(5)`, `None` |
+| `Result<T, E>` | a good value or an error value | `Ok(5)`, `Err(no)` |
+
+| Kind | Inputs | Output |
+|---|---|---|
+| `Text`, `Decimal`, `Date`, `DateTime`, `Duration` | data: the value | that type |
+| `Money` | data: currency; `amount: Decimal` | `Money` |
+| `Round` | data: `places`, `mode`; a `Decimal` or `Money` | the same type |
+| `Some` | `value: T` | `Option<T>` |
+| `None` | data: `T` | `Option<T>` |
+| `Ok` | data: `E`; `value: T` | `Result<T, E>` |
+| `Err` | data: `T`; `error: E` | `Result<T, E>` |
+| `Match` | `Option<T>`, `Fn(T) -> R`, `R` | `R` |
+| `Match` | `Result<T, E>`, `Fn(T) -> R`, `Fn(E) -> R` | `R` |
+
+- `Add` works on two `Int`, `Decimal`, `Money`, `Duration` or `Text` (it joins text), and on `DateTime` + `Duration`.
+- `Mul` works on two `Int` or `Decimal`, and on `Money` * `Decimal`.
+- `Less` works on two `Int`, `Decimal`, `Money`, `Date`, `DateTime`, `Duration` or `Text`. Text is compared by its UTF-8 bytes, moments by time.
+- `Equal` works on two values of any one type but a function. Two moments are equal only with the same offset. Money in two currencies is not equal.
+- A decimal has one form: `12.50` is stored as `12.5`. So equal numbers have equal hashes.
+- `Add` and `Less` on money in two currencies are an error at run time.
+- `Round` keeps `places` fraction digits. Modes: `half_even` (usual for money), `half_up`, `down`.
+- A moment always has an offset. Named time zones are not supported: their rules change, so two machines could give two answers.
+- `Match` runs only the branch of the case that happened.
+- Not here yet: subtraction, division, date arithmetic, text functions. Add them as new kinds when a program needs them.
 
 ### Storage
 
@@ -100,7 +138,18 @@ A node in JSON. `inputs` are hashes or names. `show` prints the same form, with 
 {"kind": "Fn", "inputs": ["<signature>", "<body>"]}
 ```
 
-A type is `"Int"`, `"Bool"`, or a function type: `{"params": [...], "result": ...}`. The store is in `.devon/db`; `--store <path>` changes it.
+Business nodes hold their value as text, in the form of the table above:
+
+```json
+{"kind": "Decimal", "value": "12.50"}
+{"kind": "Money", "currency": "USD", "inputs": ["<decimal>"]}
+{"kind": "Round", "places": 2, "mode": "half_even", "inputs": ["<hash>"]}
+{"kind": "None", "type": "Int"}
+{"kind": "Ok", "error": "Text", "inputs": ["<hash>"]}
+{"kind": "Err", "ok": "Int", "inputs": ["<hash>"]}
+```
+
+A type is a name like `"Int"` or `"Money"`, a function type `{"params": [...], "result": ...}`, `{"option": ...}`, or `{"ok": ..., "error": ...}`. `run` reads each argument by the type in the signature: `devon run with_tax "10.99 EUR" 1.2`. The store is in `.devon/db`; `--store <path>` changes it.
 
 `deps` and `dependents` print one short line for each node: hash, kind, data, names. `deps` moves each step two spaces to the right. A node that is used twice is opened once.
 
@@ -202,7 +251,7 @@ Text syntax, visual editor, strings, lists, records, I/O, recursion, speed work,
 
 Do not start before the PoC is done.
 
-- [ ] 00031 - Business types: `Decimal`, `Money` (amount, currency, rounding), `Date` and `DateTime` (time zone always given), `Duration`, `Option<T>`, `Result<T, E>`, `Text` (UTF-8)
+- [x] 00031 - Business types: `Decimal`, `Money` (amount, currency, rounding), `Date` and `DateTime` (time zone always given), `Duration`, `Option<T>`, `Result<T, E>`, `Text` (UTF-8)
 - [ ] 00032 - External nodes: one node per library thing we use (for example `HttpRequest`); no body; hash = signature + package name + version + lock file hash
 - [ ] 00033 - Bindings: data that connects an external node to a real function in a target language; one generic binding runtime per language
 - [ ] 00034 - Web flow with one framework: request -> typed input -> pure handler node -> response; route table in the graph

@@ -323,6 +323,53 @@ fn data_survives_a_restart() {
     );
 }
 
+#[test]
+fn business_values_are_stored_and_run() {
+    let store = store("business");
+    let price = node(
+        &store,
+        r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Money"}"#,
+    );
+    let rate = node(&store, r#"{"kind": "Decimal", "value": "1.075"}"#);
+    let product = node(&store, &with_inputs("Mul", &[&price, &rate]));
+    let round = format!(
+        r#"{{"kind": "Round", "places": 2, "mode": "half_even", "inputs": ["{product}"]}}"#
+    );
+    let body = node(&store, &round);
+    let signature = node(
+        &store,
+        r#"{"kind": "Signature", "params": ["Money"], "result": "Money"}"#,
+    );
+    let function = node(&store, &with_inputs("Fn", &[&signature, &body]));
+    devon(
+        &store,
+        &["name", "with_tax", &function, "--params", "price"],
+    );
+
+    assert_eq!(
+        devon(&store, &["check", "with_tax"]),
+        "Fn(Money) -> Money\n"
+    );
+    assert_eq!(
+        devon(&store, &["run", "with_tax", "59.97 USD"]),
+        "64.47 USD\n"
+    );
+    assert_eq!(
+        devon(&store, &["run", "with_tax", "-59.97 JPY"]),
+        "-64.47 JPY\n"
+    );
+    let lines = devon(&store, &["deps", "with_tax", "--depth", "3"]);
+    assert!(
+        lines.contains(" Decimal 1.075\n") && lines.contains(" Round 2 half_even\n"),
+        "{lines}"
+    );
+    let text = fail(&store, &["run", "with_tax", "59.97"]);
+    assert_eq!(
+        text,
+        r#"error: argument "59.97" is not a value of type Money"#
+    );
+}
+
 /// The lines of one part of a Cargo.toml file.
 fn part(manifest: &str, title: &str) -> String {
     let lines = manifest.lines().skip_while(|line| *line != title).skip(1);

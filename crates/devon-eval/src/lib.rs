@@ -1,6 +1,8 @@
 //! The tree-walking interpreter.
 
-use devon_core::{Checker, Hash, Kind, Lookup, Node, Type, TypeError};
+use devon_core::{
+    Checker, Currency, Date, DateTime, Decimal, Duration, Hash, Kind, Lookup, Node, Type, TypeError,
+};
 use std::{cell::RefCell, collections::HashMap, error::Error, fmt, rc::Rc};
 
 /// The result of running a node.
@@ -9,6 +11,31 @@ pub enum Value {
     Int(i64),
     Bool(bool),
     Fn(Rc<Closure>),
+    Text(Rc<str>),
+    Decimal(Decimal),
+    Money(Decimal, Currency),
+    Date(Date),
+    DateTime(DateTime),
+    Duration(Duration),
+    Option(Option<Rc<Value>>),
+    Result(Result<Rc<Value>, Rc<Value>>),
+}
+
+impl Value {
+    /// The type of a value that can be an argument of a program.
+    fn simple_type(&self) -> Option<Type> {
+        Some(match self {
+            Self::Int(_) => Type::Int,
+            Self::Bool(_) => Type::Bool,
+            Self::Text(_) => Type::Text,
+            Self::Decimal(_) => Type::Decimal,
+            Self::Money(..) => Type::Money,
+            Self::Date(_) => Type::Date,
+            Self::DateTime(_) => Type::DateTime,
+            Self::Duration(_) => Type::Duration,
+            Self::Fn(_) | Self::Option(_) | Self::Result(_) => return None,
+        })
+    }
 }
 
 /// A function value: a function node and the arguments around it.
@@ -54,6 +81,16 @@ impl fmt::Display for Value {
             Self::Int(n) => n.fmt(f),
             Self::Bool(b) => b.fmt(f),
             Self::Fn(closure) => write!(f, "{closure:?}"),
+            Self::Text(text) => text.fmt(f),
+            Self::Decimal(decimal) => decimal.fmt(f),
+            Self::Money(amount, currency) => write!(f, "{amount} {currency}"),
+            Self::Date(date) => date.fmt(f),
+            Self::DateTime(moment) => moment.fmt(f),
+            Self::Duration(duration) => duration.fmt(f),
+            Self::Option(Some(value)) => write!(f, "Some({value})"),
+            Self::Option(None) => f.write_str("None"),
+            Self::Result(Ok(value)) => write!(f, "Ok({value})"),
+            Self::Result(Err(error)) => write!(f, "Err({error})"),
         }
     }
 }
@@ -79,8 +116,10 @@ pub enum EvalError {
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Fault {
-    /// The result does not fit in 64 bits.
+    /// The result does not fit in its type.
     Overflow,
+    /// Two amounts of money have different currencies.
+    Currency,
     /// The node does not type-check, so it cannot run.
     Unchecked,
 }
@@ -102,7 +141,8 @@ impl fmt::Display for EvalError {
 impl fmt::Display for Fault {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         f.write_str(match self {
-            Self::Overflow => "the result does not fit in 64 bits",
+            Self::Overflow => "the result does not fit in its type",
+            Self::Currency => "the two amounts have different currencies",
             Self::Unchecked => "the node does not type-check",
         })
     }
@@ -145,16 +185,12 @@ impl<'a> Interpreter<'a> {
     /// any other program takes no arguments.
     pub fn run_program(&mut self, hash: Hash, args: Vec<Value>) -> Result<Value, EvalError> {
         let program = self.checker.check(hash).map_err(EvalError::Type)?;
-        let given = args.iter().map(|arg| match arg {
-            Value::Int(_) => Some(&Type::Int),
-            Value::Bool(_) => Some(&Type::Bool),
-            Value::Fn(_) => None,
-        });
+        let given = args.iter().map(Value::simple_type);
         let params = match &program {
             Type::Fn(signature) => &signature.params[..],
             _ => &[],
         };
-        if !given.eq(params.iter().map(Some)) {
+        if !given.eq(params.iter().cloned().map(Some)) {
             return Err(EvalError::Args { program });
         }
         match self.eval(hash)? {
@@ -219,17 +255,77 @@ impl<'a> Interpreter<'a> {
         let fail = |fault| EvalError::Node { hash, kind, fault };
         match &node.kind {
             Kind::Int(n) => Ok(Value::Int(*n)),
-            Kind::Add | Kind::Mul | Kind::Less => {
+            Kind::Text(text) => Ok(Value::Text(text.as_str().into())),
+            Kind::Decimal(decimal) => Ok(Value::Decimal(*decimal)),
+            Kind::Date(date) => Ok(Value::Date(*date)),
+            Kind::DateTime(moment) => Ok(Value::DateTime(*moment)),
+            Kind::Duration(duration) => Ok(Value::Duration(*duration)),
+            Kind::Add | Kind::Mul | Kind::Less | Kind::Equal => {
+                use Value::*;
                 let (a, b) = (self.input(node, 0, env)?, self.input(node, 1, env)?);
-                let (Value::Int(a), Value::Int(b)) = (a, b) else {
-                    return Err(fail(Fault::Unchecked));
-                };
-                let result = match node.kind {
-                    Kind::Add => a.checked_add(b).map(Value::Int),
-                    Kind::Mul => a.checked_mul(b).map(Value::Int),
-                    _ => Some(Value::Bool(a < b)),
+                if matches!((&a, &b), (Money(_, c), Money(_, d)) if c != d)
+                    && node.kind != Kind::Equal
+                {
+                    return Err(fail(Fault::Currency));
+                }
+                let result = match (&node.kind, a, b) {
+                    (Kind::Equal, a, b) => Some(Bool(a == b)),
+                    (Kind::Add, Int(a), Int(b)) => a.checked_add(b).map(Int),
+                    (Kind::Add, Decimal(a), Decimal(b)) => a.checked_add(b).map(Decimal),
+                    (Kind::Add, Money(a, c), Money(b, _)) => {
+                        a.checked_add(b).map(|sum| Money(sum, c))
+                    }
+                    (Kind::Add, Duration(a), Duration(b)) => {
+                        a.0.checked_add(b.0)
+                            .map(|sum| Duration(devon_core::Duration(sum)))
+                    }
+                    (Kind::Add, DateTime(a), Duration(b)) => a.plus(b).map(DateTime),
+                    (Kind::Add, Text(a), Text(b)) => Some(Text(format!("{a}{b}").into())),
+                    (Kind::Mul, Int(a), Int(b)) => a.checked_mul(b).map(Int),
+                    (Kind::Mul, Decimal(a), Decimal(b)) => a.checked_mul(b).map(Decimal),
+                    (Kind::Mul, Money(a, c), Decimal(b)) => {
+                        a.checked_mul(b).map(|amount| Money(amount, c))
+                    }
+                    (Kind::Less, Int(a), Int(b)) => Some(Bool(a < b)),
+                    (Kind::Less, Decimal(a), Decimal(b))
+                    | (Kind::Less, Money(a, _), Money(b, _)) => Some(Bool(a < b)),
+                    (Kind::Less, Date(a), Date(b)) => Some(Bool(a < b)),
+                    // Moments are compared by time; the offset does not matter.
+                    (Kind::Less, DateTime(a), DateTime(b)) => Some(Bool(a.millis() < b.millis())),
+                    (Kind::Less, Duration(a), Duration(b)) => Some(Bool(a < b)),
+                    // Text is compared by its UTF-8 bytes.
+                    (Kind::Less, Text(a), Text(b)) => Some(Bool(a < b)),
+                    _ => return Err(fail(Fault::Unchecked)),
                 };
                 result.ok_or_else(|| fail(Fault::Overflow))
+            }
+            Kind::Money(currency) => match self.input(node, 0, env)? {
+                Value::Decimal(amount) => Ok(Value::Money(amount, *currency)),
+                _ => Err(fail(Fault::Unchecked)),
+            },
+            Kind::Round { places, mode } => match self.input(node, 0, env)? {
+                Value::Decimal(number) => Ok(Value::Decimal(number.round(*places, *mode))),
+                Value::Money(amount, currency) => {
+                    Ok(Value::Money(amount.round(*places, *mode), currency))
+                }
+                _ => Err(fail(Fault::Unchecked)),
+            },
+            Kind::Some => Ok(Value::Option(Some(self.input(node, 0, env)?.into()))),
+            Kind::None(_) => Ok(Value::Option(None)),
+            Kind::Ok(_) => Ok(Value::Result(Ok(self.input(node, 0, env)?.into()))),
+            Kind::Err(_) => Ok(Value::Result(Err(self.input(node, 0, env)?.into()))),
+            // Only the branch of the case that happened runs.
+            Kind::Match => {
+                let (branch, value) = match self.input(node, 0, env)? {
+                    Value::Option(Some(value)) | Value::Result(Ok(value)) => (1, value),
+                    Value::Option(None) => return self.input(node, 2, env),
+                    Value::Result(Err(error)) => (2, error),
+                    _ => return Err(fail(Fault::Unchecked)),
+                };
+                match self.input(node, branch, env)? {
+                    Value::Fn(function) => self.apply(&function, vec![Rc::unwrap_or_clone(value)]),
+                    _ => Err(fail(Fault::Unchecked)),
+                }
             }
             // Only the chosen branch runs.
             Kind::If => match self.input(node, 0, env)? {
@@ -401,7 +497,7 @@ mod tests {
                     fault
                 }
             );
-            let text = format!("{name} {hash:?}: the result does not fit in 64 bits");
+            let text = format!("{name} {hash:?}: the result does not fit in its type");
             assert_eq!(error.to_string(), text);
         }
     }
@@ -633,7 +729,7 @@ mod tests {
         let (x, max) = (g.param(0, 0), g.int(i64::MAX));
         let hash = g.add(Kind::Add, &[x, max]);
         let function = g.function(1, Type::Int, hash);
-        let text = format!("Add {hash:?}: the result does not fit in 64 bits");
+        let text = format!("Add {hash:?}: the result does not fit in its type");
         assert_eq!(
             run(&g, function, &[Value::Int(1)]).unwrap_err().to_string(),
             text
@@ -647,6 +743,240 @@ mod tests {
         let gone = Node::new(Kind::Int(9), []).hash();
         let text = format!("node {gone:?} is not in the store");
         assert_eq!(run(&g, gone, &[]).unwrap_err().to_string(), text);
+    }
+
+    /// Short ways to make business values in tests.
+    impl Graph {
+        fn text(&mut self, text: &str) -> Hash {
+            self.add(Kind::Text(text.into()), &[])
+        }
+
+        fn decimal(&mut self, number: &str) -> Hash {
+            self.add(Kind::Decimal(number.parse().unwrap()), &[])
+        }
+
+        fn money(&mut self, amount: &str, currency: &str) -> Hash {
+            let amount = self.decimal(amount);
+            self.add(Kind::Money(currency.parse().unwrap()), &[amount])
+        }
+
+        fn moment(&mut self, text: &str) -> Hash {
+            self.add(Kind::DateTime(text.parse().unwrap()), &[])
+        }
+
+        fn duration(&mut self, text: &str) -> Hash {
+            self.add(Kind::Duration(text.parse().unwrap()), &[])
+        }
+
+        /// Run a node of two inputs and print the result.
+        fn two(&mut self, kind: Kind, a: Hash, b: Hash) -> String {
+            let node = self.add(kind, &[a, b]);
+            self.eval(node)
+                .map_or_else(|error| error.to_string(), |value| value.to_string())
+        }
+    }
+
+    #[test]
+    fn decimals_and_money_are_exact() {
+        let mut g = Graph::default();
+        let (a, b) = (g.decimal("0.1"), g.decimal("0.2"));
+        assert_eq!(g.two(Kind::Add, a, b), "0.3");
+        assert_eq!(g.two(Kind::Mul, a, b), "0.02");
+        assert_eq!(g.two(Kind::Less, a, b), "true");
+        let same = g.decimal("0.10");
+        assert_eq!(g.two(Kind::Equal, a, same), "true");
+
+        // 3 items for 19.99 USD each, with 7.5% tax, rounded to cents.
+        let (price, count, tax) = (g.money("19.99", "USD"), g.decimal("3"), g.decimal("1.075"));
+        let total = g.add(Kind::Mul, &[price, count]);
+        let with_tax = g.add(Kind::Mul, &[total, tax]);
+        assert_eq!(g.eval(with_tax).unwrap().to_string(), "64.46775 USD");
+        for (mode, want) in [
+            ("half_even", "64.47 USD"),
+            ("half_up", "64.47 USD"),
+            ("down", "64.46 USD"),
+        ] {
+            let round = Kind::Round {
+                places: 2,
+                mode: mode.parse().unwrap(),
+            };
+            let rounded = g.add(round, &[with_tax]);
+            assert_eq!(g.eval(rounded).unwrap().to_string(), want);
+        }
+        let cents = Kind::Round {
+            places: 0,
+            mode: "half_even".parse().unwrap(),
+        };
+        let half = g.decimal("2.5");
+        let rounded = g.add(cents, &[half]);
+        assert_eq!(g.eval(rounded).unwrap().to_string(), "2");
+
+        let more = g.money("0.01", "USD");
+        assert_eq!(g.two(Kind::Add, price, more), "20 USD");
+        assert_eq!(g.two(Kind::Less, more, price), "true");
+    }
+
+    #[test]
+    fn two_currencies_never_mix() {
+        let mut g = Graph::default();
+        let (usd, eur) = (g.money("5", "USD"), g.money("5", "EUR"));
+        for kind in [Kind::Add, Kind::Less] {
+            let node = g.add(kind.clone(), &[usd, eur]);
+            let (hash, kind, fault) = (node, kind.name(), Fault::Currency);
+            assert_eq!(g.eval(node), Err(EvalError::Node { hash, kind, fault }));
+        }
+        assert!(
+            g.two(Kind::Add, usd, eur)
+                .ends_with(": the two amounts have different currencies")
+        );
+        assert_eq!(g.two(Kind::Equal, usd, eur), "false");
+        assert_eq!(g.two(Kind::Equal, usd, usd), "true");
+    }
+
+    #[test]
+    fn a_number_that_does_not_fit_is_an_error() {
+        let mut g = Graph::default();
+        let big = g.decimal(&"9".repeat(38));
+        let tiny = g.decimal("0.00000000000000000001");
+        for (kind, a, b) in [
+            (Kind::Mul, big, big),
+            (Kind::Add, big, tiny),
+            (Kind::Mul, tiny, tiny),
+        ] {
+            assert!(
+                g.two(kind, a, b)
+                    .ends_with(": the result does not fit in its type")
+            );
+        }
+        let (end, second) = (g.moment("9999-12-31T23:59:59Z"), g.duration("1s"));
+        assert!(
+            g.two(Kind::Add, end, second)
+                .ends_with(": the result does not fit in its type")
+        );
+    }
+
+    #[test]
+    fn time_text_and_dates_work() {
+        let mut g = Graph::default();
+        let (start, hour) = (g.moment("2026-12-31T23:30:00+03:00"), g.duration("3600s"));
+        assert_eq!(g.two(Kind::Add, start, hour), "2027-01-01T00:30:00+03:00");
+        assert_eq!(g.two(Kind::Add, hour, hour), "7200s");
+        // The same moment with another offset: not less, not more, but another value.
+        let other = g.moment("2026-12-31T20:30:00Z");
+        assert_eq!(g.two(Kind::Less, start, other), "false");
+        assert_eq!(g.two(Kind::Less, other, start), "false");
+        assert_eq!(g.two(Kind::Equal, start, other), "false");
+        let later = g.moment("2026-12-31T20:30:00.001Z");
+        assert_eq!(g.two(Kind::Less, start, later), "true");
+
+        let day = |g: &mut Graph, text: &str| g.add(Kind::Date(text.parse().unwrap()), &[]);
+        let (a, b) = (day(&mut g, "2026-12-18"), day(&mut g, "2027-01-01"));
+        assert_eq!(g.two(Kind::Less, a, b), "true");
+        assert_eq!(g.eval(a).unwrap().to_string(), "2026-12-18");
+
+        let (hello, world) = (g.text("Привет, "), g.text("мир"));
+        assert_eq!(g.two(Kind::Add, hello, world), "Привет, мир");
+        let (apple, banana) = (g.text("apple"), g.text("banana"));
+        assert_eq!(g.two(Kind::Less, apple, banana), "true");
+        assert_eq!(g.two(Kind::Equal, apple, apple), "true");
+    }
+
+    #[test]
+    fn match_runs_the_branch_of_the_case_that_happened() {
+        let mut g = Graph::default();
+        let (five, ten, zero, oops) = (g.int(5), g.int(10), g.int(0), g.text("oops"));
+        // twice(x) = x + x; size(error) = 0
+        let x = g.param(0, 0);
+        let sum = g.add(Kind::Add, &[x, x]);
+        let twice = g.function(1, Type::Int, sum);
+        let signature = Signature {
+            params: vec![Type::Text],
+            result: Type::Int,
+        };
+        let signature = g.add(Kind::Signature(signature), &[]);
+        let size = g.add(Kind::Fn, &[signature, zero]);
+
+        let (some, none) = (
+            g.add(Kind::Some, &[five]),
+            g.add(Kind::None(Type::Int), &[]),
+        );
+        let (ok, err) = (
+            g.add(Kind::Ok(Type::Text), &[five]),
+            g.add(Kind::Err(Type::Int), &[oops]),
+        );
+        for (value, shown) in [
+            (some, "Some(5)"),
+            (none, "None"),
+            (ok, "Ok(5)"),
+            (err, "Err(oops)"),
+        ] {
+            assert_eq!(g.eval(value).unwrap().to_string(), shown);
+        }
+        // The branch that is not chosen would overflow, so it must not run.
+        let max = g.int(i64::MAX);
+        let overflow = g.add(Kind::Add, &[max, max]);
+        let bad = g.function(1, Type::Int, overflow);
+        let bad_text = g.add(Kind::Fn, &[signature, overflow]);
+        let cases = [
+            ([some, twice, overflow], 10),
+            ([none, bad, ten], 10),
+            ([ok, twice, bad_text], 10),
+            ([err, bad, size], 0),
+        ];
+        for (inputs, want) in cases {
+            let node = g.add(Kind::Match, &inputs);
+            assert_eq!(g.eval(node), Ok(Value::Int(want)));
+        }
+    }
+
+    #[test]
+    fn a_program_takes_business_values_as_arguments() {
+        let mut g = Graph::default();
+        // with_tax(price, rate) = round(price * rate, 2 places, half even)
+        let price = g.add(
+            Kind::Param {
+                depth: 0,
+                index: 0,
+                ty: Type::Money,
+            },
+            &[],
+        );
+        let rate = g.add(
+            Kind::Param {
+                depth: 0,
+                index: 1,
+                ty: Type::Decimal,
+            },
+            &[],
+        );
+        let product = g.add(Kind::Mul, &[price, rate]);
+        let round = Kind::Round {
+            places: 2,
+            mode: "half_even".parse().unwrap(),
+        };
+        let body = g.add(round, &[product]);
+        let signature = Signature {
+            params: vec![Type::Money, Type::Decimal],
+            result: Type::Money,
+        };
+        let signature = g.add(Kind::Signature(signature), &[]);
+        let with_tax = g.add(Kind::Fn, &[signature, body]);
+
+        let money = |amount: &str| Value::Money(amount.parse().unwrap(), "EUR".parse().unwrap());
+        let rate = Value::Decimal("1.2".parse().unwrap());
+        assert_eq!(
+            run(&g, with_tax, &[money("10.99"), rate.clone()]),
+            Ok(money("13.19"))
+        );
+        let wrong = run(&g, with_tax, &[rate.clone(), rate])
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            wrong,
+            "the arguments do not match the program type Fn(Money, Decimal) -> Money"
+        );
+        let option = Value::Option(None);
+        assert!(run(&g, with_tax, &[money("1"), option]).is_err());
     }
 
     #[test]
