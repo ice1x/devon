@@ -1,6 +1,6 @@
 //! The tree-walking interpreter.
 
-use devon_core::{Checker, Hash, Kind, Lookup, Node};
+use devon_core::{Checker, Hash, Kind, Lookup, Node, Type, TypeError};
 use std::{cell::RefCell, collections::HashMap, error::Error, fmt, rc::Rc};
 
 /// The result of running a node.
@@ -64,6 +64,12 @@ pub enum EvalError {
     Missing(Hash),
     /// The store failed.
     Store(String),
+    /// The program does not type-check.
+    Type(TypeError),
+    /// The arguments do not match the type of the program.
+    Args {
+        program: Type,
+    },
     Node {
         hash: Hash,
         kind: &'static str,
@@ -84,6 +90,10 @@ impl fmt::Display for EvalError {
         match self {
             Self::Missing(hash) => write!(f, "node {hash:?} is not in the store"),
             Self::Store(error) => write!(f, "store error: {error}"),
+            Self::Type(error) => error.fmt(f),
+            Self::Args { program } => {
+                write!(f, "the arguments do not match the program type {program}")
+            }
             Self::Node { hash, kind, fault } => write!(f, "{kind} {hash:?}: {fault}"),
         }
     }
@@ -128,6 +138,28 @@ impl<'a> Interpreter<'a> {
             checker: Checker::new(get),
             nodes: HashMap::new(),
             closed: HashMap::new(),
+        }
+    }
+
+    /// Check a program, then run it. A function is called with `args`;
+    /// any other program takes no arguments.
+    pub fn run_program(&mut self, hash: Hash, args: Vec<Value>) -> Result<Value, EvalError> {
+        let program = self.checker.check(hash).map_err(EvalError::Type)?;
+        let given = args.iter().map(|arg| match arg {
+            Value::Int(_) => Some(&Type::Int),
+            Value::Bool(_) => Some(&Type::Bool),
+            Value::Fn(_) => None,
+        });
+        let params = match &program {
+            Type::Fn(signature) => &signature.params[..],
+            _ => &[],
+        };
+        if !given.eq(params.iter().map(Some)) {
+            return Err(EvalError::Args { program });
+        }
+        match self.eval(hash)? {
+            Value::Fn(function) => self.apply(&function, args),
+            value => Ok(value),
         }
     }
 
@@ -535,6 +567,86 @@ mod tests {
         assert_eq!(Interpreter::new(&get).eval(top), Ok(Value::Int(1 << 50)));
         // 51 nodes: once for the check, once for the run.
         assert_eq!(*reads.borrow(), 102);
+    }
+
+    fn run(g: &Graph, hash: Hash, args: &[Value]) -> Result<Value, EvalError> {
+        Interpreter::new(&|h| g.0.node(h)).run_program(hash, args.to_vec())
+    }
+
+    #[test]
+    fn a_program_runs_with_arguments() {
+        let mut g = Graph::default();
+        let (p0, p1) = (g.param(0, 0), g.param(0, 1));
+        let sum = g.add(Kind::Add, &[p0, p1]);
+        let add = g.function(2, Type::Int, sum);
+        assert_eq!(
+            run(&g, add, &[Value::Int(2), Value::Int(3)]),
+            Ok(Value::Int(5))
+        );
+
+        // A program that is not a function takes no arguments.
+        let (two, three) = (g.int(2), g.int(3));
+        let five = g.add(Kind::Add, &[two, three]);
+        assert_eq!(run(&g, five, &[]), Ok(Value::Int(5)));
+        // A function with no parameters is called too.
+        let constant = g.function(0, Type::Int, five);
+        assert_eq!(run(&g, constant, &[]), Ok(Value::Int(5)));
+    }
+
+    #[test]
+    fn wrong_arguments_are_rejected() {
+        let mut g = Graph::default();
+        let (p0, p1, five) = (g.param(0, 0), g.param(0, 1), g.int(5));
+        let sum = g.add(Kind::Add, &[p0, p1]);
+        let add = g.function(2, Type::Int, sum);
+        let program = Type::function([Type::Int, Type::Int], Type::Int);
+        let error = EvalError::Args { program };
+        let text = "the arguments do not match the program type Fn(Int, Int) -> Int";
+        assert_eq!(error.to_string(), text);
+
+        assert_eq!(run(&g, add, &[Value::Int(2)]).as_ref(), Err(&error));
+        assert_eq!(run(&g, add, &[]).as_ref(), Err(&error));
+        assert_eq!(
+            run(&g, add, &[Value::Int(2), Value::Bool(true)]),
+            Err(error)
+        );
+        let error = EvalError::Args { program: Type::Int };
+        assert_eq!(run(&g, five, &[Value::Int(1)]), Err(error));
+    }
+
+    #[test]
+    fn every_error_shows_the_hash_and_kind_of_the_failed_node() {
+        let mut g = Graph::default();
+        // A type error: a parameter outside every function.
+        let hash = g.param(0, 0);
+        let text = format!("Param {hash:?}: parameter (0, 0) is outside every Fn");
+        assert_eq!(run(&g, hash, &[]).unwrap_err().to_string(), text);
+
+        // A type error in a node that was stored without a check.
+        let one = g.int(1);
+        let hash = g.0.put(&Node::new(Kind::Add, [one])).unwrap();
+        let top = g.0.put(&Node::new(Kind::Mul, [hash, one])).unwrap();
+        let text = format!("Add {hash:?}: needs 2 inputs, but has 1");
+        assert_eq!(run(&g, top, &[]).unwrap_err().to_string(), text);
+
+        // A run error: overflow deep inside a call.
+        let (x, max) = (g.param(0, 0), g.int(i64::MAX));
+        let hash = g.add(Kind::Add, &[x, max]);
+        let function = g.function(1, Type::Int, hash);
+        let text = format!("Add {hash:?}: the result does not fit in 64 bits");
+        assert_eq!(
+            run(&g, function, &[Value::Int(1)]).unwrap_err().to_string(),
+            text
+        );
+        assert_eq!(
+            run(&g, function, &[Value::Int(-1)]),
+            Ok(Value::Int(i64::MAX - 1))
+        );
+
+        // A node that is not stored.
+        let gone = Node::new(Kind::Int(9), []).hash();
+        let text = format!("node {gone:?} is not in the store");
+        assert_eq!(run(&g, gone, &[]).unwrap_err().to_string(), text);
     }
 
     #[test]
