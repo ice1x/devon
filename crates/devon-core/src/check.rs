@@ -174,6 +174,16 @@ impl<'a> Checker<'a> {
         Ok(checked)
     }
 
+    /// How far out a node reads parameters: `None` if it reads none,
+    /// else the smallest depth. A result that depends on parameters can
+    /// be kept with the frame at that depth.
+    pub fn reach(&mut self, hash: Hash) -> Result<Option<u32>, TypeError> {
+        if !self.seen.contains_key(&hash) {
+            self.check_part(hash)?;
+        }
+        Ok(self.seen[&hash].free.keys().next().map(|key| key.0))
+    }
+
     /// The rule of `Fn`: the body must match the signature.
     fn function(&mut self, hash: Hash, inputs: &[Hash]) -> Result<Checked, TypeError> {
         let kind = "Fn";
@@ -517,6 +527,20 @@ mod tests {
             got: Int,
         };
         assert_eq!(g.problem(wrong), problem);
+    }
+
+    #[test]
+    fn reach_is_the_smallest_depth_a_node_reads() {
+        let g = Graph::default();
+        let (near, far, one) = (g.param(0, 0, Int), g.param(2, 0, Int), g.int(1));
+        let get = |h| Ok(g.0.borrow().get(&h).cloned());
+        let mut checker = Checker::new(&get);
+        assert_eq!(checker.reach(one), Ok(None));
+        assert_eq!(checker.reach(far), Ok(Some(2)));
+        assert_eq!(checker.reach(g.add(Kind::Add, &[near, far])), Ok(Some(0)));
+        // A function takes one level away and binds depth 0.
+        assert_eq!(checker.reach(g.function(&[Int], Int, far)), Ok(Some(1)));
+        assert_eq!(checker.reach(g.function(&[Int], Int, near)), Ok(None));
     }
 
     #[test]
