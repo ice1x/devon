@@ -49,6 +49,8 @@ Name: the first trees appeared in the Devonian period, and drevo means "tree". I
 - `Param` is a position, not a name. `depth` 0 is the nearest `Fn` around it, 1 is the next one out. A `Loop` body reads a value of the outer function with `depth = 1`.
 - `Param` also holds its type, so every node has a type on its own. An `Fn` checks that the parameters in its body match its signature.
 - A node can be saved before the `Fn` around it exists. `check` and `run` need a whole program: no parameter may point outside every `Fn`.
+- `Loop` runs its body `count` times. The body gets the value so far and the step number, from 0. A count below 1 runs nothing.
+- Arithmetic is checked: a result that does not fit in 64 bits is an error.
 - All nodes are pure: no I/O, no shared state. No recursion; use `Loop`.
 
 ### Storage
@@ -116,7 +118,7 @@ Interpreter
 
 - [x] 00013 - Run `Int`, `Add`, `Mul`, `Less`, `If`
 - [x] 00014 - Run `Fn`, `Param`, `Call`
-- [ ] 00015 - Run `Loop`
+- [x] 00015 - Run `Loop`
 - [ ] 00016 - Cache results inside one run
 - [ ] 00017 - Errors show the hash and kind of the failed node
 
