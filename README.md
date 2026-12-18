@@ -115,7 +115,7 @@ Types
 Interpreter
 
 - [x] 00013 - Run `Int`, `Add`, `Mul`, `Less`, `If`
-- [ ] 00014 - Run `Fn`, `Param`, `Call`
+- [x] 00014 - Run `Fn`, `Param`, `Call`
 - [ ] 00015 - Run `Loop`
 - [ ] 00016 - Cache results inside one run
 - [ ] 00017 - Errors show the hash and kind of the failed node
