@@ -1,6 +1,6 @@
 //! A node of the program graph.
 
-use crate::Hash;
+use crate::{Hash, Signature};
 
 /// What a node does. A kind carries its own data, so data never
 /// mismatches the kind.
@@ -14,6 +14,9 @@ pub enum Kind {
     If,
     Loop,
     Call,
+    /// The contract of a function. It is not a value.
+    Signature(Signature),
+    /// A function. Inputs: its signature node, then its body.
     Fn,
     /// A function parameter. `depth` 0 is the nearest `Fn` around it.
     Param {
