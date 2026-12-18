@@ -323,28 +323,30 @@ fn data_survives_a_restart() {
     );
 }
 
-#[test]
-fn business_values_are_stored_and_run() {
-    let store = store("business");
+/// with_tax(price) = price * 1.075, rounded to 2 places
+fn with_tax(store: &str) {
     let price = node(
-        &store,
+        store,
         r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Money"}"#,
     );
-    let rate = node(&store, r#"{"kind": "Decimal", "value": "1.075"}"#);
-    let product = node(&store, &with_inputs("Mul", &[&price, &rate]));
+    let rate = node(store, r#"{"kind": "Decimal", "value": "1.075"}"#);
+    let product = node(store, &with_inputs("Mul", &[&price, &rate]));
     let round = format!(
         r#"{{"kind": "Round", "places": 2, "mode": "half_even", "inputs": ["{product}"]}}"#
     );
-    let body = node(&store, &round);
+    let body = node(store, &round);
     let signature = node(
-        &store,
+        store,
         r#"{"kind": "Signature", "params": ["Money"], "result": "Money"}"#,
     );
-    let function = node(&store, &with_inputs("Fn", &[&signature, &body]));
-    devon(
-        &store,
-        &["name", "with_tax", &function, "--params", "price"],
-    );
+    let function = node(store, &with_inputs("Fn", &[&signature, &body]));
+    devon(store, &["name", "with_tax", &function, "--params", "price"]);
+}
+
+#[test]
+fn business_values_are_stored_and_run() {
+    let store = store("business");
+    with_tax(&store);
 
     assert_eq!(
         devon(&store, &["check", "with_tax"]),
@@ -411,6 +413,125 @@ fn the_web_server_answers_through_a_route() {
         )
     );
     assert_eq!(answers[2], ("404".into(), "no route for GET /none".into()));
+}
+
+/// Run a program in both modes. They must say the same thing.
+fn both(store: &str, args: &[&str]) -> String {
+    let run = |mode: &[&str]| {
+        let mut devon = Command::new(DEVON);
+        let output = devon.args(["--store", store, "run"]).args(mode).args(args);
+        let output = output.output().unwrap();
+        let text = |bytes| String::from_utf8_lossy(bytes).trim().to_owned();
+        (
+            output.status.success(),
+            text(&output.stdout),
+            text(&output.stderr),
+        )
+    };
+    let (interpreted, compiled) = (run(&[]), run(&["--compiled"]));
+    assert_eq!(interpreted, compiled, "{args:?}");
+    compiled.1 + &compiled.2
+}
+
+#[test]
+fn compiled_mode_gives_the_same_results_as_the_interpreter() {
+    let store = store("compiled");
+    demo(&store);
+    assert_eq!(both(&store, &["five"]), "5");
+    assert_eq!(both(&store, &["add", "2", "-3"]), "-1");
+    assert_eq!(both(&store, &["max", "-1", "-9"]), "-1");
+    assert_eq!(both(&store, &["factorial", "20"]), "2432902008176640000");
+    assert_eq!(both(&store, &["sum_to", "1000"]), "500500");
+    let text = both(&store, &["factorial", "30"]);
+    assert!(
+        text.ends_with(": the result does not fit in its type"),
+        "{text}"
+    );
+    assert!(both(&store, &["max", "1"]).starts_with("error: the arguments do not match"));
+    assert!(both(&store, &["max", "1", "x"]).starts_with("error: argument \"x\" is not"));
+
+    // Money, a decimal and rounding.
+    with_tax(&store);
+    assert_eq!(both(&store, &["with_tax", "59.97 USD"]), "64.47 USD");
+
+    // An external node, Match and Result: twice(text) is the number
+    // in the text two times, or 0 if the text is not a number.
+    let text = node(
+        &store,
+        r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Text"}"#,
+    );
+    let number = node(
+        &store,
+        r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Int"}"#,
+    );
+    let signature = |params: &str, result: &str| {
+        let json =
+            format!(r#"{{"kind": "Signature", "params": ["{params}"], "result": {result}}}"#);
+        node(&store, &json)
+    };
+    let external = |symbol: &str, signature: &str| {
+        let lock = "00".repeat(32);
+        let json = format!(
+            r#"{{"kind": "External", "package": "rust-std", "version": "1.100", "symbol": "{symbol}", "lock": "{lock}", "inputs": ["{signature}"]}}"#
+        );
+        node(&store, &json)
+    };
+    let parse = external(
+        "parse",
+        &signature("Text", r#"{"ok": "Int", "error": "Text"}"#),
+    );
+    devon(&store, &["bind", &parse, "int.parse"]);
+    let parsed = node(&store, &with_inputs("Call", &[&parse, &text]));
+    let sum = node(&store, &with_inputs("Add", &[&number, &number]));
+    let double = node(
+        &store,
+        &with_inputs("Fn", &[&signature("Int", r#""Int""#), &sum]),
+    );
+    let text_to_int = signature("Text", r#""Int""#);
+    let zero = node(&store, &with_inputs("Fn", &[&text_to_int, &int(&store, 0)]));
+    let open = node(&store, &with_inputs("Match", &[&parsed, &double, &zero]));
+    let twice = node(&store, &with_inputs("Fn", &[&text_to_int, &open]));
+    assert_eq!(both(&store, &[&twice, "21"]), "42");
+    assert_eq!(both(&store, &[&twice, "many"]), "0");
+
+    // An external node without a binding fails in both modes.
+    let length = external("len", &text_to_int);
+    let text = both(&store, &[&length, "привет"]);
+    assert!(
+        text.ends_with(": an external node needs a binding to run"),
+        "{text}"
+    );
+
+    // The same source is not built again; new source is.
+    let build = std::path::Path::new(&store).with_file_name("build");
+    let files = || {
+        let built = |name: &str| name.starts_with('p') && !name.contains('.');
+        let files = std::fs::read_dir(build.join("target/release")).unwrap();
+        let files = files.map(|file| file.unwrap());
+        let files = files.filter(|file| built(file.file_name().to_str().unwrap()));
+        let mut files: Vec<_> = files
+            .map(|file| (file.path(), file.metadata().unwrap().modified().unwrap()))
+            .collect();
+        files.sort();
+        files
+    };
+    let before = files();
+    assert_eq!(before.len(), 8, "one built program for each program hash");
+    assert_eq!(both(&store, &["max", "3", "4"]), "4");
+    assert_eq!(files(), before);
+    devon(&store, &["bind", &length, "text.length"]);
+    assert_eq!(both(&store, &[&length, "привет"]), "6");
+    let after = files();
+    let changed = before
+        .iter()
+        .zip(&after)
+        .filter(|(old, new)| old != new)
+        .count();
+    assert_eq!(
+        (after.len(), changed),
+        (8, 1),
+        "only the program with the new binding is built"
+    );
 }
 
 /// The lines of one part of a Cargo.toml file.
