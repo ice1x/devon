@@ -523,6 +523,7 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
         &store,
         &["bind", &parse, "builtins:int", "--target", "python"],
     );
+    devon(&store, &["bind", &parse, "strconv:Atoi", "--target", "go"]);
     let parsed = node(&store, &with_inputs("Call", &[&parse, &text]));
     let sum = node(&store, &with_inputs("Add", &[&number, &number]));
     let double = node(
@@ -533,8 +534,14 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
     let zero = node(&store, &with_inputs("Fn", &[&text_to_int, &int(&store, 0)]));
     let open = node(&store, &with_inputs("Match", &[&parsed, &double, &zero]));
     let twice = node(&store, &with_inputs("Fn", &[&text_to_int, &open]));
-    assert_eq!(same(&store, &["rust", "python"], &[&twice, "21"]), "42");
-    assert_eq!(same(&store, &["rust", "python"], &[&twice, "many"]), "0");
+    assert_eq!(
+        same(&store, &["rust", "python", "go"], &[&twice, "21"]),
+        "42"
+    );
+    assert_eq!(
+        same(&store, &["rust", "python", "go"], &[&twice, "many"]),
+        "0"
+    );
 
     // An external node without a binding fails in both modes.
     let length = external("len", &text_to_int);
@@ -802,4 +809,35 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
         text,
         "error: no target \"cobol\"; there are: rust, go, loud, python, typescript"
     );
+}
+
+#[test]
+fn go_calls_a_bound_function_and_checks_what_it_gives() {
+    let store = store("go-bindings");
+    // An external node with one Text parameter, bound to a Go function.
+    let bound = |name: &str, result: &str, function: &str| {
+        let signature =
+            format!(r#"{{"kind": "Signature", "params": ["Text"], "result": {result}}}"#);
+        let signature = node(&store, &signature);
+        let lock = "00".repeat(32);
+        let json = format!(
+            r#"{{"kind": "External", "package": "go", "version": "1", "symbol": "{name}", "lock": "{lock}", "inputs": ["{signature}"]}}"#
+        );
+        let external = node(&store, &json);
+        devon(&store, &["bind", &external, function, "--target", "go"]);
+        external
+    };
+    let go = |args: &[&str]| devon(&store, &[&["run", "--target", "go"], args].concat());
+
+    let upper = bound("upper", r#""Text""#, "strings:ToUpper");
+    assert_eq!(go(&[&upper, "abc"]), "ABC\n");
+    // `(string, bool)` is an Option.
+    let env = bound("env", r#"{"option": "Text"}"#, "os:LookupEnv");
+    assert_eq!(go(&[&env, "DEVON_NO_SUCH_NAME"]), "None\n");
+    assert!(go(&[&env, "PATH"]).starts_with("Some("));
+    // Go does not know Devon types: a wrong result is a clear error.
+    let wrong = bound("wrong", r#""Int""#, "strings:ToLower");
+    let text = fail(&store, &["run", "--target", "go", &wrong, "X"]);
+    let end = r#": the bound function gave "x", which is not a value of type Int"#;
+    assert!(text.ends_with(end), "{text}");
 }
