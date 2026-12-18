@@ -10,9 +10,12 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"reflect"
 	"strconv"
 	"strings"
 )
+
+// The packages of bound functions: {imports}
 
 const day = 86_400_000
 
@@ -616,6 +619,94 @@ func (s *Site) once(run func() Value) Value {
 
 func (s *Site) unbound() Value {
 	panic(s.fail("an external node needs a binding to run"))
+}
+
+// An external node bound to a Go function. Go does not know Devon types,
+// so the values are changed and checked on every call, as in Python.
+func (s *Site) bound(function any, result Value) Value {
+	fn := reflect.ValueOf(function)
+	code := func(e *Frame) Value {
+		kind := fn.Type()
+		if kind.NumIn() != len(e.args) || kind.IsVariadic() {
+			panic(s.fail(fmt.Sprintf("the bound function is %v", kind)))
+		}
+		in := make([]reflect.Value, len(e.args))
+		for i, arg := range e.args {
+			in[i] = s.toGo(arg, kind.In(i))
+		}
+		return s.fromGo(fn.Call(in), result)
+	}
+	return &Fn{s, code, nil}
+}
+
+func (s *Site) toGo(value Value, want reflect.Type) reflect.Value {
+	if option, ok := value.(Opt); ok {
+		if option.tag == "None" {
+			return reflect.Zero(want)
+		}
+		value = option.value
+	}
+	got := reflect.ValueOf(value)
+	switch {
+	case got.CanInt() && want.Kind() >= reflect.Int && want.Kind() <= reflect.Int64 && !reflect.Zero(want).OverflowInt(got.Int()):
+		return got.Convert(want)
+	case got.Kind() == want.Kind() && (want.Kind() == reflect.String || want.Kind() == reflect.Bool):
+		return got.Convert(want)
+	}
+	panic(s.fail(fmt.Sprintf("the bound function takes %v, not %v", want, text(value))))
+}
+
+// A result of a Go function as a value of type `ty`. A last result of
+// type error is an Err for Result<T, Text>, else a fault. A last result
+// of type bool says if an Option has a value.
+func (s *Site) fromGo(out []reflect.Value, ty Value) Value {
+	last := len(out) - 1
+	if last >= 0 && out[last].Type() == reflect.TypeFor[error]() {
+		if err, _ := out[last].Interface().(error); err != nil {
+			if shape, ok := ty.([]Value); ok && shape[0] == "Result" && shape[2] == "Text" {
+				return Opt{"Err", err.Error()}
+			}
+			panic(s.fail("the bound function failed: " + err.Error()))
+		}
+		out = out[:last]
+	}
+	if shape, ok := ty.([]Value); ok {
+		if shape[0] == "Result" {
+			return Opt{"Ok", s.fromGo(out, shape[1])}
+		}
+		if len(out) == 2 && out[1].Kind() == reflect.Bool {
+			if !out[1].Bool() {
+				return Opt{"None", nil}
+			}
+			return Opt{"Some", s.fromGo(out[:1], shape[1])}
+		}
+		if len(out) == 1 && (out[0].Kind() == reflect.Pointer || out[0].Kind() == reflect.Interface) {
+			if out[0].IsNil() {
+				return Opt{"None", nil}
+			}
+			return Opt{"Some", s.fromGo([]reflect.Value{out[0].Elem()}, shape[1])}
+		}
+		return Opt{"Some", s.fromGo(out, shape[1])}
+	}
+	if len(out) == 1 {
+		value := out[0]
+		switch {
+		case ty == "Int" && value.CanInt():
+			return value.Int()
+		case ty == "Int" && value.CanUint() && value.Uint() < 1<<63:
+			return int64(value.Uint())
+		case ty == "Text" && value.Kind() == reflect.String:
+			return value.String()
+		case ty == "Bool" && value.Kind() == reflect.Bool:
+			return value.Bool()
+		}
+	}
+	shown := make([]string, len(out))
+	for i, value := range out {
+		shown[i] = fmt.Sprintf("%#v", value.Interface())
+	}
+	message := fmt.Sprintf("the bound function gave %s, which is not a value of type %v", strings.Join(shown, ", "), ty)
+	panic(s.fail(message))
 }
 
 // Read the arguments by the types of the parameters, run, give the text.
