@@ -92,7 +92,7 @@ The PoC answers one question: can we store, edit and run a small program as a co
 Core
 
 - [x] 00001 - Cargo workspace: `devon-core`, `devon-store`, `devon-eval`, `devon-cli`; CI runs test, clippy, fmt
-- [ ] 00002 - Node type: kind, inputs, data
+- [x] 00002 - Node type: kind, inputs, data
 - [ ] 00003 - Canonical bytes of a node, with a format version
 - [ ] 00004 - BLAKE3 hash of a node; same content gives the same hash
 
