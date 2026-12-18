@@ -211,18 +211,22 @@ Three roles. Each is a Rust trait with an in-memory version (for tests) and a dr
 
 Code: `crates/devon-eval/src/compiled.rs` (generator and runtime), `crates/devon-cli/src/build.rs` (cargo).
 
-### Python target
+### Targets
 
-Python is the second target language, and WSGI is the second web framework. Both use the same plan as the Rust code: one function for each node, results kept in the same places.
+A target language is data, not code in Devon: a folder with `target.txt` and a runtime file. `target.txt` is a list of templates. A line `== key` starts one; Devon fills in each `{word}` it knows. There is one template for each kind of node that needs its own code, one for the data of a node, one for the file, and the run command. All targets get the same plan as the Rust code: one function for each node, results kept in the same places.
 
-- `devon run --target python <program> [args]` makes one Python file and runs it with `python3`. It gives the same results and the same errors as the interpreter.
-- `devon export app.py` writes the route table and the handlers as one Python file. It does not need Devon to run. `app` in it is a WSGI app for any WSGI server; `python3 app.py 8080` serves it with the standard library.
-- The file has the runtime (`crates/devon-eval/src/runtime.py`) at the top, so it needs only Python.
-- A Python binding names a function as `module:name`: `devon bind length builtins:len --target python`. Python has no types to check on save, so the runtime checks the result of a bound function on every call. An `Option` is `None` or the value. For a result type `Result<T, Text>`, a raised error becomes `Err(text)`.
-- It has every kind and type of the interpreter. Decimal, money and time values are small classes in the runtime with the same integer rules as devon-core. A test runs more than 800 edge cases (overflow, rounding modes, bad text, calendar days, offsets) in Rust and in Python and wants the same text.
-- A Python binding gives and takes only `Int`, `Bool`, `Text`, `Option` and `Result`; Python has no exact Devon types to give.
+- Rust is built in, as code (see Compiled mode). Python comes with Devon as data: `targets/python`.
+- A user target lives in `targets/` next to the store. `devon new-target mine` copies Python there to start from; a folder with the name of a built-in target wins over it, so any target can be tuned. `devon targets` lists them.
+- `devon kit <target>` is the test kit every target must pass: more than 1000 small programs (limits, rounding, money, text, dates, options, loops, closures, bad arguments) run in the interpreter and in the target, and every line must be the same. A program prints one line for each case, with `\` and a new line written as two characters.
+- `devon run --target <name> <program> [args]` writes one file and runs it. `devon export app.py [--target T]` writes the routes and their handlers as one web app.
 
-Code: `crates/devon-eval/src/python.rs` (generator), `runtime.py` (runtime and web app).
+Python is the second target, and WSGI is the second web framework.
+
+- The file has the runtime at the top, so it needs only Python. `app` in a web app is a WSGI app; `python3 app.py 8080` serves it with the standard library.
+- Decimal, money and time values are small classes in the runtime with the same integer rules as devon-core.
+- A Python binding names a function as `module:name`: `devon bind length builtins:len --target python`. It gives and takes only `Int`, `Bool`, `Text`, `Option` and `Result` (the `plain` template). The runtime checks the result of a bound function on every call. An `Option` is `None` or the value. For a result type `Result<T, Text>`, a raised error becomes `Err(text)`.
+
+Code: `crates/devon-cli/src/target.rs` (templates), `kit.rs` (test kit), `targets/python`.
 
 ### CLI
 
@@ -243,8 +247,11 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `deps <hash> --depth N` | Print a node and what it depends on, N steps deep |
 | `dependents <hash>` | Print the nodes that use this node |
 | `check <hash>` | Type-check a node and everything under it |
-| `run [--target rust\|python] <name or hash> [args]` | Run and print the result |
-| `export <file.py>` | Write the routes and their handlers as one Python web app |
+| `run [--target T] <name or hash> [args]` | Run and print the result, in the interpreter or in a target |
+| `export <file> [--target T]` | Write the routes and their handlers as one web app (Python by default) |
+| `targets` | List the targets and the folder of user targets |
+| `new-target <name> [--from T]` | Copy a target to the targets folder, to change it |
+| `kit <target>` | Run the test kit: the target must give what the interpreter gives |
 | `replace <old> <new>` | Show which named functions would change (preview only) |
 | `reindex` | Build the graph index again from the node store |
 | `bind <external> <function> [--target T]` | Bind an external node to a real function |
@@ -384,7 +391,7 @@ Do not start before the PoC is done.
 - [x] 00038 - Knowledge links (`IMPLEMENTS`, `DOCUMENTED_BY`, `DECIDED_IN`) to a node hash; a link becomes stale when the node changes
 - [x] 00039 - AI context: one node with its signature, neighbours, examples and linked requirements, inside a token budget; also through drevo-mcp
 - [x] 00040 - Python target: decimal, money and time values, with the same results as the interpreter
-- [ ] 00041 - Targets as data: a target is a folder with a runtime file and one code template for each kind of node; anyone can add or change a target without changing Devon; one shared test kit every target must pass
+- [x] 00041 - Targets as data: a target is a folder with a runtime file and one code template for each kind of node; anyone can add or change a target without changing Devon; one shared test kit every target must pass
 - [ ] 00042 - Go target, made with 00041
 - [ ] 00043 - TypeScript target, made with 00041
 - [ ] 00044 - Unison target, made with 00041

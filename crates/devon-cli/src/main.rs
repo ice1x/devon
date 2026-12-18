@@ -2,15 +2,17 @@
 
 mod build;
 mod json;
+mod kit;
 mod records;
 mod short;
+mod target;
 mod web;
 
 use clap::{Parser, Subcommand, ValueEnum};
 use devon_core::DateTime;
 use devon_core::{Checker, Hash, Kind, Node, Route, Type};
 use devon_eval::compiled::generate;
-use devon_eval::{FUNCTIONS, Interpreter, PYTHON, TARGET, Value, host, python_app, python_program};
+use devon_eval::{FUNCTIONS, Interpreter, TARGET, Value, host};
 use devon_store::{
     Drevo, GraphIndex, Name, NameStore, NodeStore, RecordStore, Result, reindex, save,
 };
@@ -20,6 +22,7 @@ use short::Hashes;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use target::Target;
 
 #[derive(Parser)]
 #[command(about = "Programs as a graph of nodes")]
@@ -64,13 +67,6 @@ enum Relation {
     DecidedIn,
 }
 
-/// A language that Devon makes code in.
-#[derive(Clone, Copy, ValueEnum)]
-enum Target {
-    Rust,
-    Python,
-}
-
 #[derive(Subcommand)]
 enum Command {
     /// Check a node, save it, print its hash
@@ -95,8 +91,23 @@ enum Command {
         #[arg(long)]
         body: bool,
     },
-    /// Write the routes and their handlers as one Python web app
-    Export { file: PathBuf },
+    /// Write the routes and their handlers as one web app
+    Export {
+        file: PathBuf,
+        #[arg(long, default_value = "python")]
+        target: String,
+    },
+    /// List the target languages: rust and the data targets
+    Targets,
+    /// Copy a data target to the targets folder to change it
+    NewTarget {
+        name: String,
+        #[arg(long, default_value = "python")]
+        from: String,
+    },
+    /// Run the test kit of a data target: many small programs must give
+    /// the same lines as the interpreter
+    Kit { target: String },
     /// Serve the routes over HTTP on this machine
     Serve {
         #[arg(long, default_value_t = 8080)]
@@ -148,7 +159,7 @@ enum Command {
     Run {
         /// Make code in this language and run that. Put it before the node
         #[arg(long)]
-        target: Option<Target>,
+        target: Option<String>,
         node: String,
         /// Arguments of the function, in the text form of their types
         #[arg(allow_hyphen_values = true)]
@@ -316,6 +327,12 @@ fn params(store: &impl NodeStore, hash: Hash) -> Result<(Type, Vec<Type>)> {
 }
 
 /// The function that the active binding of an external node names.
+/// The folder of the data targets that users add or change. It is next
+/// to the store, like the build folder.
+fn targets(build: &Path) -> PathBuf {
+    build.with_file_name("targets")
+}
+
 fn bound<S: NodeStore + NameStore>(store: &S, target: &str, external: Hash) -> Option<String> {
     let name = store.name(&binding_name(target, external)).ok()??;
     match store.node(name.hash).ok()??.kind {
@@ -557,14 +574,15 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             let values = values.map(|(ty, text)| Value::parse(ty, text));
             let values = values.collect::<std::result::Result<_, _>>()?;
             let get = |hash| store.node(hash);
-            match target {
-                Some(Target::Rust) => {
+            match target.as_deref() {
+                Some("rust") => {
                     let source = generate(&get, hash, &|node| bound(store, TARGET, node))?;
                     return build::run(build, hash, &source, &args);
                 }
-                Some(Target::Python) => {
-                    let source = python_program(&get, hash, &|node| bound(store, PYTHON, node))?;
-                    return build::python(build, hash, &source, &args);
+                Some(name) => {
+                    let target = Target::load(&targets(build), name)?;
+                    let source = target.program(&get, hash, &|node| bound(store, name, node))?;
+                    return build::script(build, &target, &format!("p{hash}"), &source, &args);
                 }
                 None => {}
             }
@@ -591,14 +609,36 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             store.set(Name { name, hash, params })?;
             Ok(text)
         }
-        Command::Export { file } => {
+        Command::Export { file, target } => {
             let routes = web::routes(store)?;
-            let external = |node| bound(store, PYTHON, node);
+            let external = |node| bound(store, &target, node);
+            let app = Target::load(&targets(build), &target)?;
             std::fs::write(
                 &file,
-                python_app(&|hash| store.node(hash), &routes, &external)?,
+                app.app(&|hash| store.node(hash), &routes, &external)?,
             )?;
             Ok(format!("{} routes -> {}", routes.len(), file.display()))
+        }
+        Command::Targets => {
+            let folder = targets(build);
+            let names = target::names(&folder).join(", ");
+            Ok(format!("rust, {names}\nfolder: {}", folder.display()))
+        }
+        Command::NewTarget { name, from } => {
+            let folder = targets(build).join(&name);
+            if folder.exists() {
+                return Err(format!("{} is there already", folder.display()).into());
+            }
+            target::copy(&targets(build), &from, &folder)?;
+            Ok(format!("{from} -> {}", folder.display()))
+        }
+        Command::Kit { target } => {
+            let target = Target::load(&targets(build), &target)?;
+            let count = kit::check(&target, build)?;
+            Ok(format!(
+                "{}: {count} cases, all the same as the interpreter",
+                target.name
+            ))
         }
         Command::Serve { port } => web::serve(store, port).map(|()| String::new()),
         Command::Deps { node, depth } => {
