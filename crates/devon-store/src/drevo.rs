@@ -232,6 +232,11 @@ mod tests {
     }
 
     #[test]
+    fn drevo_can_be_indexed_again() {
+        contract::reindex_gives_the_same_index(Drevo::open(folder("reindex").join("db")).unwrap());
+    }
+
+    #[test]
     fn drevo_is_a_name_store() {
         contract::name_store(Drevo::open(folder("name-store").join("db")).unwrap());
     }

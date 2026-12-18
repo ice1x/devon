@@ -78,6 +78,18 @@ pub fn save<S: NodeStore + GraphIndex>(store: &mut S, node: &Node) -> Result<Has
     Ok(hash)
 }
 
+/// Throw the graph index away and build it again from the node store.
+/// Gives the number of nodes.
+pub fn reindex<S: NodeStore + GraphIndex>(store: &mut S) -> Result<usize> {
+    store.clear()?;
+    let hashes = store.hashes()?;
+    for hash in &hashes {
+        let node = store.node(*hash)?.ok_or("a listed node is not stored")?;
+        store.add(*hash, &node.inputs)?;
+    }
+    Ok(hashes.len())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
