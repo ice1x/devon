@@ -110,6 +110,16 @@ A type is `"Int"`, `"Bool"`, or a function type: `{"params": [...], "result": ..
   <hash> Int 5
 ```
 
+### Demo
+
+`demo.sh` builds `add`, `max`, `factorial` and `sum_to` with the tool, names them and runs them.
+
+```
+cargo build && ./demo.sh
+target/debug/devon run factorial 10
+target/debug/devon deps factorial --depth 9
+```
+
 ## Tasks: PoC
 
 The PoC answers one question: can we store, edit and run a small program as a content-addressed graph, with drevo as its graph index? It does not need to be fast or complete.
@@ -161,7 +171,7 @@ CLI
 
 Done
 
-- [ ] 00028 - Demo programs: `add(2, 3)`, `max(a, b)`, `factorial(n)`, `sum_to(n)`
+- [x] 00028 - Demo programs: `add(2, 3)`, `max(a, b)`, `factorial(n)`, `sum_to(n)`
 - [ ] 00029 - Demo: change `factorial`; the name moves, the old hash still runs
 - [ ] 00030 - Acceptance tests for every point in "PoC is done when"
 
