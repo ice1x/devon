@@ -134,6 +134,14 @@ enum Command {
     /// Print the links of a node, or every link. A link is stale when its
     /// name moved after the link was made
     Links { node: Option<String> },
+    /// Print what an AI agent needs to work on one node, inside a budget:
+    /// its type, review, links, examples, users and body
+    Context {
+        node: String,
+        /// The most tokens to print; a token is about 4 characters
+        #[arg(long, default_value_t = 1000)]
+        budget: usize,
+    },
     /// Type-check a node and everything under it, print its type
     Check { node: String },
     /// Run a program and print the result
@@ -484,6 +492,51 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
                 }
             }
             Ok(lines.join("\n"))
+        }
+        Command::Context { node, budget } => {
+            let hash = resolve(store, &known, &node)?;
+            let (program, _) = params(store, hash)?;
+            let (status, note) = records::review(store, hash)?;
+            let mut text = |command| run(store, command, build);
+            // The most useful parts first: what is cut is at the end.
+            let parts = [
+                (
+                    "",
+                    format!("{node}: {program}\nhash {hash}\nreview {status} {note}"),
+                ),
+                (
+                    "links",
+                    text(Command::Links {
+                        node: Some(node.clone()),
+                    })?,
+                ),
+                ("examples", text(Command::Examples { node: node.clone() })?),
+                ("used by", text(Command::Dependents { node: node.clone() })?),
+                ("body", text(Command::Deps { node, depth: 9 })?),
+            ];
+            let mut lines = vec![];
+            for (title, part) in parts.iter().filter(|(_, part)| !part.is_empty()) {
+                lines.extend((!title.is_empty()).then(|| format!("## {title}")));
+                lines.extend(part.lines().map(|line| line.trim_end().to_owned()));
+            }
+            let cost = |line: &String| line.len().div_ceil(4) + 1;
+            let (mut out, mut used) = (lines.clone(), lines.iter().map(cost).sum::<usize>());
+            // Cut from the end until the rest and a note fit.
+            let note = |cut| format!("... {cut} lines cut to fit {budget} tokens");
+            if used > budget {
+                while let Some(line) = out.pop() {
+                    used -= cost(&line);
+                    let cut = note(lines.len() - out.len());
+                    if used + cost(&cut) <= budget {
+                        out.push(cut);
+                        break;
+                    }
+                }
+            }
+            if out.is_empty() {
+                return Err(format!("{budget} tokens are too few for this node").into());
+            }
+            Ok(out.join("\n"))
         }
         Command::Check { node } => {
             let hash = resolve(store, &known, &node)?;
@@ -1862,6 +1915,49 @@ mod tests {
             "{links}"
         );
         assert_eq!(links.matches("stale").count(), 1);
+    }
+
+    #[test]
+    fn the_context_of_a_node_fits_its_budget() {
+        let mut store = Memory::default();
+        let (max, _) = max(&mut store);
+        devon(&mut store, &["name", "max", &max, "--params", "a,b"]).unwrap();
+        devon(&mut store, &["example", "--gives", "7", "max", "7", "4"]).unwrap();
+        devon(&mut store, &["link", "max", "implements", "REQ-3"]).unwrap();
+        let ten = devon(&mut store, &["add-node", r#"{"kind": "Int", "value": 10}"#]).unwrap();
+        let call = format!(r#"{{"kind": "Call", "inputs": ["max", "{ten}", "{ten}"]}}"#);
+        let call = devon(&mut store, &["add-node", &call]).unwrap();
+
+        let text = devon(&mut store, &["context", "max"]).unwrap();
+        let full = store.name("max").unwrap().unwrap().hash;
+        let head = format!("max: Fn(Int, Int) -> Int\nhash {full}\nreview open\n");
+        let middle = format!(
+            "## links\nmax IMPLEMENTS REQ-3 at {max}\n## examples\npass [\"7\", \"4\"] -> 7\n1 pass, 0 fail\n## used by\n{call} Call\n## body\n{max} Fn = max(a, b)\n"
+        );
+        assert!(text.starts_with(&(head.clone() + &middle)), "{text}");
+        assert_eq!(text.lines().count(), 19, "the body has 8 lines: {text}");
+
+        // A small budget cuts from the end, and says so.
+        let tokens = |text: &str| {
+            text.lines()
+                .map(|line| line.len().div_ceil(4) + 1)
+                .sum::<usize>()
+        };
+        for budget in [20, 40, 60, 80] {
+            let text = devon(
+                &mut store,
+                &["context", "max", "--budget", &budget.to_string()],
+            )
+            .unwrap();
+            assert!(tokens(&text) <= budget, "{budget}: {text}");
+            assert!(text.starts_with("max: Fn(Int, Int) -> Int\n"), "{text}");
+            assert!(
+                text.ends_with(&format!(" lines cut to fit {budget} tokens")),
+                "{text}"
+            );
+        }
+        let text = error(&mut store, &["context", "max", "--budget", "5"]);
+        assert_eq!(text, "5 tokens are too few for this node");
     }
 
     #[test]
