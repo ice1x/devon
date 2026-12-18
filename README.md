@@ -113,9 +113,10 @@ A type is `"Int"`, `"Bool"`, or a function type: `{"params": [...], "result": ..
 ### Demo
 
 `demo.sh` builds `add`, `max`, `factorial` and `sum_to` with the tool, names them and runs them.
+`demo-change.sh` then gives `factorial` a new body: the name moves to a new hash, and the old hash still runs.
 
 ```
-cargo build && ./demo.sh
+cargo build && ./demo.sh && ./demo-change.sh
 target/debug/devon run factorial 10
 target/debug/devon deps factorial --depth 9
 ```
@@ -172,7 +173,7 @@ CLI
 Done
 
 - [x] 00028 - Demo programs: `add(2, 3)`, `max(a, b)`, `factorial(n)`, `sum_to(n)`
-- [ ] 00029 - Demo: change `factorial`; the name moves, the old hash still runs
+- [x] 00029 - Demo: change `factorial`; the name moves, the old hash still runs
 - [ ] 00030 - Acceptance tests for every point in "PoC is done when"
 
 ### PoC is done when
