@@ -14,7 +14,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// Targets that come with Devon: the name, `target.txt`, the runtime.
-const BUILT_IN: [(&str, &str, &str); 2] = [
+const BUILT_IN: [(&str, &str, &str); 3] = [
     (
         "go",
         include_str!("../../../targets/go/target.txt"),
@@ -24,6 +24,11 @@ const BUILT_IN: [(&str, &str, &str); 2] = [
         "python",
         include_str!("../../../targets/python/target.txt"),
         include_str!("../../../targets/python/runtime.py"),
+    ),
+    (
+        "typescript",
+        include_str!("../../../targets/typescript/target.txt"),
+        include_str!("../../../targets/typescript/runtime.ts"),
     ),
 ];
 
@@ -620,13 +625,16 @@ mod tests {
     fn a_target_in_the_folder_wins_and_new_ones_are_listed() {
         let folder = std::env::temp_dir().join(format!("devon-targets-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
-        assert_eq!(names(&folder), ["go", "python"]);
+        assert_eq!(names(&folder), ["go", "python", "typescript"]);
         let error = Target::load(&folder, "cobol").err().unwrap().to_string();
-        assert_eq!(error, "no target \"cobol\"; there are: rust, go, python");
+        assert_eq!(
+            error,
+            "no target \"cobol\"; there are: rust, go, python, typescript"
+        );
 
         copy(&folder, "python", &folder.join("python")).unwrap();
         copy(&folder, "python", &folder.join("mine")).unwrap();
-        assert_eq!(names(&folder), ["go", "mine", "python"]);
+        assert_eq!(names(&folder), ["go", "mine", "python", "typescript"]);
         let file = folder.join("python/target.txt");
         let text = std::fs::read_to_string(&file)
             .unwrap()

@@ -1,0 +1,114 @@
+TypeScript target of Devon, for Node 22.6 or later: Node runs a .ts
+file as it is. A line "== key" starts a template; it goes to the next
+such line. Devon fills in each {word} it knows. External nodes have no
+bindings in TypeScript yet.
+
+== runtime
+runtime.ts
+== extension
+ts
+== run
+node --experimental-strip-types --no-warnings {file}
+== file
+{runtime}
+
+const T = [
+{sites}];
+{functions}
+{main}
+== site
+  new Site("{kind}", "{hash}", {data}),
+== function
+// {kind} {full}
+function {name}(e: Frame | null): Value {
+  return {body};
+}
+
+== name
+n{i}
+== call
+{name}(e)
+== list
+[{items}]
+== text
+h("{hex}")
+== true
+true
+== false
+false
+== data
+null
+== data Int
+{n}n
+== data Text
+{text}
+== data Decimal
+new Dec({units}n, {scale})
+== data Date
+new Day({days}n)
+== data DateTime
+new Moment({millis}n, {offset}n)
+== data Duration
+new Span({millis}n)
+== data Money
+"{currency}"
+== data Round
+[{places}, "{mode}"]
+== data Param
+[{depth}, {index}]
+== code strict
+T[{i}].strict({inputs})
+== code If
+T[{i}].truth({0}(e)) ? {1}(e) : {2}(e)
+== code Match
+T[{i}].pick({0}(e), () => {1}(e), () => {2}(e))
+== code Fn
+T[{i}].function({0}, e)
+== code Param
+T[{i}].param(e)
+== code Call
+T[{i}].call({0}(e), {inputs1})
+== code Loop
+T[{i}].repeat({0}(e), {1}(e), {2}(e))
+== code unbound
+T[{i}].unbound()
+== keep run
+T[{i}].once(() => {body})
+== keep frame
+T[{i}].framed(e, {depth}, () => {body})
+== type Int
+"Int"
+== type Bool
+"Bool"
+== type Text
+"Text"
+== type Decimal
+"Decimal"
+== type Money
+"Money"
+== type Date
+"Date"
+== type DateTime
+"DateTime"
+== type Duration
+"Duration"
+== type Option
+["Option", {0}]
+== type Result
+["Result", {0}, {1}]
+== plain
+Int Bool Text Option Result
+== program
+start({params}, {root});
+== kit
+check([
+{cases}]);
+== case
+  [{params}, {root}, {args}],
+== app
+const ROUTES: Route[] = [
+{routes}];
+
+serve(ROUTES, Number(process.argv[2]));
+== route
+  [{method}, {path}, {keys}, {body}, {root}, {params}],

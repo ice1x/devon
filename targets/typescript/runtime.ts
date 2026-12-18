@@ -1,0 +1,542 @@
+// The Devon runtime for TypeScript on Node. Devon puts the code of a
+// program below it. It has the same rules as devon-core. Int values are
+// bigint, so they are exact.
+import http from "node:http";
+
+type Value = any;
+
+const I64 = 1n << 63n;
+const I128 = 1n << 127n;
+const DAY = 86_400_000n;
+
+class Fault extends Error {}
+
+function h(hex: string): string {
+  return Buffer.from(hex, "hex").toString();
+}
+
+function fits(number: bigint, limit = I64): boolean {
+  return -limit <= number && number < limit;
+}
+
+const abs = (number: bigint) => (number < 0n ? -number : number);
+
+// Division and rest that round down, as in Python.
+function floorDiv(a: bigint, b: bigint): bigint {
+  const q = a / b;
+  return a % b !== 0n && a < 0n !== b < 0n ? q - 1n : q;
+}
+
+const floorMod = (a: bigint, b: bigint) => a - floorDiv(a, b) * b;
+
+// A whole number written with exactly these characters, or null.
+function digits(text: string, start: number, end: number): bigint | null {
+  const part = text.slice(start, end);
+  return part.length === end - start && /^[0-9]+$/.test(part) ? BigInt(part) : null;
+}
+
+// The number units / 10^scale, with no zeros at the end of the fraction.
+class Dec {
+  units: bigint;
+  scale: number;
+
+  constructor(units: bigint, scale: number) {
+    while (scale > 0 && units % 10n === 0n) {
+      units /= 10n;
+      scale -= 1;
+    }
+    this.units = units;
+    this.scale = scale;
+  }
+
+  static make(units: bigint, scale: number): Dec | null {
+    const number = new Dec(units, scale);
+    return fits(units, I128) && number.scale <= 38 ? number : null;
+  }
+
+  raised(scale: number): bigint | null {
+    if (scale < this.scale || scale - this.scale > 38) return null;
+    const units = this.units * 10n ** BigInt(scale - this.scale);
+    return fits(units, I128) ? units : null;
+  }
+
+  add(other: Dec): Dec | null {
+    const scale = Math.max(this.scale, other.scale);
+    const [a, b] = [this.raised(scale), other.raised(scale)];
+    if (a === null || b === null || !fits(a + b, I128)) return null;
+    return Dec.make(a + b, scale);
+  }
+
+  mul(other: Dec): Dec | null {
+    const units = this.units * other.units;
+    return fits(units, I128) ? Dec.make(units, this.scale + other.scale) : null;
+  }
+
+  cmp(other: Dec): number {
+    const scale = Math.max(this.scale, other.scale);
+    let [a, b] = [this.raised(scale), other.raised(scale)];
+    // A number that does not fit is further from zero than the other.
+    if (a === null) [a, b] = [this.units, 0n];
+    else if (b === null) [a, b] = [0n, other.units];
+    return a < b! ? -1 : a > b! ? 1 : 0;
+  }
+
+  round(places: number, mode: string): Dec {
+    if (this.scale <= places) return this;
+    const unit = 10n ** BigInt(this.scale - places);
+    const whole = this.units / unit;
+    const rest = abs(this.units - whole * unit);
+    const other = unit - rest;
+    let up = true;
+    if (mode === "down" || rest < other) up = false;
+    else if (mode === "half_even" && rest === other) up = whole % 2n !== 0n;
+    const sign = this.units > 0n ? 1n : this.units < 0n ? -1n : 0n;
+    return new Dec(whole + (up ? sign : 0n), places);
+  }
+
+  toString(): string {
+    const text = abs(this.units).toString().padStart(this.scale + 1, "0");
+    const cut = text.length - this.scale;
+    const sign = this.units < 0n ? "-" : "";
+    return sign + text.slice(0, cut) + (this.scale ? "." + text.slice(cut) : "");
+  }
+
+  static parse(text: string): Dec | null {
+    const number = text.startsWith("-") ? text.slice(1) : text;
+    const point = number.indexOf(".");
+    const whole = point < 0 ? number : number.slice(0, point);
+    const fraction = point < 0 ? "" : number.slice(point + 1);
+    const good = /^[0-9]+$/.test(whole) && /^[0-9]*$/.test(fraction);
+    if (!good || (point >= 0 && !fraction) || fraction.length > 255) return null;
+    const units = BigInt(whole + fraction);
+    if (units >= I128) return null;
+    return Dec.make(number !== text ? -units : units, fraction.length);
+  }
+}
+
+class Money {
+  readonly amount: Dec;
+  readonly currency: string;
+
+  constructor(amount: Dec, currency: string) {
+    this.amount = amount;
+    this.currency = currency;
+  }
+
+  toString(): string {
+    return `${this.amount} ${this.currency}`;
+  }
+}
+
+function toDays(year: bigint, month: bigint, day: bigint): bigint {
+  if (month <= 2n) year -= 1n;
+  const [era, inEra] = [floorDiv(year, 400n), floorMod(year, 400n)];
+  const inYear = (153n * (month > 2n ? month - 3n : month + 9n) + 2n) / 5n + day - 1n;
+  return era * 146_097n + inEra * 365n + inEra / 4n - inEra / 100n + inYear - 719_468n;
+}
+
+function fromDays(days: bigint): [bigint, bigint, bigint] {
+  days += 719_468n;
+  const [era, inEra] = [floorDiv(days, 146_097n), floorMod(days, 146_097n)];
+  const year = (inEra - inEra / 1460n + inEra / 36_524n - inEra / 146_096n) / 365n;
+  const inYear = inEra - (365n * year + year / 4n - year / 100n);
+  const part = (5n * inYear + 2n) / 153n;
+  const month = part < 10n ? part + 3n : part - 9n;
+  const day = inYear - (153n * part + 2n) / 5n + 1n;
+  return [year + era * 400n + (month <= 2n ? 1n : 0n), month, day];
+}
+
+const pad = (number: bigint, width: number) => number.toString().padStart(width, "0");
+
+// A calendar day: days from 1970.
+class Day {
+  readonly days: bigint;
+
+  constructor(days: bigint) {
+    this.days = days;
+  }
+
+  static make(days: bigint): Day | null {
+    return toDays(1n, 1n, 1n) <= days && days <= toDays(9999n, 12n, 31n) ? new Day(days) : null;
+  }
+
+  toString(): string {
+    const [year, month, day] = fromDays(this.days);
+    return `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}`;
+  }
+
+  static parse(text: string): Day | null {
+    const date = [digits(text, 0, 4), digits(text, 5, 7), digits(text, 8, 10)];
+    if (date.includes(null)) return null;
+    const [year, month, day] = date as bigint[];
+    const days = toDays(year, month, day);
+    const back = fromDays(days);
+    const real = text.length === 10 && text[4] === "-" && text[7] === "-";
+    return real && back.every((part, i) => part === date[i]) ? Day.make(days) : null;
+  }
+}
+
+// A moment in milliseconds from 1970 UTC, shown at an offset in minutes.
+class Moment {
+  readonly millis: bigint;
+  readonly offset: bigint;
+
+  constructor(millis: bigint, offset: bigint) {
+    this.millis = millis;
+    this.offset = offset;
+  }
+
+  static make(millis: bigint, offset: bigint): Moment | null {
+    const local = millis + offset * 60_000n;
+    const good = fits(millis) && fits(local) && abs(offset) < 24n * 60n;
+    return good && Day.make(floorDiv(local, DAY)) ? new Moment(millis, offset) : null;
+  }
+
+  plus(span: Span): Moment | null {
+    return Moment.make(this.millis + span.millis, this.offset);
+  }
+
+  toString(): string {
+    const local = this.millis + this.offset * 60_000n;
+    const inDay = floorMod(local, DAY);
+    const [seconds, millis] = [inDay / 1000n, inDay % 1000n];
+    let text = `${new Day(floorDiv(local, DAY))}T${pad(seconds / 3600n, 2)}`;
+    text += `:${pad((seconds / 60n) % 60n, 2)}:${pad(seconds % 60n, 2)}`;
+    text += millis ? `.${pad(millis, 3)}` : "";
+    const offset = abs(this.offset);
+    const sign = this.offset < 0n ? "-" : "+";
+    return text + `${sign}${pad(offset / 60n, 2)}:${pad(offset % 60n, 2)}`;
+  }
+
+  static parse(text: string): Moment | null {
+    const date = Day.parse(text.slice(0, 10));
+    const clock = [digits(text, 11, 13), digits(text, 14, 16), digits(text, 17, 19)];
+    if (date === null || clock.includes(null) || text.length < 20) return null;
+    const marks = text[10] === "T" && text[13] === ":" && text[16] === ":";
+    const dot = text[19] === ".";
+    const millis = dot ? digits(text, 20, 23) : 0n;
+    const zone = text.slice(dot ? 23 : 19);
+    if (millis === null || zone === "") return null;
+    let offset = 0n;
+    if (zone !== "Z") {
+      const [hours, minutes] = [digits(zone, 1, 3), digits(zone, 4, 6)];
+      const good = zone.length === 6 && zone[3] === ":" && "+-".includes(zone[0]);
+      if (hours === null || minutes === null || !good || minutes >= 60n) return null;
+      offset = (zone[0] === "-" ? -1n : 1n) * (hours * 60n + minutes);
+    }
+    const [hour, minute, second] = clock as bigint[];
+    if (!(marks && hour < 24n && minute < 60n && second < 60n)) return null;
+    const local = date.days * DAY + ((hour * 60n + minute) * 60n + second) * 1000n + millis;
+    return Moment.make(local - offset * 60_000n, offset);
+  }
+}
+
+class Span {
+  readonly millis: bigint;
+
+  constructor(millis: bigint) {
+    this.millis = millis;
+  }
+
+  toString(): string {
+    return `${new Dec(this.millis, 3)}s`;
+  }
+
+  static parse(text: string): Span | null {
+    const seconds = text.endsWith("s") ? Dec.parse(text.slice(0, -1)) : null;
+    const millis = seconds && seconds.raised(3);
+    return millis !== null && fits(millis) ? new Span(millis) : null;
+  }
+}
+
+class Opt {
+  readonly tag: string;
+  readonly value?: Value;
+
+  constructor(tag: string, value?: Value) {
+    this.tag = tag;
+    this.value = value;
+  }
+}
+
+class Frame {
+  cache = new Map<Site, Value>();
+
+  readonly args: Value[];
+  readonly outer: Frame | null;
+
+  constructor(args: Value[], outer: Frame | null) {
+    this.args = args;
+    this.outer = outer;
+  }
+}
+
+function frame(env: Frame | null, depth: number): Frame {
+  for (let i = 0; i < depth; i++) env = env!.outer;
+  return env!;
+}
+
+class Fn {
+  readonly site: Site;
+  readonly code: (e: Frame) => Value;
+  readonly env: Frame | null;
+
+  constructor(site: Site, code: (e: Frame) => Value, env: Frame | null) {
+    this.site = site;
+    this.code = code;
+    this.env = env;
+  }
+
+  call(args: Value[]): Value {
+    return this.code(new Frame(args, this.env));
+  }
+}
+
+// The text form of a value, the same as in the interpreter.
+function text(value: Value): string {
+  if (value instanceof Fn) return "fn " + value.site.hash;
+  if (value instanceof Opt) return value.tag === "None" ? "None" : `${value.tag}(${text(value.value)})`;
+  return String(value);
+}
+
+function equal(a: Value, b: Value): boolean {
+  if (a instanceof Dec) return a.units === b.units && a.scale === b.scale;
+  if (a instanceof Money) return a.currency === b.currency && equal(a.amount, b.amount);
+  if (a instanceof Opt) return a.tag === b.tag && (a.tag === "None" || equal(a.value, b.value));
+  if (a instanceof Fn) return a.site === b.site && a.env === b.env;
+  if (a instanceof Day) return a.days === b.days;
+  if (a instanceof Moment) return a.millis === b.millis && a.offset === b.offset;
+  if (a instanceof Span) return a.millis === b.millis;
+  return a === b;
+}
+
+function less(a: Value, b: Value): boolean {
+  if (a instanceof Money) return a.amount.cmp(b.amount) < 0;
+  if (a instanceof Dec) return a.cmp(b) < 0;
+  if (a instanceof Day) return a.days < b.days;
+  if (a instanceof Moment || a instanceof Span) return a.millis < b.millis;
+  // Text is in the order of its UTF-8 bytes, as in Rust.
+  if (typeof a === "string") return Buffer.compare(Buffer.from(a), Buffer.from(b)) < 0;
+  return a < b;
+}
+
+// The result, or null if it does not fit in its type.
+function add(a: Value, b: Value): Value | null {
+  if (a instanceof Money) {
+    const amount = a.amount.add(b.amount);
+    return amount && new Money(amount, a.currency);
+  }
+  if (a instanceof Moment) return a.plus(b);
+  if (a instanceof Span) return fits(a.millis + b.millis) ? new Span(a.millis + b.millis) : null;
+  if (a instanceof Dec) return a.add(b);
+  if (typeof a === "string") return a + b;
+  return fits(a + b) ? a + b : null;
+}
+
+function mul(a: Value, b: Value): Value | null {
+  if (a instanceof Money) {
+    const amount = a.amount.mul(b);
+    return amount && new Money(amount, a.currency);
+  }
+  if (a instanceof Dec) return a.mul(b);
+  return fits(a * b) ? a * b : null;
+}
+
+// A value of a type from its text form.
+function read(ty: Value, value: string): Value {
+  let got: Value = null;
+  if (ty === "Text") got = value;
+  if (ty === "Bool" && (value === "true" || value === "false")) got = value === "true";
+  if (ty === "Int" && /^[+-]?[0-9]+$/.test(value) && fits(BigInt(value))) got = BigInt(value);
+  if (ty === "Money" && value.includes(" ")) {
+    const space = value.indexOf(" ");
+    const [amount, currency] = [Dec.parse(value.slice(0, space)), value.slice(space + 1)];
+    if (amount && /^[A-Z]{3}$/.test(currency)) got = new Money(amount, currency);
+  }
+  const parse = { Decimal: Dec.parse, Date: Day.parse, DateTime: Moment.parse, Duration: Span.parse }[ty as string];
+  if (parse && /^[\x00-\x7f]*$/.test(value)) got = parse(value);
+  if (got === null) throw new Fault(`argument "${value}" is not a value of type ${ty}`);
+  return got;
+}
+
+// A node inside the code.
+class Site {
+  kept: Value;
+  done = false;
+
+  readonly kind: string;
+  readonly hash: string;
+  readonly data: Value;
+
+  constructor(kind: string, hash: string, data: Value) {
+    this.kind = kind;
+    this.hash = hash;
+    this.data = data;
+  }
+
+  fail(message: string): Fault {
+    return new Fault(`${this.kind} ${this.hash}: ${message}`);
+  }
+
+  strict(inputs: Value[]): Value {
+    const kind = this.kind;
+    if (["Int", "Text", "Decimal", "Date", "DateTime", "Duration"].includes(kind)) return this.data;
+    if (["Some", "None", "Ok", "Err"].includes(kind)) return new Opt(kind, inputs[0]);
+    if (kind === "Money") return new Money(inputs[0], this.data);
+    if (kind === "Round") {
+      const [places, mode] = this.data;
+      const value = inputs[0];
+      if (value instanceof Money) return new Money(value.amount.round(places, mode), value.currency);
+      return value.round(places, mode);
+    }
+    const [a, b] = inputs;
+    if (kind === "Equal") return equal(a, b);
+    if (a instanceof Money && b instanceof Money && a.currency !== b.currency) {
+      throw this.fail("the two amounts have different currencies");
+    }
+    if (kind === "Less") return less(a, b);
+    const result = kind === "Add" ? add(a, b) : mul(a, b);
+    if (result === null) throw this.fail("the result does not fit in its type");
+    return result;
+  }
+
+  truth(value: Value): boolean {
+    return value;
+  }
+
+  param(env: Frame): Value {
+    const [depth, index] = this.data;
+    return frame(env, depth).args[index];
+  }
+
+  function(code: (e: Frame) => Value, env: Frame | null): Fn {
+    return new Fn(this, code, env);
+  }
+
+  call(fn: Fn, args: Value[]): Value {
+    return fn.call(args);
+  }
+
+  // Match: only the branch of the case that happened runs.
+  pick(value: Opt, first: () => Fn, second: () => Fn): Value {
+    if (value.tag === "None") return second();
+    const branch = value.tag === "Some" || value.tag === "Ok" ? first() : second();
+    return branch.call([value.value]);
+  }
+
+  // Loop: the body gets the value so far and the step, from 0.
+  repeat(count: bigint, value: Value, body: Fn): Value {
+    for (let step = 0n; step < count; step++) value = body.call([value, step]);
+    return value;
+  }
+
+  // Keep one result for each frame at this depth.
+  framed(env: Frame, depth: number, run: () => Value): Value {
+    const cache = frame(env, depth).cache;
+    if (!cache.has(this)) cache.set(this, run());
+    return cache.get(this);
+  }
+
+  // Keep one result for the whole run.
+  once(run: () => Value): Value {
+    if (!this.done) {
+      this.kept = run();
+      this.done = true;
+    }
+    return this.kept;
+  }
+
+  unbound(): Value {
+    throw this.fail("an external node needs a binding to run");
+  }
+}
+
+// Read the arguments by the types of the parameters, run, give the text.
+function run(params: Value[], program: (e: Frame | null) => Value, args: string[]): string {
+  const values = params.map((ty, i) => read(ty, args[i]));
+  const value = program(null);
+  return text(value instanceof Fn ? value.call(values) : value);
+}
+
+function start(params: Value[], program: (e: Frame | null) => Value): void {
+  try {
+    console.log(run(params, program, process.argv.slice(2)));
+  } catch (error) {
+    if (!(error instanceof Fault)) throw error;
+    process.stderr.write(error.message + "\n");
+    process.exitCode = 1;
+  }
+}
+
+// The test kit: one line for each case, a result or an error, with a
+// back slash and a new line written as two characters.
+function check(cases: [Value[], (e: Frame | null) => Value, string[]][]): void {
+  const lines = cases.map(([params, program, args]) => {
+    let line: string;
+    try {
+      line = run(params, program, args);
+    } catch (error) {
+      if (!(error instanceof Fault)) throw error;
+      line = "error: " + error.message;
+    }
+    return line.replaceAll("\\", "\\\\").replaceAll("\n", "\\n") + "\n";
+  });
+  process.stdout.write(lines.join(""));
+}
+
+type Route = [string, string, string[], boolean, (e: Frame | null) => Value, Value[]];
+
+// Answer one web request: the status and the text.
+function respond(routes: Route[], method: string, path: string, query: URLSearchParams, body: string): [number, string] {
+  for (const [want, pattern, keys, hasBody, handler, types] of routes) {
+    const [parts, got] = [pattern.split("/"), path.split("/")];
+    const fit = parts.length === got.length && parts.every((p, i) => (p === "{}" ? got[i] !== "" : p === got[i]));
+    if (want !== method || !fit) continue;
+    const values = got.filter((_, i) => parts[i] === "{}");
+    for (const key of keys) {
+      if (!query.has(key)) return [400, `the query value "${key}" is missing`];
+      values.push(query.get(key)!);
+    }
+    if (hasBody) values.push(body);
+    let args: Value[];
+    try {
+      args = types.map((ty, i) => read(ty, values[i]));
+    } catch (error) {
+      return [400, (error as Error).message];
+    }
+    let value: Value;
+    try {
+      value = handler(null).call(args);
+    } catch (error) {
+      return [500, (error as Error).message];
+    }
+    // Nothing is a 404; an error value is a 400.
+    if (value instanceof Opt) {
+      if (value.tag === "None") return [404, "not found"];
+      return [value.tag === "Err" ? 400 : 200, text(value.value)];
+    }
+    return [200, text(value)];
+  }
+  return [404, `no route for ${method} ${path}`];
+}
+
+// A small server from the standard library, for this machine only.
+function serve(routes: Route[], port: number): void {
+  const server = http.createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on("data", (chunk) => chunks.push(chunk));
+    request.on("end", () => {
+      const url = new URL(request.url!, "http://devon");
+      const path = decodeURIComponent(url.pathname);
+      const body = Buffer.concat(chunks).toString();
+      const [status, answer] = respond(routes, request.method!, path, url.searchParams, body);
+      const length = Buffer.byteLength(answer);
+      response.writeHead(status, { "Content-Type": "text/plain; charset=utf-8", "Content-Length": length });
+      response.end(answer);
+    });
+  });
+  server.listen(port, "127.0.0.1", () => {
+    const address = server.address() as { port: number };
+    console.log(`listening on http://127.0.0.1:${address.port}`);
+  });
+}
