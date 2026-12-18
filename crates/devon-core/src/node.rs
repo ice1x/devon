@@ -32,6 +32,24 @@ pub struct Node {
     pub inputs: Vec<Hash>,
 }
 
+impl Kind {
+    /// The name of the kind, without its data.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::Int(_) => "Int",
+            Self::Add => "Add",
+            Self::Mul => "Mul",
+            Self::Less => "Less",
+            Self::If => "If",
+            Self::Loop => "Loop",
+            Self::Call => "Call",
+            Self::Signature(_) => "Signature",
+            Self::Fn => "Fn",
+            Self::Param { .. } => "Param",
+        }
+    }
+}
+
 impl Node {
     pub fn new(kind: Kind, inputs: impl Into<Vec<Hash>>) -> Self {
         Self {
