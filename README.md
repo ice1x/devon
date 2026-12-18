@@ -65,7 +65,7 @@ Three roles. Each is a Rust trait with an in-memory version (for tests) and a dr
 
 - The graph index can be deleted and built again. It must give the same answers.
 - Saving a node twice is safe. No transactions between stores are needed.
-- In drevo, a Devon node is a node with the label `Node` and the properties `hash` and `bytes` (hex text). The graph index is `READS` edges from a node to its inputs; the property `at` is the place of the input.
+- In drevo, a Devon node is a node with the label `Node` and the properties `hash` and `bytes` (hex text). The graph index is `READS` edges from a node to its inputs; the property `at` is the place of the input. A name is a node with the label `Name` and the properties `name`, `hash` and `params`.
 - The core (nodes, hash, types, interpreter) does not depend on drevo.
 
 ### Runtime
@@ -127,7 +127,7 @@ drevo
 
 - [x] 00018 - Node store on drevo
 - [x] 00019 - Graph index on drevo
-- [ ] 00020 - Name store on drevo
+- [x] 00020 - Name store on drevo
 - [ ] 00021 - `reindex`
 
 CLI
