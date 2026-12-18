@@ -11,8 +11,8 @@ A language where a program is a content-addressed graph of pure nodes.
 - Tasks live in `README.md` as `- [ ] 00001 - description`. Tick a task when it is done. New tasks get the next number; numbers are never reused.
 - Project knowledge goes to the local drevo knowledge graph, project `devon`.
 - **One task, one branch, one at a time.** Take one task from `README.md`, make one branch for it, finish it. Start the next task only after that branch is merged and deleted. Never keep two open branches, so there are no merge conflicts.
-- **Merge your own pull request.** When the task is done and CI is green, squash-merge the PR and delete the branch (remote and local). Then `git pull` on `main`. Never push to `main` directly.
-- Before every commit: `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check`.
+- **Merge your own pull request.** Right after you open a PR, turn on auto-merge (squash). GitHub merges it when CI is green and deletes the branch. Then `git pull` on `main` and delete the local branch. `main` is protected: no direct pushes, the `check` job must pass.
+- Before every commit: `cargo test`, `cargo clippy --all-targets -- -D warnings`, `cargo fmt --check`.
 
 ## Code style: less code, same clarity
 
