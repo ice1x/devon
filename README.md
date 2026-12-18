@@ -99,7 +99,7 @@ Core
 Storage
 
 - [x] 00005 - Storage traits: node store, graph index, name store
-- [ ] 00006 - In-memory stores
+- [x] 00006 - In-memory stores
 
 Types
 

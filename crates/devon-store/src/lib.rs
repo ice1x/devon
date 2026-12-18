@@ -4,6 +4,12 @@
 //! index is built from it and can be built again. The name store keeps
 //! labels, which are never part of a hash.
 
+#[cfg(test)]
+mod contract;
+mod memory;
+
+pub use memory::Memory;
+
 use devon_core::{Hash, Node};
 
 /// Any storage error.
