@@ -155,7 +155,7 @@ CLI
 - [x] 00022 - `add-node`, `show`
 - [x] 00023 - `name` with `--params`
 - [x] 00024 - `deps`, `dependents`
-- [ ] 00025 - `check`, `run`
+- [x] 00025 - `check`, `run`
 - [ ] 00026 - `replace` (preview only)
 - [ ] 00027 - Short hash prefixes in input and output
 

@@ -3,7 +3,8 @@
 mod json;
 
 use clap::{Parser, Subcommand};
-use devon_core::{Hash, Kind, Node, Type};
+use devon_core::{Checker, Hash, Kind, Node, Type};
+use devon_eval::{Interpreter, Value};
 use devon_store::{Drevo, GraphIndex, Name, NameStore, NodeStore, Result, save};
 use serde_json::json;
 use std::{collections::HashSet, path::PathBuf, process::ExitCode};
@@ -22,6 +23,15 @@ struct Cli {
 enum Command {
     /// Check a node, save it, print its hash
     AddNode { json: String },
+    /// Type-check a node and everything under it, print its type
+    Check { node: String },
+    /// Run a program and print the result
+    Run {
+        node: String,
+        /// Arguments of the function: whole numbers, `true` or `false`
+        #[arg(allow_negative_numbers = true)]
+        args: Vec<String>,
+    },
     /// Print a node and what it depends on
     Deps {
         node: String,
@@ -114,6 +124,24 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
         Command::AddNode { json } => {
             let node = json::to_node(&serde_json::from_str(&json)?, |text| resolve(store, text))?;
             Ok(save(store, &node)?.to_string())
+        }
+        Command::Check { node } => {
+            let hash = resolve(store, &node)?;
+            Ok(Checker::new(&|hash| store.node(hash))
+                .check(hash)?
+                .to_string())
+        }
+        Command::Run { node, args } => {
+            let hash = resolve(store, &node)?;
+            let arg = |text: &String| match text.parse() {
+                Ok(flag) => Ok(Value::Bool(flag)),
+                Err(_) => Ok(Value::Int(text.parse().map_err(|_| {
+                    format!("argument \"{text}\" is not a whole number, true or false")
+                })?)),
+            };
+            let args = args.iter().map(arg).collect::<Result<_>>()?;
+            let get = |hash| store.node(hash);
+            Ok(Interpreter::new(&get).run_program(hash, args)?.to_string())
         }
         Command::Deps { node, depth } => {
             let mut lines = vec![];
@@ -485,6 +513,69 @@ mod tests {
         assert!(lines[5].ends_with(" Param 0.1: Int"), "{}", lines[5]);
         assert_eq!(lines[7], format!("  {five} Int 5"));
         assert_eq!(devon(&mut store, &["dependents", "max"]).unwrap(), lines[0]);
+    }
+
+    #[test]
+    fn check_prints_the_type() {
+        let mut store = Memory::default();
+        let (function, five) = max(&mut store);
+        devon(&mut store, &["name", "max", &function]).unwrap();
+        assert_eq!(
+            devon(&mut store, &["check", "max"]).unwrap(),
+            "Fn(Int, Int) -> Int"
+        );
+        assert_eq!(devon(&mut store, &["check", &five]).unwrap(), "Int");
+
+        // A parameter outside every function can be stored, but it is not a program.
+        let open = r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Int"}"#;
+        let open = devon(&mut store, &["add-node", open]).unwrap();
+        let text = error(&mut store, &["check", &open]);
+        assert!(
+            text.ends_with("parameter (0, 0) is outside every Fn"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn run_prints_the_result() {
+        let mut store = Memory::default();
+        let (function, five) = max(&mut store);
+        devon(&mut store, &["name", "max", &function]).unwrap();
+        assert_eq!(devon(&mut store, &["run", "max", "2", "3"]).unwrap(), "3");
+        assert_eq!(
+            devon(&mut store, &["run", "max", "-2", "-3"]).unwrap(),
+            "-2"
+        );
+        assert_eq!(
+            devon(&mut store, &["run", &function, "7", "7"]).unwrap(),
+            "7"
+        );
+        assert_eq!(devon(&mut store, &["run", &five]).unwrap(), "5");
+
+        let less = format!(r#"{{"kind": "Less", "inputs": ["{five}", "{five}"]}}"#);
+        let less = devon(&mut store, &["add-node", &less]).unwrap();
+        assert_eq!(devon(&mut store, &["run", &less]).unwrap(), "false");
+    }
+
+    #[test]
+    fn a_wrong_run_gives_a_clear_error() {
+        let mut store = Memory::default();
+        let (function, _) = max(&mut store);
+        let wrong = "the arguments do not match the program type Fn(Int, Int) -> Int";
+        assert_eq!(error(&mut store, &["run", &function, "2"]), wrong);
+        assert_eq!(error(&mut store, &["run", &function, "2", "true"]), wrong);
+        let text = error(&mut store, &["run", &function, "2", "x"]);
+        assert_eq!(text, r#"argument "x" is not a whole number, true or false"#);
+
+        let big = format!(r#"{{"kind": "Int", "value": {}}}"#, i64::MAX);
+        let big = devon(&mut store, &["add-node", &big]).unwrap();
+        let sum = format!(r#"{{"kind": "Add", "inputs": ["{big}", "{big}"]}}"#);
+        let sum = devon(&mut store, &["add-node", &sum]).unwrap();
+        let text = error(&mut store, &["run", &sum]);
+        assert_eq!(
+            text,
+            format!("Add #{}: the result does not fit in 64 bits", &sum[..8])
+        );
     }
 
     #[test]
