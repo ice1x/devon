@@ -1,6 +1,6 @@
 //! All three stores in memory, for tests.
 
-use crate::{GraphIndex, Name, NameStore, NodeStore, Result};
+use crate::{GraphIndex, NodeStore, Record, RecordStore, Result};
 use devon_core::{Hash, Node};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -9,7 +9,7 @@ pub struct Memory {
     nodes: HashMap<Hash, Vec<u8>>,
     inputs: HashMap<Hash, Vec<Hash>>,
     dependents: HashMap<Hash, BTreeSet<Hash>>,
-    names: BTreeMap<String, Name>,
+    records: Vec<Record>,
 }
 
 impl NodeStore for Memory {
@@ -62,18 +62,31 @@ impl GraphIndex for Memory {
     }
 }
 
-impl NameStore for Memory {
-    fn set(&mut self, name: Name) -> Result<()> {
-        self.names.insert(name.name.clone(), name);
+impl RecordStore for Memory {
+    fn append(&mut self, record: &Record) -> Result<()> {
+        self.records.push(record.clone());
         Ok(())
     }
 
-    fn name(&self, name: &str) -> Result<Option<Name>> {
-        Ok(self.names.get(name).cloned())
+    fn versions(&self, kind: &str, key: &str) -> Result<Vec<Record>> {
+        let of_key = |record: &&Record| record.kind == kind && record.key == key;
+        let mut versions: Vec<_> = self.records.iter().filter(of_key).cloned().collect();
+        versions.sort_by_key(|record| record.time);
+        Ok(versions)
     }
 
-    fn names(&self) -> Result<Vec<Name>> {
-        Ok(self.names.values().cloned().collect())
+    fn current(&self, kind: &str) -> Result<Vec<Record>> {
+        let mut newest = BTreeMap::new();
+        for record in self.records.iter().filter(|record| record.kind == kind) {
+            let kept = newest.entry(&record.key).or_insert(record);
+            if kept.time < record.time {
+                *kept = record;
+            }
+        }
+        let live = newest
+            .into_values()
+            .filter(|record| !record.fields.is_empty());
+        Ok(live.cloned().collect())
     }
 }
 
@@ -95,6 +108,11 @@ mod tests {
     #[test]
     fn memory_can_be_indexed_again() {
         contract::reindex_gives_the_same_index(Memory::default());
+    }
+
+    #[test]
+    fn memory_is_a_record_store() {
+        contract::record_store(Memory::default());
     }
 
     #[test]

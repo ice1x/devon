@@ -597,6 +597,43 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
     );
 }
 
+#[test]
+fn a_change_is_reviewed_by_its_history_and_examples() {
+    let store = store("records");
+    demo(&store);
+    for (n, gives) in [("0", "1"), ("5", "120"), ("20", "2432902008176640000")] {
+        let said = devon(&store, &["example", "--gives", gives, "factorial", n]);
+        assert_eq!(said, format!("pass [\"{n}\"] -> {gives}\n"));
+    }
+    let old = devon(&store, &["review", "factorial", "approved"]);
+    script("demo-change.sh", &store);
+
+    // Every call is a new process: the records are on disk.
+    let history = devon(&store, &["history", "factorial"]);
+    assert_eq!(history.lines().count(), 2, "{history}");
+    let new = devon(&store, &["review", "factorial"]);
+    let line = |text: &str, at: usize| text.lines().nth(at).unwrap().to_owned();
+    let hash = |line: String| line.split(' ').nth(1).unwrap().to_owned();
+    assert_eq!(
+        hash(line(&new, 1)),
+        hash(line(&old, 0)),
+        "before is the approved hash"
+    );
+    assert!(
+        new.ends_with(" same signature\nexamples: 3 pass, 0 fail\nstatus: open\n"),
+        "{new}"
+    );
+    devon(
+        &store,
+        &["review", "factorial", "approved", "--note", "same results"],
+    );
+    let report = devon(&store, &["review", "factorial"]);
+    assert!(
+        report.ends_with("\nstatus: approved same results\n"),
+        "{report}"
+    );
+}
+
 /// The lines of one part of a Cargo.toml file.
 fn part(manifest: &str, title: &str) -> String {
     let lines = manifest.lines().skip_while(|line| *line != title).skip(1);
