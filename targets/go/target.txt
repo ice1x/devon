@@ -1,0 +1,128 @@
+Go target of Devon. A line "== key" starts a template; it goes to the
+next such line. Devon fills in each {word} it knows. A run command of
+more than one line has one word on each line. Go builds first: `go run`
+would add a line to the error text. External nodes have no bindings in
+Go yet: Go cannot find a function by its name while it runs.
+
+== runtime
+runtime.go
+== extension
+go
+== run
+sh
+-c
+go build -o "$0.bin" "$0" >&2 && exec "$0.bin" "$@"
+{file}
+== file
+{runtime}
+
+var T = []*Site{
+{sites}}
+{functions}
+{main}
+== site
+	&Site{kind: "{kind}", hash: "{hash}", data: {data}},
+== function
+// {kind} {full}
+func {name}(e *Frame) Value {
+	return {body}
+}
+
+== name
+n{i}
+== call
+{name}(e)
+== list
+[]Value{{items}}
+== text
+h("{hex}")
+== true
+true
+== false
+false
+== data
+nil
+== data Int
+int64({n})
+== data Text
+{text}
+== data Decimal
+dec("{units}", {scale})
+== data Date
+Date{{days}}
+== data DateTime
+DateTime{{millis}, {offset}}
+== data Duration
+Duration{{millis}}
+== data Money
+"{currency}"
+== data Round
+Round{{places}, "{mode}"}
+== data Param
+[2]int{{depth}, {index}}
+== code strict
+T[{i}].strict({inputs})
+== code If
+func() Value {
+		if T[{i}].truth({0}(e)) {
+			return {1}(e)
+		}
+		return {2}(e)
+	}()
+== code Match
+T[{i}].pick({0}(e), func() Value { return {1}(e) }, func() Value { return {2}(e) })
+== code Fn
+T[{i}].function({0}, e)
+== code Param
+T[{i}].param(e)
+== code Call
+T[{i}].call({0}(e), {inputs1})
+== code Loop
+T[{i}].repeat({0}(e), {1}(e), {2}(e))
+== code unbound
+T[{i}].unbound()
+== keep run
+T[{i}].once(func() Value { return {body} })
+== keep frame
+T[{i}].framed(e, {depth}, func() Value { return {body} })
+== type Int
+"Int"
+== type Bool
+"Bool"
+== type Text
+"Text"
+== type Decimal
+"Decimal"
+== type Money
+"Money"
+== type Date
+"Date"
+== type DateTime
+"DateTime"
+== type Duration
+"Duration"
+== type Option
+[]Value{"Option", {0}}
+== type Result
+[]Value{"Result", {0}, {1}}
+== plain
+Int Bool Text Option Result
+== program
+func main() {
+	start({params}, {root})
+}
+== kit
+func main() {
+	check([]Case{
+{cases}	})
+}
+== case
+		{{params}, {root}, {args}},
+== app
+func main() {
+	ROUTES = []Route{
+{routes}	}
+	serve(os.Args[1])
+}
+== route
+		{{method}, {path}, {keys}, {body}, {root}, {params}},

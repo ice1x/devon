@@ -14,11 +14,18 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// Targets that come with Devon: the name, `target.txt`, the runtime.
-const BUILT_IN: [(&str, &str, &str); 1] = [(
-    "python",
-    include_str!("../../../targets/python/target.txt"),
-    include_str!("../../../targets/python/runtime.py"),
-)];
+const BUILT_IN: [(&str, &str, &str); 2] = [
+    (
+        "go",
+        include_str!("../../../targets/go/target.txt"),
+        include_str!("../../../targets/go/runtime.go"),
+    ),
+    (
+        "python",
+        include_str!("../../../targets/python/target.txt"),
+        include_str!("../../../targets/python/runtime.py"),
+    ),
+];
 
 /// Gives the function that an external node is bound to in this target.
 pub type Bound<'a> = &'a dyn Fn(Hash) -> Option<String>;
@@ -408,11 +415,19 @@ impl Target {
         Ok(self.need("extension")?.trim())
     }
 
-    /// The command that runs a file.
+    /// The command that runs a file. A command of more than one line has
+    /// one word on each line.
     pub fn command(&self, file: &Path) -> Result<Vec<String>> {
         let file = file.to_str().ok_or("the build folder is not UTF-8")?;
-        let run = self.need("run")?.split_whitespace();
-        Ok(run.map(|word| fill(word, &[("file", file)])).collect())
+        let run = self.need("run")?;
+        let words: Vec<_> = match run.contains('\n') {
+            true => run.lines().collect(),
+            false => run.split_whitespace().collect(),
+        };
+        Ok(words
+            .into_iter()
+            .map(|word| fill(word, &[("file", file)]))
+            .collect())
     }
 }
 
@@ -466,7 +481,7 @@ mod tests {
     /// The lines of generated code after the runtime, without comments.
     fn lines(source: &str) -> Vec<&str> {
         let code = source
-            .strip_prefix(BUILT_IN[0].2)
+            .strip_prefix(BUILT_IN[1].2)
             .expect("the source starts with the runtime");
         code.lines()
             .filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -605,13 +620,13 @@ mod tests {
     fn a_target_in_the_folder_wins_and_new_ones_are_listed() {
         let folder = std::env::temp_dir().join(format!("devon-targets-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
-        assert_eq!(names(&folder), ["python"]);
+        assert_eq!(names(&folder), ["go", "python"]);
         let error = Target::load(&folder, "cobol").err().unwrap().to_string();
-        assert_eq!(error, "no target \"cobol\"; there are: rust, python");
+        assert_eq!(error, "no target \"cobol\"; there are: rust, go, python");
 
         copy(&folder, "python", &folder.join("python")).unwrap();
         copy(&folder, "python", &folder.join("mine")).unwrap();
-        assert_eq!(names(&folder), ["mine", "python"]);
+        assert_eq!(names(&folder), ["go", "mine", "python"]);
         let file = folder.join("python/target.txt");
         let text = std::fs::read_to_string(&file)
             .unwrap()

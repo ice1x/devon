@@ -1,0 +1,761 @@
+// The Devon runtime for Go. Devon puts the code of a program below it.
+// It has the same rules as devon-core and the Python runtime.
+package main
+
+import (
+	"encoding/hex"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+)
+
+const day = 86_400_000
+
+type Value = any
+
+// Some, None, Ok and Err values.
+type Opt struct {
+	tag   string
+	value Value
+}
+
+type Money struct {
+	amount   Dec
+	currency string
+}
+
+type Date struct{ days int64 }
+
+// A moment in milliseconds from 1970 UTC, shown at an offset in minutes.
+type DateTime struct{ millis, offset int64 }
+
+type Duration struct{ millis int64 }
+
+type Round struct {
+	places int
+	mode   string
+}
+
+type fault string
+
+func h(text string) string {
+	bytes, _ := hex.DecodeString(text)
+	return string(bytes)
+}
+
+// Division and rest that round down, as in Python.
+func floorDiv(a, b int64) int64 {
+	q := a / b
+	if (a%b != 0) && ((a < 0) != (b < 0)) {
+		q--
+	}
+	return q
+}
+
+func floorMod(a, b int64) int64 { return a - floorDiv(a, b)*b }
+
+// The sum, if it fits in 64 bits.
+func plus(a, b int64) (int64, bool) {
+	sum := a + b
+	return sum, (sum > a) == (b > 0)
+}
+
+var limit128 = new(big.Int).Lsh(big.NewInt(1), 127)
+
+func fits128(x *big.Int) bool {
+	return x.Cmp(limit128) < 0 && x.Cmp(new(big.Int).Neg(limit128)) >= 0
+}
+
+func ten(power int) *big.Int {
+	return new(big.Int).Exp(big.NewInt(10), big.NewInt(int64(power)), nil)
+}
+
+// The number units / 10^scale, with no zeros at the end of the fraction.
+type Dec struct {
+	units *big.Int
+	scale int
+}
+
+func dec(units string, scale int) Dec {
+	number, _ := new(big.Int).SetString(units, 10)
+	return normal(number, scale)
+}
+
+func normal(units *big.Int, scale int) Dec {
+	units = new(big.Int).Set(units)
+	rest, tenBig := new(big.Int), big.NewInt(10)
+	for scale > 0 {
+		quotient, _ := new(big.Int).QuoRem(units, tenBig, rest)
+		if rest.Sign() != 0 {
+			break
+		}
+		units, scale = quotient, scale-1
+	}
+	return Dec{units, scale}
+}
+
+func newDec(units *big.Int, scale int) (Dec, bool) {
+	number := normal(units, scale)
+	return number, fits128(units) && number.scale <= 38
+}
+
+func (d Dec) raised(scale int) (*big.Int, bool) {
+	if scale < d.scale || scale-d.scale > 38 {
+		return nil, false
+	}
+	units := new(big.Int).Mul(d.units, ten(scale-d.scale))
+	return units, fits128(units)
+}
+
+func (d Dec) add(other Dec) (Dec, bool) {
+	scale := max(d.scale, other.scale)
+	a, okA := d.raised(scale)
+	b, okB := other.raised(scale)
+	if !okA || !okB {
+		return Dec{}, false
+	}
+	sum := new(big.Int).Add(a, b)
+	if !fits128(sum) {
+		return Dec{}, false
+	}
+	return newDec(sum, scale)
+}
+
+func (d Dec) mul(other Dec) (Dec, bool) {
+	units := new(big.Int).Mul(d.units, other.units)
+	if !fits128(units) {
+		return Dec{}, false
+	}
+	return newDec(units, d.scale+other.scale)
+}
+
+func (d Dec) cmp(other Dec) int {
+	scale := max(d.scale, other.scale)
+	a, okA := d.raised(scale)
+	b, okB := other.raised(scale)
+	// A number that does not fit is further from zero than the other.
+	if !okA {
+		a, b = d.units, new(big.Int)
+	} else if !okB {
+		a, b = new(big.Int), other.units
+	}
+	return a.Cmp(b)
+}
+
+func (d Dec) round(places int, mode string) Dec {
+	if d.scale <= places {
+		return d
+	}
+	unit := ten(d.scale - places)
+	whole, rest := new(big.Int).QuoRem(d.units, unit, new(big.Int))
+	rest.Abs(rest)
+	half := rest.Cmp(new(big.Int).Sub(unit, rest))
+	up := true
+	if mode == "down" || half < 0 {
+		up = false
+	} else if mode == "half_even" && half == 0 {
+		up = whole.Bit(0) == 1
+	}
+	if up {
+		whole.Add(whole, big.NewInt(int64(d.units.Sign())))
+	}
+	return normal(whole, places)
+}
+
+func (d Dec) equal(other Dec) bool {
+	return d.scale == other.scale && d.units.Cmp(other.units) == 0
+}
+
+func (d Dec) String() string {
+	text := new(big.Int).Abs(d.units).String()
+	if len(text) < d.scale+1 {
+		text = strings.Repeat("0", d.scale+1-len(text)) + text
+	}
+	sign := ""
+	if d.units.Sign() < 0 {
+		sign = "-"
+	}
+	if d.scale == 0 {
+		return sign + text
+	}
+	return sign + text[:len(text)-d.scale] + "." + text[len(text)-d.scale:]
+}
+
+func onlyDigits(text string, many bool) bool {
+	if many && text == "" {
+		return false
+	}
+	for i := 0; i < len(text); i++ {
+		if text[i] < '0' || text[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func parseDec(text string) (Dec, bool) {
+	number := strings.TrimPrefix(text, "-")
+	whole, fraction, point := strings.Cut(number, ".")
+	if !onlyDigits(whole, true) || !onlyDigits(fraction, false) || (point && fraction == "") || len(fraction) > 255 {
+		return Dec{}, false
+	}
+	units, _ := new(big.Int).SetString(whole+fraction, 10)
+	if units.Cmp(limit128) >= 0 {
+		return Dec{}, false
+	}
+	if number != text {
+		units.Neg(units)
+	}
+	return newDec(units, len(fraction))
+}
+
+func toDays(year, month, day int64) int64 {
+	if month <= 2 {
+		year--
+	}
+	era, inEra := floorDiv(year, 400), floorMod(year, 400)
+	shifted := month + 9
+	if month > 2 {
+		shifted = month - 3
+	}
+	inYear := (153*shifted+2)/5 + day - 1
+	return era*146_097 + inEra*365 + inEra/4 - inEra/100 + inYear - 719_468
+}
+
+func fromDays(days int64) (int64, int64, int64) {
+	days += 719_468
+	era, inEra := floorDiv(days, 146_097), floorMod(days, 146_097)
+	year := (inEra - inEra/1460 + inEra/36_524 - inEra/146_096) / 365
+	inYear := inEra - (365*year + year/4 - year/100)
+	part := (5*inYear + 2) / 153
+	month := part - 9
+	if part < 10 {
+		month = part + 3
+	}
+	if month <= 2 {
+		year++
+	}
+	return year + era*400, month, inYear - (153*part+2)/5 + 1
+}
+
+func newDate(days int64) (Date, bool) {
+	return Date{days}, toDays(1, 1, 1) <= days && days <= toDays(9999, 12, 31)
+}
+
+func (d Date) String() string {
+	year, month, day := fromDays(d.days)
+	return fmt.Sprintf("%04d-%02d-%02d", year, month, day)
+}
+
+// A whole number written with exactly these characters.
+func digits(text string, start, end int) (int64, bool) {
+	if end > len(text) || !onlyDigits(text[start:end], true) {
+		return 0, false
+	}
+	number, err := strconv.ParseInt(text[start:end], 10, 64)
+	return number, err == nil
+}
+
+func parseDate(text string) (Date, bool) {
+	year, okY := digits(text, 0, 4)
+	month, okM := digits(text, 5, 7)
+	day, okD := digits(text, 8, 10)
+	if !okY || !okM || !okD || len(text) != 10 || text[4] != '-' || text[7] != '-' {
+		return Date{}, false
+	}
+	days := toDays(year, month, day)
+	y, m, d := fromDays(days)
+	if y != year || m != month || d != day {
+		return Date{}, false
+	}
+	return newDate(days)
+}
+
+func newDateTime(millis, offset int64) (DateTime, bool) {
+	local, ok := plus(millis, offset*60_000)
+	if !ok || offset <= -24*60 || offset >= 24*60 {
+		return DateTime{}, false
+	}
+	_, ok = newDate(floorDiv(local, day))
+	return DateTime{millis, offset}, ok
+}
+
+func (d DateTime) plus(duration Duration) (DateTime, bool) {
+	millis, ok := plus(d.millis, duration.millis)
+	if !ok {
+		return DateTime{}, false
+	}
+	return newDateTime(millis, d.offset)
+}
+
+func (d DateTime) String() string {
+	local := d.millis + d.offset*60_000
+	inDay := floorMod(local, day)
+	seconds, millis := inDay/1000, inDay%1000
+	text := fmt.Sprintf("%vT%02d:%02d:%02d", Date{floorDiv(local, day)}, seconds/3600, seconds/60%60, seconds%60)
+	if millis != 0 {
+		text += fmt.Sprintf(".%03d", millis)
+	}
+	sign, offset := "+", d.offset
+	if offset < 0 {
+		sign, offset = "-", -offset
+	}
+	return text + fmt.Sprintf("%s%02d:%02d", sign, offset/60, offset%60)
+}
+
+func parseDateTime(text string) (DateTime, bool) {
+	if len(text) < 20 {
+		return DateTime{}, false
+	}
+	date, ok := parseDate(text[:10])
+	hour, okH := digits(text, 11, 13)
+	minute, okM := digits(text, 14, 16)
+	second, okS := digits(text, 17, 19)
+	if !ok || !okH || !okM || !okS {
+		return DateTime{}, false
+	}
+	marks := text[10] == 'T' && text[13] == ':' && text[16] == ':'
+	millis, zone := int64(0), text[19:]
+	if text[19] == '.' {
+		millis, ok = digits(text, 20, 23)
+		if !ok {
+			return DateTime{}, false
+		}
+		zone = text[23:]
+	}
+	offset := int64(0)
+	switch {
+	case zone == "":
+		return DateTime{}, false
+	case zone == "Z":
+	default:
+		hours, okH := digits(zone, 1, 3)
+		minutes, okM := digits(zone, 4, 6)
+		good := len(zone) == 6 && zone[3] == ':' && (zone[0] == '+' || zone[0] == '-')
+		if !okH || !okM || !good || minutes >= 60 {
+			return DateTime{}, false
+		}
+		offset = hours*60 + minutes
+		if zone[0] == '-' {
+			offset = -offset
+		}
+	}
+	if !marks || hour >= 24 || minute >= 60 || second >= 60 {
+		return DateTime{}, false
+	}
+	local := date.days*day + ((hour*60+minute)*60+second)*1000 + millis
+	return newDateTime(local-offset*60_000, offset)
+}
+
+func (d Duration) String() string {
+	return normal(big.NewInt(d.millis), 3).String() + "s"
+}
+
+func parseDuration(text string) (Duration, bool) {
+	seconds, ok := parseDec(strings.TrimSuffix(text, "s"))
+	if !ok || !strings.HasSuffix(text, "s") {
+		return Duration{}, false
+	}
+	millis, ok := seconds.raised(3)
+	if !ok || !millis.IsInt64() {
+		return Duration{}, false
+	}
+	return Duration{millis.Int64()}, true
+}
+
+type Frame struct {
+	args  []Value
+	outer *Frame
+	cache map[*Site]Value
+}
+
+func frame(env *Frame, depth int) *Frame {
+	for ; depth > 0; depth-- {
+		env = env.outer
+	}
+	return env
+}
+
+type Fn struct {
+	site *Site
+	code func(*Frame) Value
+	env  *Frame
+}
+
+func (f *Fn) call(args []Value) Value {
+	return f.code(&Frame{args, f.env, map[*Site]Value{}})
+}
+
+// The text form of a value, the same as in the interpreter.
+func text(value Value) string {
+	switch v := value.(type) {
+	case *Fn:
+		return "fn " + v.site.hash
+	case Opt:
+		if v.tag == "None" {
+			return "None"
+		}
+		return v.tag + "(" + text(v.value) + ")"
+	case Money:
+		return v.amount.String() + " " + v.currency
+	}
+	return fmt.Sprint(value)
+}
+
+func equal(a, b Value) bool {
+	switch x := a.(type) {
+	case Dec:
+		return x.equal(b.(Dec))
+	case Money:
+		y := b.(Money)
+		return x.currency == y.currency && x.amount.equal(y.amount)
+	case Opt:
+		y := b.(Opt)
+		return x.tag == y.tag && (x.tag == "None" || equal(x.value, y.value))
+	case *Fn:
+		y := b.(*Fn)
+		return x.site == y.site && x.env == y.env
+	}
+	return a == b
+}
+
+func less(a, b Value) bool {
+	switch x := a.(type) {
+	case Money:
+		return x.amount.cmp(b.(Money).amount) < 0
+	case Dec:
+		return x.cmp(b.(Dec)) < 0
+	case Date:
+		return x.days < b.(Date).days
+	case DateTime:
+		return x.millis < b.(DateTime).millis
+	case Duration:
+		return x.millis < b.(Duration).millis
+	case string:
+		return x < b.(string)
+	}
+	return a.(int64) < b.(int64)
+}
+
+// The result, or false if it does not fit in its type.
+func add(a, b Value) (Value, bool) {
+	switch x := a.(type) {
+	case Money:
+		amount, ok := x.amount.add(b.(Money).amount)
+		return Money{amount, x.currency}, ok
+	case DateTime:
+		return x.plus(b.(Duration))
+	case Duration:
+		millis, ok := plus(x.millis, b.(Duration).millis)
+		return Duration{millis}, ok
+	case Dec:
+		return x.add(b.(Dec))
+	case string:
+		return x + b.(string), true
+	}
+	return plus(a.(int64), b.(int64))
+}
+
+func mul(a, b Value) (Value, bool) {
+	switch x := a.(type) {
+	case Money:
+		amount, ok := x.amount.mul(b.(Dec))
+		return Money{amount, x.currency}, ok
+	case Dec:
+		return x.mul(b.(Dec))
+	}
+	product := new(big.Int).Mul(big.NewInt(a.(int64)), big.NewInt(b.(int64)))
+	return product.Int64(), product.IsInt64()
+}
+
+// A value of a type from its text form.
+func read(ty Value, value string) Value {
+	var got Value
+	ok := false
+	switch ty {
+	case "Text":
+		got, ok = value, true
+	case "Bool":
+		got, ok = value == "true", value == "true" || value == "false"
+	case "Int":
+		number, err := strconv.ParseInt(value, 10, 64)
+		got, ok = number, err == nil
+	case "Decimal":
+		got, ok = parseDec(value)
+	case "Money":
+		amount, currency, found := strings.Cut(value, " ")
+		number, good := parseDec(amount)
+		code := len(currency) == 3
+		for i := 0; i < len(currency); i++ {
+			code = code && currency[i] >= 'A' && currency[i] <= 'Z'
+		}
+		got, ok = Money{number, currency}, found && good && code
+	case "Date":
+		got, ok = parseDate(value)
+	case "DateTime":
+		got, ok = parseDateTime(value)
+	case "Duration":
+		got, ok = parseDuration(value)
+	}
+	if !ok {
+		panic(fault(fmt.Sprintf("argument \"%s\" is not a value of type %v", value, ty)))
+	}
+	return got
+}
+
+// A node inside the code.
+type Site struct {
+	kind, hash string
+	data       Value
+	kept       Value
+	done       bool
+}
+
+func (s *Site) fail(message string) fault {
+	return fault(s.kind + " " + s.hash + ": " + message)
+}
+
+func (s *Site) strict(inputs []Value) Value {
+	switch s.kind {
+	case "Int", "Text", "Decimal", "Date", "DateTime", "Duration":
+		return s.data
+	case "None":
+		return Opt{"None", nil}
+	case "Some", "Ok", "Err":
+		return Opt{s.kind, inputs[0]}
+	case "Money":
+		return Money{inputs[0].(Dec), s.data.(string)}
+	case "Round":
+		round := s.data.(Round)
+		if money, ok := inputs[0].(Money); ok {
+			return Money{money.amount.round(round.places, round.mode), money.currency}
+		}
+		return inputs[0].(Dec).round(round.places, round.mode)
+	}
+	a, b := inputs[0], inputs[1]
+	if s.kind == "Equal" {
+		return equal(a, b)
+	}
+	if x, ok := a.(Money); ok && s.kind != "Mul" && x.currency != b.(Money).currency {
+		panic(s.fail("the two amounts have different currencies"))
+	}
+	if s.kind == "Less" {
+		return less(a, b)
+	}
+	result, ok := Value(nil), false
+	if s.kind == "Add" {
+		result, ok = add(a, b)
+	} else {
+		result, ok = mul(a, b)
+	}
+	if !ok {
+		panic(s.fail("the result does not fit in its type"))
+	}
+	return result
+}
+
+func (s *Site) truth(value Value) bool { return value.(bool) }
+
+func (s *Site) param(env *Frame) Value {
+	at := s.data.([2]int)
+	return frame(env, at[0]).args[at[1]]
+}
+
+func (s *Site) function(code func(*Frame) Value, env *Frame) Value {
+	return &Fn{s, code, env}
+}
+
+func (s *Site) call(function Value, args []Value) Value {
+	return function.(*Fn).call(args)
+}
+
+// Match: only the branch of the case that happened runs.
+func (s *Site) pick(value Value, first, second func() Value) Value {
+	option := value.(Opt)
+	if option.tag == "None" {
+		return second()
+	}
+	branch := second
+	if option.tag == "Some" || option.tag == "Ok" {
+		branch = first
+	}
+	return branch().(*Fn).call([]Value{option.value})
+}
+
+// Loop: the body gets the value so far and the step, from 0.
+func (s *Site) repeat(count, value, body Value) Value {
+	for step := int64(0); step < count.(int64); step++ {
+		value = body.(*Fn).call([]Value{value, step})
+	}
+	return value
+}
+
+// Keep one result for each frame at this depth.
+func (s *Site) framed(env *Frame, depth int, run func() Value) Value {
+	cache := frame(env, depth).cache
+	if value, ok := cache[s]; ok {
+		return value
+	}
+	value := run()
+	cache[s] = value
+	return value
+}
+
+// Keep one result for the whole run.
+func (s *Site) once(run func() Value) Value {
+	if !s.done {
+		s.kept, s.done = run(), true
+	}
+	return s.kept
+}
+
+func (s *Site) unbound() Value {
+	panic(s.fail("an external node needs a binding to run"))
+}
+
+// Read the arguments by the types of the parameters, run, give the text.
+func run(params []Value, program func(*Frame) Value, args []string) (line string, err error) {
+	defer func() {
+		if caught := recover(); caught != nil {
+			message, ok := caught.(fault)
+			if !ok {
+				panic(caught)
+			}
+			err = fmt.Errorf("%s", message)
+		}
+	}()
+	values := make([]Value, len(params))
+	for i, ty := range params {
+		values[i] = read(ty, args[i])
+	}
+	value := program(nil)
+	if function, ok := value.(*Fn); ok {
+		value = function.call(values)
+	}
+	return text(value), nil
+}
+
+func start(params []Value, program func(*Frame) Value) {
+	line, err := run(params, program, os.Args[1:])
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Println(line)
+}
+
+type Case struct {
+	params  []Value
+	program func(*Frame) Value
+	args    []Value
+}
+
+// The test kit: one line for each case, a result or an error, with a
+// back slash and a new line written as two characters.
+func check(cases []Case) {
+	escape := strings.NewReplacer("\\", "\\\\", "\n", "\\n")
+	for _, c := range cases {
+		args := make([]string, len(c.args))
+		for i, arg := range c.args {
+			args[i] = arg.(string)
+		}
+		line, err := run(c.params, c.program, args)
+		if err != nil {
+			line = "error: " + err.Error()
+		}
+		fmt.Println(escape.Replace(line))
+	}
+}
+
+type Route struct {
+	method, path string
+	keys         []Value
+	body         bool
+	handler      func(*Frame) Value
+	params       []Value
+}
+
+var ROUTES []Route
+
+// Answer one web request: the status and the text.
+func respond(method, path string, query map[string][]string, body string) (int, string) {
+	for _, route := range ROUTES {
+		parts, got := strings.Split(route.path, "/"), strings.Split(path, "/")
+		fits := len(parts) == len(got)
+		for i := 0; fits && i < len(parts); i++ {
+			fits = (parts[i] == "{}" && got[i] != "") || parts[i] == got[i]
+		}
+		if route.method != method || !fits {
+			continue
+		}
+		var values []string
+		for i, part := range parts {
+			if part == "{}" {
+				values = append(values, got[i])
+			}
+		}
+		for _, key := range route.keys {
+			found, ok := query[key.(string)]
+			if !ok {
+				return 400, fmt.Sprintf("the query value \"%s\" is missing", key)
+			}
+			values = append(values, found[0])
+		}
+		if route.body {
+			values = append(values, body)
+		}
+		// A value that cannot be read is a 400; a program error is a 500.
+		status, answer := 400, ""
+		func() {
+			defer func() {
+				if caught := recover(); caught != nil {
+					answer = fmt.Sprint(caught)
+				}
+			}()
+			args := make([]Value, len(values))
+			for i, value := range values {
+				args[i] = read(route.params[i], value)
+			}
+			status = 500
+			value := route.handler(nil).(*Fn).call(args)
+			status = 200
+			// Nothing is a 404; an error value is a 400.
+			if option, ok := value.(Opt); ok {
+				switch option.tag {
+				case "None":
+					status, answer = 404, "not found"
+					return
+				case "Err":
+					status = 400
+				}
+				value = option.value
+			}
+			answer = text(value)
+		}()
+		return status, answer
+	}
+	return 404, "no route for " + method + " " + path
+}
+
+// A small server for this machine only.
+func serve(port string) {
+	listener, err := net.Listen("tcp", "127.0.0.1:"+port)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	fmt.Printf("listening on http://%v\n", listener.Addr())
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		status, answer := respond(r.Method, r.URL.Path, r.URL.Query(), string(body))
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		w.WriteHeader(status)
+		io.WriteString(w, answer)
+	})
+	http.Serve(listener, handler)
+}

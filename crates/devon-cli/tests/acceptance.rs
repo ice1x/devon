@@ -420,6 +420,17 @@ fn the_web_server_answers_through_a_route() {
     let said = devon(&store, &["export", app.to_str().unwrap()]);
     assert_eq!(said, format!("1 routes -> {}\n", app.display()));
     answers(Command::new("python3").arg(app).arg("0"));
+
+    // And as a Go web app.
+    let app = std::path::Path::new(&store).with_file_name("app.go");
+    devon(&store, &["export", app.to_str().unwrap(), "--target", "go"]);
+    let built = app.with_extension("bin");
+    output(
+        Command::new("go")
+            .args(["build", "-o"])
+            .args([&built, &app]),
+    );
+    answers(Command::new(built).arg("0"));
 }
 
 /// Run a program in the interpreter and as code in each of these
@@ -443,33 +454,33 @@ fn same(store: &str, targets: &[&str], args: &[&str]) -> String {
     interpreted.1 + &interpreted.2
 }
 
-fn both(store: &str, args: &[&str]) -> String {
-    same(store, &["rust", "python"], args)
+fn every(store: &str, args: &[&str]) -> String {
+    same(store, &["rust", "python", "go"], args)
 }
 
 #[test]
 fn generated_code_gives_the_same_results_as_the_interpreter() {
     let store = store("compiled");
     demo(&store);
-    assert_eq!(both(&store, &["five"]), "5");
-    assert_eq!(both(&store, &["add", "2", "-3"]), "-1");
-    assert_eq!(both(&store, &["max", "-1", "-9"]), "-1");
-    assert_eq!(both(&store, &["factorial", "20"]), "2432902008176640000");
-    assert_eq!(both(&store, &["sum_to", "1000"]), "500500");
-    let text = both(&store, &["factorial", "30"]);
+    assert_eq!(every(&store, &["five"]), "5");
+    assert_eq!(every(&store, &["add", "2", "-3"]), "-1");
+    assert_eq!(every(&store, &["max", "-1", "-9"]), "-1");
+    assert_eq!(every(&store, &["factorial", "20"]), "2432902008176640000");
+    assert_eq!(every(&store, &["sum_to", "1000"]), "500500");
+    let text = every(&store, &["factorial", "30"]);
     assert!(
         text.ends_with(": the result does not fit in its type"),
         "{text}"
     );
-    assert!(both(&store, &["max", "1"]).starts_with("error: the arguments do not match"));
-    assert!(both(&store, &["max", "1", "x"]).starts_with("error: argument \"x\" is not"));
+    assert!(every(&store, &["max", "1"]).starts_with("error: the arguments do not match"));
+    assert!(every(&store, &["max", "1", "x"]).starts_with("error: argument \"x\" is not"));
 
     // Money, a decimal and rounding.
     with_tax(&store);
-    assert_eq!(both(&store, &["with_tax", "59.97 USD"]), "64.47 USD");
-    assert_eq!(both(&store, &["with_tax", "-0.005 JPY"]), "-0.01 JPY");
-    assert_eq!(both(&store, &["with_tax", "0.465 EUR"]), "0.5 EUR");
-    let text = both(&store, &["with_tax", "x USD"]);
+    assert_eq!(every(&store, &["with_tax", "59.97 USD"]), "64.47 USD");
+    assert_eq!(every(&store, &["with_tax", "-0.005 JPY"]), "-0.01 JPY");
+    assert_eq!(every(&store, &["with_tax", "0.465 EUR"]), "0.5 EUR");
+    let text = every(&store, &["with_tax", "x USD"]);
     assert!(text.starts_with("error: argument \"x USD\""), "{text}");
 
     // An external node, Match and Result: twice(text) is the number
@@ -513,12 +524,12 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
     let zero = node(&store, &with_inputs("Fn", &[&text_to_int, &int(&store, 0)]));
     let open = node(&store, &with_inputs("Match", &[&parsed, &double, &zero]));
     let twice = node(&store, &with_inputs("Fn", &[&text_to_int, &open]));
-    assert_eq!(both(&store, &[&twice, "21"]), "42");
-    assert_eq!(both(&store, &[&twice, "many"]), "0");
+    assert_eq!(same(&store, &["rust", "python"], &[&twice, "21"]), "42");
+    assert_eq!(same(&store, &["rust", "python"], &[&twice, "many"]), "0");
 
     // An external node without a binding fails in both modes.
     let length = external("len", &text_to_int);
-    let text = both(&store, &[&length, "привет"]);
+    let text = every(&store, &[&length, "привет"]);
     assert!(
         text.ends_with(": an external node needs a binding to run"),
         "{text}"
@@ -539,7 +550,7 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
     };
     let before = files();
     assert_eq!(before.len(), 8, "one built program for each program hash");
-    assert_eq!(both(&store, &["max", "3", "4"]), "4");
+    assert_eq!(every(&store, &["max", "3", "4"]), "4");
     assert_eq!(files(), before);
     devon(&store, &["bind", &length, "text.length"]);
     assert_eq!(same(&store, &["rust"], &[&length, "привет"]), "6");
@@ -749,13 +760,13 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let store = store("targets");
     demo(&store);
     let folder = std::path::Path::new(&store).with_file_name("targets");
-    assert!(devon(&store, &["targets"]).starts_with("rust, python\n"));
+    assert!(devon(&store, &["targets"]).starts_with("rust, go, python\n"));
     let said = devon(&store, &["new-target", "loud"]);
     assert_eq!(
         said.trim(),
         format!("python -> {}", folder.join("loud").display())
     );
-    assert!(devon(&store, &["targets"]).starts_with("rust, loud, python\n"));
+    assert!(devon(&store, &["targets"]).starts_with("rust, go, loud, python\n"));
     let text = fail(&store, &["new-target", "loud"]);
     assert!(text.ends_with("loud is there already"), "{text}");
 
@@ -780,6 +791,6 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
-        "error: no target \"cobol\"; there are: rust, loud, python"
+        "error: no target \"cobol\"; there are: rust, go, loud, python"
     );
 }
