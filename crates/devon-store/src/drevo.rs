@@ -4,9 +4,10 @@
 //! its canonical `bytes` are hex text, because drevo has no byte type.
 //! The graph index is `READS` edges from a node to its inputs. The
 //! property `at` is the place of the input. A node with no `bytes` is
-//! known to the index only.
+//! known to the index only. A name is a drevo node with the label
+//! `Name` and the properties `name`, `hash` and `params`.
 
-use crate::{GraphIndex, NodeStore, Result};
+use crate::{GraphIndex, Name, NameStore, NodeStore, Result};
 use devon_core::{Hash, Node};
 use drevo::cypher::{executor::Value, parser::parse};
 use drevo::native_service::NativeService;
@@ -139,6 +140,43 @@ impl GraphIndex for Drevo {
     }
 }
 
+const NAME: &str = "MATCH (n:Name {name: $name}) RETURN n.name, n.hash, n.params";
+const NAMES: &str = "MATCH (n:Name) RETURN n.name, n.hash, n.params ORDER BY n.name";
+
+fn name(row: &[Value]) -> Result<Name> {
+    let Some(Value::List(params)) = row.get(2) else {
+        return Err("drevo gave a name without a parameter list".into());
+    };
+    let params = (0..params.len()).map(|i| Ok(column(params, i)?.to_owned()));
+    Ok(Name {
+        name: column(row, 0)?.to_owned(),
+        hash: column(row, 1)?.parse()?,
+        params: params.collect::<Result<_>>()?,
+    })
+}
+
+impl NameStore for Drevo {
+    fn set(&mut self, name: Name) -> Result<()> {
+        let names = Value::List(name.params.iter().map(text).collect());
+        let params = [
+            ("name", text(name.name)),
+            ("hash", text(name.hash)),
+            ("params", names),
+        ];
+        let query = "MERGE (n:Name {name: $name}) SET n.hash = $hash, n.params = $params";
+        self.run(query, params).map(drop)
+    }
+
+    fn name(&self, label: &str) -> Result<Option<Name>> {
+        let rows = self.run(NAME, [("name", text(label))])?;
+        rows.first().map(|row| name(row)).transpose()
+    }
+
+    fn names(&self) -> Result<Vec<Name>> {
+        self.run(NAMES, [])?.iter().map(|row| name(row)).collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -194,16 +232,29 @@ mod tests {
     }
 
     #[test]
-    fn nodes_stay_on_disk() {
+    fn drevo_is_a_name_store() {
+        contract::name_store(Drevo::open(folder("name-store").join("db")).unwrap());
+    }
+
+    #[test]
+    fn everything_stays_on_disk() {
         let path = folder("on-disk").join("db");
         let five = Node::new(Kind::Int(5), []);
         let sum = Node::new(Kind::Add, [five.hash(), five.hash()]);
+        let name = |hash| Name {
+            name: "ten".into(),
+            hash,
+            params: vec![],
+        };
         {
             let mut store = Drevo::open(&path).unwrap();
-            store.put(&five).unwrap();
-            store.put(&sum).unwrap();
+            save(&mut store, &five).unwrap();
+            save(&mut store, &sum).unwrap();
+            store.set(name(sum.hash())).unwrap();
         }
         let store = Drevo::open(&path).unwrap();
+        assert_eq!(store.name("ten").unwrap(), Some(name(sum.hash())));
+        assert_eq!(store.inputs(sum.hash()).unwrap(), [five.hash(); 2]);
         assert_eq!(store.node(sum.hash()).unwrap(), Some(sum));
         assert_eq!(store.hashes().unwrap().len(), 2);
     }
