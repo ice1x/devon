@@ -7,7 +7,7 @@ mod node;
 mod types;
 
 pub use bytes::{DecodeError, VERSION};
-pub use check::{Checker, Lookup, Problem, TypeError};
+pub use check::{Checked, Checker, Free, Lookup, Problem, TypeError};
 pub use hash::{BadHash, Hash};
 pub use node::{Kind, Node};
 pub use types::{Signature, Type};
