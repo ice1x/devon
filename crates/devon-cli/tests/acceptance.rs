@@ -372,15 +372,9 @@ fn business_values_are_stored_and_run() {
     );
 }
 
-#[test]
-fn the_web_server_answers_through_a_route() {
+/// Start a web server, send three requests, check the answers.
+fn answers(server: &mut Command) {
     use std::io::{BufRead, BufReader, Read, Write};
-    let store = store("web");
-    demo(&store);
-    devon(&store, &["route", "GET", "/max/{}/{}", "max"]);
-
-    let mut server = Command::new(DEVON);
-    server.args(["--store", &store, "serve", "--port", "0"]);
     let mut server = server.stdout(std::process::Stdio::piped()).spawn().unwrap();
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap())
@@ -389,11 +383,10 @@ fn the_web_server_answers_through_a_route() {
     let address = line
         .trim()
         .strip_prefix("listening on http://")
-        .unwrap()
-        .to_owned();
+        .map(str::to_owned);
 
     let ask = |target: &str| {
-        let mut stream = std::net::TcpStream::connect(&address).unwrap();
+        let mut stream = std::net::TcpStream::connect(address.as_ref().unwrap()).unwrap();
         let request = format!("GET {target} HTTP/1.1\r\nHost: devon\r\nConnection: close\r\n\r\n");
         stream.write_all(request.as_bytes()).unwrap();
         let mut answer = String::new();
@@ -401,22 +394,37 @@ fn the_web_server_answers_through_a_route() {
         let status = answer.split(' ').nth(1).unwrap().to_owned();
         (status, answer.rsplit("\r\n\r\n").next().unwrap().to_owned())
     };
-    let answers = [ask("/max/7/40"), ask("/max/7/x"), ask("/none")];
+    let answers = address
+        .as_ref()
+        .map(|_| [ask("/max/7/40"), ask("/max/7/x"), ask("/none")]);
     server.kill().unwrap();
     server.wait().unwrap();
-    assert_eq!(answers[0], ("200".into(), "40".into()));
-    assert_eq!(
-        answers[1],
-        (
-            "400".into(),
-            r#"argument "x" is not a value of type Int"#.into()
-        )
-    );
-    assert_eq!(answers[2], ("404".into(), "no route for GET /none".into()));
+    let want = [
+        ("200", "40"),
+        ("400", r#"argument "x" is not a value of type Int"#),
+        ("404", "no route for GET /none"),
+    ];
+    let want = want.map(|(status, text)| (status.to_owned(), text.to_owned()));
+    assert_eq!(answers, Some(want), "{line}");
 }
 
-/// Run a program in both modes. They must say the same thing.
-fn both(store: &str, args: &[&str]) -> String {
+#[test]
+fn the_web_server_answers_through_a_route() {
+    let store = store("web");
+    demo(&store);
+    devon(&store, &["route", "GET", "/max/{}/{}", "max"]);
+    answers(Command::new(DEVON).args(["--store", &store, "serve", "--port", "0"]));
+
+    // The same routes as a Python web app, without Devon.
+    let app = std::path::Path::new(&store).with_file_name("app.py");
+    let said = devon(&store, &["export", app.to_str().unwrap()]);
+    assert_eq!(said, format!("1 routes -> {}\n", app.display()));
+    answers(Command::new("python3").arg(app).arg("0"));
+}
+
+/// Run a program in the interpreter and as code in each of these
+/// languages. They all must say the same thing.
+fn same(store: &str, targets: &[&str], args: &[&str]) -> String {
     let run = |mode: &[&str]| {
         let mut devon = Command::new(DEVON);
         let output = devon.args(["--store", store, "run"]).args(mode).args(args);
@@ -428,13 +436,19 @@ fn both(store: &str, args: &[&str]) -> String {
             text(&output.stderr),
         )
     };
-    let (interpreted, compiled) = (run(&[]), run(&["--compiled"]));
-    assert_eq!(interpreted, compiled, "{args:?}");
-    compiled.1 + &compiled.2
+    let interpreted = run(&[]);
+    for target in targets {
+        assert_eq!(run(&["--target", target]), interpreted, "{target} {args:?}");
+    }
+    interpreted.1 + &interpreted.2
+}
+
+fn both(store: &str, args: &[&str]) -> String {
+    same(store, &["rust", "python"], args)
 }
 
 #[test]
-fn compiled_mode_gives_the_same_results_as_the_interpreter() {
+fn generated_code_gives_the_same_results_as_the_interpreter() {
     let store = store("compiled");
     demo(&store);
     assert_eq!(both(&store, &["five"]), "5");
@@ -452,7 +466,18 @@ fn compiled_mode_gives_the_same_results_as_the_interpreter() {
 
     // Money, a decimal and rounding.
     with_tax(&store);
-    assert_eq!(both(&store, &["with_tax", "59.97 USD"]), "64.47 USD");
+    assert_eq!(
+        same(&store, &["rust"], &["with_tax", "59.97 USD"]),
+        "64.47 USD"
+    );
+    let text = fail(
+        &store,
+        &["run", "--target", "python", "with_tax", "59.97 USD"],
+    );
+    assert!(
+        text.ends_with(": the python target does not have this node yet"),
+        "{text}"
+    );
 
     // An external node, Match and Result: twice(text) is the number
     // in the text two times, or 0 if the text is not a number.
@@ -481,6 +506,10 @@ fn compiled_mode_gives_the_same_results_as_the_interpreter() {
         &signature("Text", r#"{"ok": "Int", "error": "Text"}"#),
     );
     devon(&store, &["bind", &parse, "int.parse"]);
+    devon(
+        &store,
+        &["bind", &parse, "builtins:int", "--target", "python"],
+    );
     let parsed = node(&store, &with_inputs("Call", &[&parse, &text]));
     let sum = node(&store, &with_inputs("Add", &[&number, &number]));
     let double = node(
@@ -520,7 +549,7 @@ fn compiled_mode_gives_the_same_results_as_the_interpreter() {
     assert_eq!(both(&store, &["max", "3", "4"]), "4");
     assert_eq!(files(), before);
     devon(&store, &["bind", &length, "text.length"]);
-    assert_eq!(both(&store, &[&length, "привет"]), "6");
+    assert_eq!(same(&store, &["rust"], &[&length, "привет"]), "6");
     let after = files();
     let changed = before
         .iter()
@@ -531,6 +560,40 @@ fn compiled_mode_gives_the_same_results_as_the_interpreter() {
         (after.len(), changed),
         (8, 1),
         "only the program with the new binding is built"
+    );
+
+    // Python has its own bindings: `module:name`. Types are checked
+    // when the bound function gives its result.
+    let python = |function: &str| {
+        devon(&store, &["bind", &length, function, "--target", "python"]);
+        let mut devon = Command::new(DEVON);
+        let devon = devon.args([
+            "--store",
+            &store,
+            "run",
+            "--target",
+            "python",
+            &length,
+            "привет",
+        ]);
+        let output = devon.output().unwrap();
+        String::from_utf8(if output.status.success() {
+            output.stdout
+        } else {
+            output.stderr
+        })
+        .unwrap()
+    };
+    assert_eq!(python("builtins:len"), "6\n");
+    let text = python("builtins:str.upper");
+    assert!(
+        text.ends_with(": the bound function gave 'ПРИВЕТ', which is not a value of type Int\n"),
+        "{text}"
+    );
+    let text = python("builtins:size");
+    assert!(
+        text.ends_with(": python has no function builtins:size\n"),
+        "{text}"
     );
 }
 

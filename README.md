@@ -160,7 +160,7 @@ Three roles. Each is a Rust trait with an in-memory version (for tests) and a dr
 
 ### Compiled mode
 
-`devon run --compiled <program> [args]` makes Rust from the graph, builds it with cargo and runs it. It gives the same results and the same errors as the interpreter.
+`devon run --target rust <program> [args]` makes Rust from the graph, builds it with cargo and runs it. It gives the same results and the same errors as the interpreter.
 
 - Each node becomes one Rust function. Control nodes (`If`, `Match`, `Call`, `Loop`, `Fn`, `Param`) become plain Rust code. The rules of all other nodes are one function, `strict`, used by both modes, so the two modes cannot drift apart.
 - The generated code keeps the values of the interpreter (one `Value` type). Typed Rust would be faster, but it is not needed yet.
@@ -171,6 +171,18 @@ Three roles. Each is a Rust trait with an in-memory version (for tests) and a dr
 - Measured: `sum_to 3000000` takes 1.15 s in the interpreter and 0.28 s compiled.
 
 Code: `crates/devon-eval/src/compiled.rs` (generator and runtime), `crates/devon-cli/src/build.rs` (cargo).
+
+### Python target
+
+Python is the second target language, and WSGI is the second web framework. Both use the same plan as the Rust code: one function for each node, results kept in the same places.
+
+- `devon run --target python <program> [args]` makes one Python file and runs it with `python3`. It gives the same results and the same errors as the interpreter.
+- `devon export app.py` writes the route table and the handlers as one Python file. It does not need Devon to run. `app` in it is a WSGI app for any WSGI server; `python3 app.py 8080` serves it with the standard library.
+- The file has the runtime (`crates/devon-eval/src/runtime.py`) at the top, so it needs only Python.
+- A Python binding names a function as `module:name`: `devon bind length builtins:len --target python`. Python has no types to check on save, so the runtime checks the result of a bound function on every call. An `Option` is `None` or the value. For a result type `Result<T, Text>`, a raised error becomes `Err(text)`.
+- It has `Int`, `Bool`, `Text`, `Option`, `Result`, functions, loops and external nodes. Decimal, money and time values are not in it yet (task 00040): such a program gets a clear error, not a wrong result.
+
+Code: `crates/devon-eval/src/python.rs` (generator), `runtime.py` (runtime and web app).
 
 ### CLI
 
@@ -184,7 +196,8 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `deps <hash> --depth N` | Print a node and what it depends on, N steps deep |
 | `dependents <hash>` | Print the nodes that use this node |
 | `check <hash>` | Type-check a node and everything under it |
-| `run [--compiled] <name or hash> [args]` | Run and print the result |
+| `run [--target rust\|python] <name or hash> [args]` | Run and print the result |
+| `export <file.py>` | Write the routes and their handlers as one Python web app |
 | `replace <old> <new>` | Show which named functions would change (preview only) |
 | `reindex` | Build the graph index again from the node store |
 | `bind <external> <function> [--target T]` | Bind an external node to a real function |
@@ -319,10 +332,11 @@ Do not start before the PoC is done.
 - [x] 00033 - Bindings: data that connects an external node to a real function in a target language; one generic binding runtime per language
 - [x] 00034 - Web flow with one framework: request -> typed input -> pure handler node -> response; route table in the graph
 - [x] 00035 - Compiled mode: generate Rust from the graph; cache compiled nodes by hash; same results as the interpreter
-- [ ] 00036 - Second target language and second framework
+- [x] 00036 - Second target language and second framework
 - [ ] 00037 - Records on rhizodat: names with history, examples, review status
 - [ ] 00038 - Knowledge links (`IMPLEMENTS`, `DOCUMENTED_BY`, `DECIDED_IN`) to a node hash; a link becomes stale when the node changes
 - [ ] 00039 - AI context: one node with its signature, neighbours, examples and linked requirements, inside a token budget; also through drevo-mcp
+- [ ] 00040 - Python target: decimal, money and time values, with the same results as the interpreter
 
 Rules for this stage:
 
@@ -344,7 +358,6 @@ Their code is written elsewhere. If Devon needs a feature from them or finds a b
 
 - `Int(1)` and other small nodes are used almost everywhere. Should `dependents` stop at the nearest named `Fn`?
 - Effects later: an effect system like Unison abilities, or keep all effects in the shell?
-- How far can signature checks of bindings go in dynamic languages?
 - Who can change a signature: only people, or AI with approval?
 - rhizodat Rust crates are not published yet. Use them from git, or wait?
 - Does the node store stay in drevo after the PoC?
