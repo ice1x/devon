@@ -20,7 +20,6 @@ jobs:
           curl -fsSL -o ucm.tar.gz https://github.com/unisonweb/unison/releases/download/release%2F2.0.2/ucm-linux-x64.tar.gz
           echo "fbac62b4ef3938a35f18e75d6af2548836e8967ec5c91cddf0502f95816823fe  ucm.tar.gz" | sha256sum -c
           mkdir -p "$HOME/ucm" && tar -xzf ucm.tar.gz -C "$HOME/ucm" && rm ucm.tar.gz
-          ln -s "$HOME/ucm/unison/unison" "$HOME/ucm/ucm"
           echo "$HOME/ucm" >> "$GITHUB_PATH"
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
