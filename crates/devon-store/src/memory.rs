@@ -19,7 +19,7 @@ impl NodeStore for Memory {
         Ok(hash)
     }
 
-    fn get(&self, hash: Hash) -> Result<Option<Node>> {
+    fn node(&self, hash: Hash) -> Result<Option<Node>> {
         Ok(self
             .nodes
             .get(&hash)
@@ -68,11 +68,11 @@ impl NameStore for Memory {
         Ok(())
     }
 
-    fn get(&self, name: &str) -> Result<Option<Name>> {
+    fn name(&self, name: &str) -> Result<Option<Name>> {
         Ok(self.names.get(name).cloned())
     }
 
-    fn all(&self) -> Result<Vec<Name>> {
+    fn names(&self) -> Result<Vec<Name>> {
         Ok(self.names.values().cloned().collect())
     }
 }

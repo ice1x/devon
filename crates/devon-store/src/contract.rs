@@ -20,9 +20,9 @@ pub fn node_store(mut store: impl NodeStore) {
 
     let add = Node::new(Kind::Add, [hash, hash]);
     let add_hash = store.put(&add).unwrap();
-    assert_eq!(store.get(add_hash).unwrap(), Some(add));
-    assert_eq!(store.get(hash).unwrap(), Some(one));
-    assert_eq!(store.get(int(2).hash()).unwrap(), None);
+    assert_eq!(store.node(add_hash).unwrap(), Some(add));
+    assert_eq!(store.node(hash).unwrap(), Some(one));
+    assert_eq!(store.node(int(2).hash()).unwrap(), None);
 
     let mut all = store.hashes().unwrap();
     all.sort();
@@ -59,20 +59,23 @@ pub fn name_store(mut names: impl NameStore) {
         hash: int(n).hash(),
         params: params.iter().map(|p| p.to_string()).collect(),
     };
-    assert_eq!(names.get("max").unwrap(), None);
+    assert_eq!(names.name("max").unwrap(), None);
 
     names.set(name("max", 1, &["a", "b"])).unwrap();
     names.set(name("add", 2, &[])).unwrap();
-    assert_eq!(names.get("max").unwrap(), Some(name("max", 1, &["a", "b"])));
+    assert_eq!(
+        names.name("max").unwrap(),
+        Some(name("max", 1, &["a", "b"]))
+    );
 
     names.set(name("max", 3, &["x", "y"])).unwrap();
     assert_eq!(
-        names.get("max").unwrap(),
+        names.name("max").unwrap(),
         Some(name("max", 3, &["x", "y"])),
         "a name can move"
     );
     assert_eq!(
-        names.all().unwrap(),
+        names.names().unwrap(),
         [name("add", 2, &[]), name("max", 3, &["x", "y"])],
         "sorted by text"
     );
