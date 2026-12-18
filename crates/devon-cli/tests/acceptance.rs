@@ -431,6 +431,15 @@ fn the_web_server_answers_through_a_route() {
             .args([&built, &app]),
     );
     answers(Command::new(built).arg("0"));
+
+    // And as a TypeScript web app on Node.
+    let app = std::path::Path::new(&store).with_file_name("app.ts");
+    devon(
+        &store,
+        &["export", app.to_str().unwrap(), "--target", "typescript"],
+    );
+    let node = ["--experimental-strip-types", "--no-warnings"];
+    answers(Command::new("node").args(node).arg(app).arg("0"));
 }
 
 /// Run a program in the interpreter and as code in each of these
@@ -455,7 +464,7 @@ fn same(store: &str, targets: &[&str], args: &[&str]) -> String {
 }
 
 fn every(store: &str, args: &[&str]) -> String {
-    same(store, &["rust", "python", "go"], args)
+    same(store, &["rust", "python", "go", "typescript"], args)
 }
 
 #[test]
@@ -760,13 +769,13 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let store = store("targets");
     demo(&store);
     let folder = std::path::Path::new(&store).with_file_name("targets");
-    assert!(devon(&store, &["targets"]).starts_with("rust, go, python\n"));
+    assert!(devon(&store, &["targets"]).starts_with("rust, go, python, typescript\n"));
     let said = devon(&store, &["new-target", "loud"]);
     assert_eq!(
         said.trim(),
         format!("python -> {}", folder.join("loud").display())
     );
-    assert!(devon(&store, &["targets"]).starts_with("rust, go, loud, python\n"));
+    assert!(devon(&store, &["targets"]).starts_with("rust, go, loud, python, typescript\n"));
     let text = fail(&store, &["new-target", "loud"]);
     assert!(text.ends_with("loud is there already"), "{text}");
 
@@ -791,6 +800,6 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
-        "error: no target \"cobol\"; there are: rust, go, loud, python"
+        "error: no target \"cobol\"; there are: rust, go, loud, python, typescript"
     );
 }

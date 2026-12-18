@@ -10,6 +10,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # The TypeScript target needs a Node that runs .ts files.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test

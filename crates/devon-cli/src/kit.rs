@@ -325,6 +325,12 @@ mod tests {
     }
 
     #[test]
+    fn the_typescript_target_passes_the_kit() {
+        let target = Target::load(&folder("none"), "typescript").unwrap();
+        assert!(check(&target, &folder("typescript")).unwrap() > 1000);
+    }
+
+    #[test]
     fn a_target_with_a_bug_fails_the_kit_with_the_cases_that_differ() {
         let targets = folder("targets");
         crate::target::copy(&targets, "python", &targets.join("bad")).unwrap();
