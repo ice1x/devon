@@ -10,6 +10,7 @@ A language where a program is a content-addressed graph of pure nodes.
 - **English only, level B1 or lower, as short as possible.** This covers all docs, code, comments, names, commit messages and issues. Short sentences, common words.
 - Tasks live in `README.md` as `- [ ] 00001 - description`. Tick a task when it is done. New tasks get the next number; numbers are never reused.
 - Project knowledge goes to the local drevo knowledge graph, project `devon`.
+- **One task, one branch, one at a time.** Take one task from `README.md`, make one branch for it, finish it. Start the next task only after that branch is merged and deleted. Never keep two open branches, so there are no merge conflicts.
 - Before every commit: `cargo test`, `cargo clippy -- -D warnings`, `cargo fmt --check`.
 
 ## Code style: less code, same clarity
