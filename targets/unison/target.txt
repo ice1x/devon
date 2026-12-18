@@ -1,0 +1,111 @@
+Unison target of Devon. A line "== key" starts a template; it goes to
+the next such line. Devon fills in each {word} it knows. Each program
+is built in a new ucm codebase with a transcript (only the builtins,
+no library to download), compiled, then run with `ucm run.compiled`.
+Each node is one Unison function. Unison code is pure, so results are
+not kept (no `once` cache): they are only computed again. No bindings
+and no web app yet.
+
+== runtime
+runtime.u
+== extension
+u
+== run
+sh
+-c
+rm -rf "$0.cb" && printf '```ucm\nscratch/main> builtins.mergeio lib.builtins\nscratch/main> load %s\nscratch/main> add\nscratch/main> compile main %s\n```\n' "$0" "$0" > "$0.md" && ucm transcript.in-place -C "$0.cb" "$0.md" >/dev/null 2>"$0.log" || { sed -n "/🛑/,\$p" "$0.output.md" >&2; exit 1; }; exec ucm run.compiled "$0.uc" -- "$@"
+{file}
+== file
+{runtime}
+{functions}
+{main}
+== site
+
+== function
+-- {kind} {full}
+{name} : Optional Frame ->{Fail} V
+{name} e = {body}
+
+== name
+n{i}
+== call
+{name} e
+== list
+[{items}]
+== text
+(h "{hex}")
+== true
+true
+== false
+false
+== data
+No
+== data Int
+(I (int "{n}"))
+== data Text
+(T {text})
+== data Decimal
+(D (Dec (Integer.unsafeFromText "{units}") {scale}))
+== data Date
+(Dy (int "{days}"))
+== data DateTime
+(Tm (int "{millis}") (int "{offset}"))
+== data Duration
+(Du (int "{millis}"))
+== data Money
+(T "{currency}")
+== data Round
+(R {places} "{mode}")
+== data Param
+(P {depth} {index})
+== code strict
+strict "{kind}" "{hash}" {data} {inputs}
+== code If
+if truth ({0} e) then {1} e else {2} e
+== code Match
+pick ({0} e) (do {1} e) (do {2} e)
+== code Fn
+F "fn {hash}" {0} e
+== code Param
+param {data} e
+== code Call
+apply ({0} e) {inputs1}
+== code Loop
+loop ({0} e) ({1} e) ({2} e)
+== code unbound
+fail "{kind} {hash}: an external node needs a binding to run"
+== keep run
+{body}
+== keep frame
+{body}
+== type Int
+(Ty "Int" [])
+== type Bool
+(Ty "Bool" [])
+== type Text
+(Ty "Text" [])
+== type Decimal
+(Ty "Decimal" [])
+== type Money
+(Ty "Money" [])
+== type Date
+(Ty "Date" [])
+== type DateTime
+(Ty "DateTime" [])
+== type Duration
+(Ty "Duration" [])
+== type Option
+(Ty "Option" [{0}])
+== type Result
+(Ty "Result" [{0}, {1}])
+== plain
+Int Bool Text Option Result
+== program
+main : '{IO, Exception} ()
+main = do runMain {params} {root}
+== kit
+main : '{IO, Exception} ()
+main = do kit ([]
+{cases}  )
+== case
+    :+ Case {params} {root} {args}
