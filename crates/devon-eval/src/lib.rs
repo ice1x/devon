@@ -1,7 +1,7 @@
 //! The tree-walking interpreter.
 
-use devon_core::{Hash, Kind, Lookup, Node};
-use std::{error::Error, fmt, rc::Rc};
+use devon_core::{Checker, Hash, Kind, Lookup, Node};
+use std::{cell::RefCell, collections::HashMap, error::Error, fmt, rc::Rc};
 
 /// The result of running a node.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -22,6 +22,8 @@ pub struct Closure {
 struct Frame {
     args: Vec<Value>,
     outer: Env,
+    /// Results of nodes that read the arguments of this frame.
+    cache: RefCell<HashMap<Hash, Value>>,
 }
 
 type Env = Option<Rc<Frame>>;
@@ -98,13 +100,35 @@ impl fmt::Display for Fault {
 
 impl Error for EvalError {}
 
+/// Runs nodes. Inside one run, each node is read once and each result
+/// is kept, so shared nodes do not run again.
 pub struct Interpreter<'a> {
     get: Lookup<'a>,
+    checker: Checker<'a>,
+    nodes: HashMap<Hash, Rc<(Node, Slot)>>,
+    /// Results of nodes that read no parameters.
+    closed: HashMap<Hash, Value>,
+}
+
+/// Where the result of a node is kept.
+#[derive(Clone, Copy)]
+enum Slot {
+    /// Not kept: the node is cheap, or it does not type-check.
+    Never,
+    /// The node reads no parameters: one result for the whole run.
+    Closed,
+    /// The node reads parameters: one result for each frame at this depth.
+    Frame(u32),
 }
 
 impl<'a> Interpreter<'a> {
     pub fn new(get: Lookup<'a>) -> Self {
-        Self { get }
+        Self {
+            get,
+            checker: Checker::new(get),
+            nodes: HashMap::new(),
+            closed: HashMap::new(),
+        }
     }
 
     /// Run a node that reads no parameters from outside.
@@ -114,15 +138,57 @@ impl<'a> Interpreter<'a> {
 
     /// Run a node inside the frames of the functions around it.
     fn run(&mut self, hash: Hash, env: &Env) -> Result<Value, EvalError> {
+        let loaded = self.load(hash)?;
+        let (node, slot) = &*loaded;
+        let frame = match slot {
+            Slot::Frame(depth) => frame(env, *depth),
+            _ => None,
+        };
+        let kept = match slot {
+            Slot::Never => None,
+            Slot::Closed => self.closed.get(&hash).cloned(),
+            Slot::Frame(_) => frame.and_then(|f| f.cache.borrow().get(&hash).cloned()),
+        };
+        if let Some(value) = kept {
+            return Ok(value);
+        }
+        let value = self.compute(hash, node, env)?;
+        match (slot, frame) {
+            (Slot::Closed, _) => drop(self.closed.insert(hash, value.clone())),
+            (Slot::Frame(_), Some(f)) => drop(f.cache.borrow_mut().insert(hash, value.clone())),
+            _ => {}
+        }
+        Ok(value)
+    }
+
+    /// Read a node once and decide where its result is kept.
+    fn load(&mut self, hash: Hash) -> Result<Rc<(Node, Slot)>, EvalError> {
+        if let Some(loaded) = self.nodes.get(&hash) {
+            return Ok(loaded.clone());
+        }
         let node = (self.get)(hash)
             .map_err(|e| EvalError::Store(e.to_string()))?
             .ok_or(EvalError::Missing(hash))?;
+        // A leaf or a function value costs less to make than to keep.
+        let cheap = node.inputs.is_empty() || node.kind == Kind::Fn;
+        let slot = match self.checker.reach(hash) {
+            _ if cheap => Slot::Never,
+            Ok(None) => Slot::Closed,
+            Ok(Some(depth)) => Slot::Frame(depth),
+            Err(_) => Slot::Never,
+        };
+        let loaded = Rc::new((node, slot));
+        self.nodes.insert(hash, loaded.clone());
+        Ok(loaded)
+    }
+
+    fn compute(&mut self, hash: Hash, node: &Node, env: &Env) -> Result<Value, EvalError> {
         let kind = node.kind.name();
         let fail = |fault| EvalError::Node { hash, kind, fault };
         match &node.kind {
             Kind::Int(n) => Ok(Value::Int(*n)),
             Kind::Add | Kind::Mul | Kind::Less => {
-                let (a, b) = (self.input(&node, 0, env)?, self.input(&node, 1, env)?);
+                let (a, b) = (self.input(node, 0, env)?, self.input(node, 1, env)?);
                 let (Value::Int(a), Value::Int(b)) = (a, b) else {
                     return Err(fail(Fault::Unchecked));
                 };
@@ -134,9 +200,9 @@ impl<'a> Interpreter<'a> {
                 result.ok_or_else(|| fail(Fault::Overflow))
             }
             // Only the chosen branch runs.
-            Kind::If => match self.input(&node, 0, env)? {
-                Value::Bool(true) => self.input(&node, 1, env),
-                Value::Bool(false) => self.input(&node, 2, env),
+            Kind::If => match self.input(node, 0, env)? {
+                Value::Bool(true) => self.input(node, 1, env),
+                Value::Bool(false) => self.input(node, 2, env),
                 _ => Err(fail(Fault::Unchecked)),
             },
             // A function value remembers the frames it was made in.
@@ -152,15 +218,11 @@ impl<'a> Interpreter<'a> {
                 _ => Err(fail(Fault::Unchecked)),
             },
             Kind::Param { depth, index, .. } => {
-                let mut frame = env.as_deref();
-                for _ in 0..*depth {
-                    frame = frame.and_then(|f| f.outer.as_deref());
-                }
-                let arg = frame.and_then(|f| f.args.get(*index as usize));
+                let arg = frame(env, *depth).and_then(|f| f.args.get(*index as usize));
                 arg.cloned().ok_or_else(|| fail(Fault::Unchecked))
             }
             Kind::Call => {
-                let Value::Fn(function) = self.input(&node, 0, env)? else {
+                let Value::Fn(function) = self.input(node, 0, env)? else {
                     return Err(fail(Fault::Unchecked));
                 };
                 let args = node.inputs[1..].iter().map(|arg| self.run(*arg, env));
@@ -170,8 +232,8 @@ impl<'a> Interpreter<'a> {
             // Run the body `count` times. It gets the value so far and
             // the step number, from 0. A count below 1 runs nothing.
             Kind::Loop => {
-                let (count, start) = (self.input(&node, 0, env)?, self.input(&node, 1, env)?);
-                let (Value::Int(count), Value::Fn(body)) = (count, self.input(&node, 2, env)?)
+                let (count, start) = (self.input(node, 0, env)?, self.input(node, 1, env)?);
+                let (Value::Int(count), Value::Fn(body)) = (count, self.input(node, 2, env)?)
                 else {
                     return Err(fail(Fault::Unchecked));
                 };
@@ -185,8 +247,9 @@ impl<'a> Interpreter<'a> {
 
     /// Run the body of a function in a new frame with these arguments.
     fn apply(&mut self, function: &Closure, args: Vec<Value>) -> Result<Value, EvalError> {
-        let outer = function.env.clone();
-        self.run(function.body, &Some(Rc::new(Frame { args, outer })))
+        let (outer, cache) = (function.env.clone(), RefCell::default());
+        let frame = Frame { args, outer, cache };
+        self.run(function.body, &Some(Rc::new(frame)))
     }
 
     /// Run input `index` of a node.
@@ -200,6 +263,15 @@ impl<'a> Interpreter<'a> {
             }),
         }
     }
+}
+
+/// The frame `depth` levels out. Depth 0 is the nearest one.
+fn frame(env: &Env, depth: u32) -> Option<&Frame> {
+    let mut frame = env.as_deref();
+    for _ in 0..depth {
+        frame = frame?.outer.as_deref();
+    }
+    frame
 }
 
 #[cfg(test)]
@@ -402,6 +474,67 @@ mod tests {
         let (kind, fault) = ("Mul", Fault::Overflow);
         let error = EvalError::Node { hash, kind, fault };
         assert_eq!(call(&mut g, factorial, &[21]), Err(error));
+    }
+
+    /// `levels` nodes on top of `start`, each one adds the one below to itself.
+    fn doubled(g: &mut Graph, start: Hash, levels: usize) -> Hash {
+        (0..levels).fold(start, |below, _| g.add(Kind::Add, &[below, below]))
+    }
+
+    #[test]
+    fn a_shared_node_runs_once() {
+        let mut g = Graph::default();
+        // Without a cache this is 2^50 additions.
+        let one = g.int(1);
+        let top = doubled(&mut g, one, 50);
+        assert_eq!(g.eval(top), Ok(Value::Int(1 << 50)));
+    }
+
+    #[test]
+    fn a_shared_node_runs_once_for_each_call() {
+        let mut g = Graph::default();
+        let x = g.param(0, 0);
+        let top = doubled(&mut g, x, 50);
+        let function = g.function(1, Type::Int, top);
+        // Two calls in one run: each has its own results.
+        let (a, b) = (g.int(1), g.int(3));
+        let (first, second) = (
+            g.add(Kind::Call, &[function, a]),
+            g.add(Kind::Call, &[function, b]),
+        );
+        let both = g.add(Kind::Less, &[first, second]);
+        assert_eq!(g.eval(first), Ok(Value::Int(1 << 50)));
+        assert_eq!(g.eval(second), Ok(Value::Int(3 << 50)));
+        assert_eq!(g.eval(both), Ok(Value::Bool(true)));
+    }
+
+    #[test]
+    fn a_loop_keeps_what_does_not_change_between_steps() {
+        let mut g = Graph::default();
+        // slow(base, n) = loop n times from 0: value + big(base),
+        // where big(base) is 2^40 additions without a cache.
+        let (value, base, n, zero) = (g.param(0, 0), g.param(1, 0), g.param(0, 1), g.int(0));
+        let big = doubled(&mut g, base, 40);
+        let sum = g.add(Kind::Add, &[value, big]);
+        let body = g.function(2, Type::Int, sum);
+        let run = g.add(Kind::Loop, &[n, zero, body]);
+        let slow = g.function(2, Type::Int, run);
+        assert_eq!(call(&mut g, slow, &[1, 1000]), Ok(Value::Int(1000 << 40)));
+    }
+
+    #[test]
+    fn each_node_is_read_a_fixed_number_of_times() {
+        let mut g = Graph::default();
+        let one = g.int(1);
+        let top = doubled(&mut g, one, 50);
+        let reads = RefCell::new(0);
+        let get = |h| {
+            *reads.borrow_mut() += 1;
+            g.0.node(h)
+        };
+        assert_eq!(Interpreter::new(&get).eval(top), Ok(Value::Int(1 << 50)));
+        // 51 nodes: once for the check, once for the run.
+        assert_eq!(*reads.borrow(), 102);
     }
 
     #[test]
