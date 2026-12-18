@@ -103,7 +103,7 @@ Storage
 
 Types
 
-- [ ] 00007 - Types: `Int`, `Bool`, `Fn`
+- [x] 00007 - Types: `Int`, `Bool`, `Fn`
 - [ ] 00008 - `Signature` node
 - [ ] 00009 - Typing rules: `Int`, `Add`, `Mul`, `Less`, `If`
 - [ ] 00010 - `Fn` and `Param` (depth, index); check the body against the signature
