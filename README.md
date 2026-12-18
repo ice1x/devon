@@ -25,6 +25,18 @@ Name: the first trees appeared in the Devonian period, and drevo means "tree". I
 
 - A name is a label stored outside the nodes: `name -> hash`. Parameter names are labels too.
 - Renaming changes no hash. "Updating" a function means moving its name to a new hash.
+- A name keeps its history: every hash it had, with the time. `devon history <name>`.
+
+### Records
+
+What changes over time is a record: a kind, a key, and versions by time. Nothing is changed or deleted; a write adds a version. No fields means removed. Names, examples and reviews are records.
+
+- **Example**: a function hash, arguments and the result, in the text forms of their types. `devon example --gives 120 factorial 5` saves it and says `pass` or `fail`. The same arguments again replace the result.
+- `devon examples <name>` runs the examples of the current hash and of every older hash of the name. So a new body must give what the old one gave.
+- A binding is checked on save: its signature, then the examples of its external node. A binding that breaks an example is not saved.
+- **Review**: the status of one hash, `approved` or `rejected`, with a note. A hash with no review is `open`, so every change needs a new review. `devon review <name>` prints what a review looks at: the hash, the hash before and whether the signature changed, the examples, the status.
+- Records should live in rhizodat. Its Rust API cannot do this yet (no light build for one embedded drevo, no list of versions, no list of a type: ice1x/rhizodat#146). Until then they are in the same drevo graph as the nodes, behind the `RecordStore` trait, so the move changes one file.
+
 
 ### Kinds and signatures
 
@@ -145,11 +157,11 @@ Three roles. Each is a Rust trait with an in-memory version (for tests) and a dr
 |---|---|
 | Node store | `put(bytes) -> hash`, `get(hash)`. The source of truth. |
 | Graph index | Who uses a node; what a node depends on. Built from the node store. |
-| Name store | `name -> hash`, parameter names. |
+| Record store | Records with every version: names, examples, reviews. |
 
 - The graph index can be deleted and built again. It must give the same answers.
 - Saving a node twice is safe. No transactions between stores are needed.
-- In drevo, a Devon node is a node with the label `Node` and the properties `hash` and `bytes` (hex text). The graph index is `READS` edges from a node to its inputs; the property `at` is the place of the input. A name is a node with the label `Name` and the properties `name`, `hash` and `params`.
+- In drevo, a Devon node is a node with the label `Node` and the properties `hash` and `bytes` (hex text). The graph index is `READS` edges from a node to its inputs; the property `at` is the place of the input. One version of a record is a node with the label `Record` and the properties `kind`, `key`, `time` and `fields`. A name is a record of the kind `name`; its fields are the hash and the parameter names.
 - The core (nodes, hash, types, interpreter) does not depend on drevo.
 
 ### Runtime
@@ -192,6 +204,10 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 |---|---|
 | `add-node <json>` | Check a node, save it, print its hash |
 | `name <name> <hash> [--params a,b]` | Set or move a name |
+| `history <name>` | Print every hash a name had, oldest first |
+| `example --gives <result> <function> [args]` | Save an example and say if it passes |
+| `examples <name or hash>` | Run the examples, also of older hashes of the name |
+| `review <name or hash> [approved\|rejected] [--note text]` | Set a review status, print what a review needs |
 | `show <name or hash>` | Print one node |
 | `deps <hash> --depth N` | Print a node and what it depends on, N steps deep |
 | `dependents <hash>` | Print the nodes that use this node |
@@ -333,7 +349,7 @@ Do not start before the PoC is done.
 - [x] 00034 - Web flow with one framework: request -> typed input -> pure handler node -> response; route table in the graph
 - [x] 00035 - Compiled mode: generate Rust from the graph; cache compiled nodes by hash; same results as the interpreter
 - [x] 00036 - Second target language and second framework
-- [ ] 00037 - Records on rhizodat: names with history, examples, review status
+- [x] 00037 - Records on rhizodat: names with history, examples, review status
 - [ ] 00038 - Knowledge links (`IMPLEMENTS`, `DOCUMENTED_BY`, `DECIDED_IN`) to a node hash; a link becomes stale when the node changes
 - [ ] 00039 - AI context: one node with its signature, neighbours, examples and linked requirements, inside a token budget; also through drevo-mcp
 - [ ] 00040 - Python target: decimal, money and time values, with the same results as the interpreter
@@ -359,7 +375,7 @@ Their code is written elsewhere. If Devon needs a feature from them or finds a b
 - `Int(1)` and other small nodes are used almost everywhere. Should `dependents` stop at the nearest named `Fn`?
 - Effects later: an effect system like Unison abilities, or keep all effects in the shell?
 - Who can change a signature: only people, or AI with approval?
-- rhizodat Rust crates are not published yet. Use them from git, or wait?
+- rhizodat Rust crates are not published yet and too heavy for one embedded drevo (ice1x/rhizodat#146). Move the records there when it has a light API?
 - Does the node store stay in drevo after the PoC?
 
 ## License
