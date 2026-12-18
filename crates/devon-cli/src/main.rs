@@ -14,7 +14,7 @@ use devon_eval::{FUNCTIONS, Interpreter, PYTHON, TARGET, Value, host, python_app
 use devon_store::{
     Drevo, GraphIndex, Name, NameStore, NodeStore, RecordStore, Result, reindex, save,
 };
-use records::Example;
+use records::{Example, Link};
 use serde_json::json;
 use short::Hashes;
 use std::collections::{BTreeSet, HashSet};
@@ -31,11 +31,37 @@ struct Cli {
     command: Command,
 }
 
+/// `factorial IMPLEMENTS REQ-12 at 1d808845`, and `stale, now ...`
+/// when the name moved since.
+fn link_line(store: &impl NameStore, known: &Hashes, link: &Link) -> Result<String> {
+    let Link {
+        subject,
+        relation,
+        target,
+        at,
+    } = link;
+    let subject = subject
+        .parse()
+        .map_or(subject.clone(), |hash| known.short(hash));
+    let mut line = format!("{subject} {relation} {target} at {}", known.short(*at));
+    if let Some(name) = store.name(&subject)?.filter(|name| name.hash != *at) {
+        line += &format!(", stale: now {}", known.short(name.hash));
+    }
+    Ok(line)
+}
+
 /// The review status of a hash. A hash with no review is open.
 #[derive(Clone, Copy, ValueEnum)]
 enum Status {
     Approved,
     Rejected,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Relation {
+    Implements,
+    DocumentedBy,
+    DecidedIn,
 }
 
 /// A language that Devon makes code in.
@@ -97,6 +123,17 @@ enum Command {
         #[arg(long, default_value = "")]
         note: String,
     },
+    /// Link a name or a hash to knowledge: a requirement, a document or
+    /// a decision
+    Link {
+        node: String,
+        relation: Relation,
+        /// What the node is linked to, like `REQ-12` or a URL
+        target: String,
+    },
+    /// Print the links of a node, or every link. A link is stale when its
+    /// name moved after the link was made
+    Links { node: Option<String> },
     /// Type-check a node and everything under it, print its type
     Check { node: String },
     /// Run a program and print the result
@@ -389,13 +426,63 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
                 };
                 lines.push(format!("before {} {change}", known.short(before)));
             }
+            let links = run(
+                store,
+                Command::Links {
+                    node: Some(node.clone()),
+                },
+                build,
+            )?;
             let examples = run(store, Command::Examples { node }, build)?;
             lines.push(format!(
                 "examples: {}",
                 examples.lines().last().unwrap_or_default()
             ));
+            if !links.is_empty() {
+                let stale = links.matches(", stale: ").count();
+                lines.push(format!("links: {}, {stale} stale", links.lines().count()));
+            }
             let (status, note) = records::review(store, hash)?;
             lines.push(format!("status: {status} {note}").trim_end().into());
+            Ok(lines.join("\n"))
+        }
+        Command::Link {
+            node,
+            relation,
+            target,
+        } => {
+            let at = resolve(store, &known, &node)?;
+            // A name follows the code through changes; a hash never changes.
+            let subject = match store.name(&node)? {
+                Some(_) => node,
+                None => at.to_string(),
+            };
+            let relation = relation.to_possible_value().unwrap();
+            let relation = relation.get_name().to_uppercase().replace('-', "_");
+            let link = Link {
+                subject,
+                relation,
+                target,
+                at,
+            };
+            records::save_link(store, &link)?;
+            link_line(store, &known, &link)
+        }
+        Command::Links { node } => {
+            let subject = match &node {
+                Some(node) if store.name(node)?.is_some() => Some(node.clone()),
+                Some(node) => Some(resolve(store, &known, node)?.to_string()),
+                None => None,
+            };
+            let mut lines = vec![];
+            for link in records::links(store)? {
+                if subject
+                    .as_ref()
+                    .is_none_or(|subject| *subject == link.subject)
+                {
+                    lines.push(link_line(store, &known, &link)?);
+                }
+            }
             Ok(lines.join("\n"))
         }
         Command::Check { node } => {
@@ -1721,6 +1808,60 @@ mod tests {
                 .last(),
             Some("2 pass, 0 fail")
         );
+    }
+
+    #[test]
+    fn a_link_becomes_stale_when_its_name_moves() {
+        let mut store = Memory::default();
+        let (max, five) = max(&mut store);
+        devon(&mut store, &["name", "max", &max]).unwrap();
+        let said = devon(&mut store, &["link", "max", "implements", "REQ-12"]).unwrap();
+        assert_eq!(said, format!("max IMPLEMENTS REQ-12 at {max}"));
+        devon(
+            &mut store,
+            &["link", "max", "documented-by", "https://example.org/max"],
+        )
+        .unwrap();
+        devon(
+            &mut store,
+            &["link", &five, "decided-in", "ADR 7: no floats"],
+        )
+        .unwrap();
+        let text = error(&mut store, &["link", "min", "implements", "REQ-1"]);
+        assert!(text.contains("min"), "{text}");
+
+        let all = devon(&mut store, &["links"]).unwrap();
+        let want = [
+            format!("{five} DECIDED_IN ADR 7: no floats at {five}"),
+            format!("max DOCUMENTED_BY https://example.org/max at {max}"),
+            format!("max IMPLEMENTS REQ-12 at {max}"),
+        ];
+        // Links of a hash have the full hash as subject, so they sort first.
+        assert_eq!(all, want.join("\n"));
+        assert_eq!(devon(&mut store, &["links", &five]).unwrap(), want[0]);
+
+        // The name moves: its links are stale until they are made again.
+        devon(&mut store, &["name", "max", &five]).unwrap();
+        let links = devon(&mut store, &["links", "max"]).unwrap();
+        assert_eq!(
+            links,
+            format!(
+                "{}, stale: now {five}\n{}, stale: now {five}",
+                want[1], want[2]
+            )
+        );
+        let report = devon(&mut store, &["review", "max"]).unwrap();
+        assert!(
+            report.ends_with("\nlinks: 2, 2 stale\nstatus: open"),
+            "{report}"
+        );
+        devon(&mut store, &["link", "max", "implements", "REQ-12"]).unwrap();
+        let links = devon(&mut store, &["links", "max"]).unwrap();
+        assert!(
+            links.ends_with(&format!("max IMPLEMENTS REQ-12 at {five}")),
+            "{links}"
+        );
+        assert_eq!(links.matches("stale").count(), 1);
     }
 
     #[test]

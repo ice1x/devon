@@ -35,6 +35,8 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 - `devon examples <name>` runs the examples of the current hash and of every older hash of the name. So a new body must give what the old one gave.
 - A binding is checked on save: its signature, then the examples of its external node. A binding that breaks an example is not saved.
 - **Review**: the status of one hash, `approved` or `rejected`, with a note. A hash with no review is `open`, so every change needs a new review. `devon review <name>` prints what a review looks at: the hash, the hash before and whether the signature changed, the examples, the status.
+- **Knowledge link**: a name or a hash `IMPLEMENTS` a requirement, is `DOCUMENTED_BY` a text, or was `DECIDED_IN` a decision. The target is free text: `REQ-12`, a URL, `ADR 7`. `devon link factorial implements REQ-12`.
+- A link keeps the hash it was made at. When the name moves, the link is stale: `devon links` says `stale: now <hash>`, and `review` counts stale links. Making the link again moves it to the new hash. A link to a hash never becomes stale, because a hash never changes.
 - Records should live in rhizodat. Its Rust API cannot do this yet (no light build for one embedded drevo, no list of versions, no list of a type: ice1x/rhizodat#146). Until then they are in the same drevo graph as the nodes, behind the `RecordStore` trait, so the move changes one file.
 
 
@@ -208,6 +210,8 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `example --gives <result> <function> [args]` | Save an example and say if it passes |
 | `examples <name or hash>` | Run the examples, also of older hashes of the name |
 | `review <name or hash> [approved\|rejected] [--note text]` | Set a review status, print what a review needs |
+| `link <name or hash> implements\|documented-by\|decided-in <target>` | Link a node to a requirement, a text or a decision |
+| `links [name or hash]` | Print links, and which are stale |
 | `show <name or hash>` | Print one node |
 | `deps <hash> --depth N` | Print a node and what it depends on, N steps deep |
 | `dependents <hash>` | Print the nodes that use this node |
@@ -350,7 +354,7 @@ Do not start before the PoC is done.
 - [x] 00035 - Compiled mode: generate Rust from the graph; cache compiled nodes by hash; same results as the interpreter
 - [x] 00036 - Second target language and second framework
 - [x] 00037 - Records on rhizodat: names with history, examples, review status
-- [ ] 00038 - Knowledge links (`IMPLEMENTS`, `DOCUMENTED_BY`, `DECIDED_IN`) to a node hash; a link becomes stale when the node changes
+- [x] 00038 - Knowledge links (`IMPLEMENTS`, `DOCUMENTED_BY`, `DECIDED_IN`) to a node hash; a link becomes stale when the node changes
 - [ ] 00039 - AI context: one node with its signature, neighbours, examples and linked requirements, inside a token budget; also through drevo-mcp
 - [ ] 00040 - Python target: decimal, money and time values, with the same results as the interpreter
 
