@@ -6,8 +6,10 @@
 
 #[cfg(test)]
 mod contract;
+mod drevo;
 mod memory;
 
+pub use drevo::Drevo;
 pub use memory::Memory;
 
 use devon_core::{Checker, Hash, Kind, Node};

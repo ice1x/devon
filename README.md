@@ -124,7 +124,7 @@ Interpreter
 
 drevo
 
-- [ ] 00018 - Node store on drevo
+- [x] 00018 - Node store on drevo
 - [ ] 00019 - Graph index on drevo
 - [ ] 00020 - Name store on drevo
 - [ ] 00021 - `reindex`
