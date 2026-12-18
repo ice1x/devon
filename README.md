@@ -120,7 +120,7 @@ Interpreter
 - [x] 00014 - Run `Fn`, `Param`, `Call`
 - [x] 00015 - Run `Loop`
 - [x] 00016 - Cache results inside one run
-- [ ] 00017 - Errors show the hash and kind of the failed node
+- [x] 00017 - Errors show the hash and kind of the failed node
 
 drevo
 
