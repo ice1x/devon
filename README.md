@@ -114,7 +114,7 @@ Types
 
 Interpreter
 
-- [ ] 00013 - Run `Int`, `Add`, `Mul`, `Less`, `If`
+- [x] 00013 - Run `Int`, `Add`, `Mul`, `Less`, `If`
 - [ ] 00014 - Run `Fn`, `Param`, `Call`
 - [ ] 00015 - Run `Loop`
 - [ ] 00016 - Cache results inside one run
