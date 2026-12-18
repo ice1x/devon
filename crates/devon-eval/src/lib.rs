@@ -75,8 +75,6 @@ pub enum Fault {
     Overflow,
     /// The node does not type-check, so it cannot run.
     Unchecked,
-    /// This kind cannot run yet.
-    Unsupported,
 }
 
 impl fmt::Display for EvalError {
@@ -94,7 +92,6 @@ impl fmt::Display for Fault {
         f.write_str(match self {
             Self::Overflow => "the result does not fit in 64 bits",
             Self::Unchecked => "the node does not type-check",
-            Self::Unsupported => "this kind cannot run yet",
         })
     }
 }
@@ -170,7 +167,19 @@ impl<'a> Interpreter<'a> {
                 let args = args.collect::<Result<_, _>>()?;
                 self.apply(&function, args)
             }
-            _ => Err(fail(Fault::Unsupported)),
+            // Run the body `count` times. It gets the value so far and
+            // the step number, from 0. A count below 1 runs nothing.
+            Kind::Loop => {
+                let (count, start) = (self.input(&node, 0, env)?, self.input(&node, 1, env)?);
+                let (Value::Int(count), Value::Fn(body)) = (count, self.input(&node, 2, env)?)
+                else {
+                    return Err(fail(Fault::Unchecked));
+                };
+                (0..count).try_fold(start, |value, step| {
+                    self.apply(&body, vec![value, Value::Int(step)])
+                })
+            }
+            Kind::Signature(_) => Err(fail(Fault::Unchecked)),
         }
     }
 
@@ -333,6 +342,68 @@ mod tests {
         assert_eq!(g.eval(call), Ok(Value::Int(73)));
     }
 
+    /// A function of `n` that loops `n` times from `start` with `body`.
+    fn looping(g: &mut Graph, start: i64, body: Hash) -> Hash {
+        let (n, start) = (g.param(0, 0), g.int(start));
+        let run = g.add(Kind::Loop, &[n, start, body]);
+        g.function(1, Type::Int, run)
+    }
+
+    fn call(g: &mut Graph, function: Hash, args: &[i64]) -> Result<Value, EvalError> {
+        let mut inputs = vec![function];
+        inputs.extend(args.iter().map(|n| g.int(*n)));
+        let call = g.add(Kind::Call, &inputs);
+        g.eval(call)
+    }
+
+    #[test]
+    fn a_loop_passes_the_value_forward() {
+        let mut g = Graph::default();
+        // The step counts from 0, so both bodies use step + 1.
+        let (value, step, one) = (g.param(0, 0), g.param(0, 1), g.int(1));
+        let next = g.add(Kind::Add, &[step, one]);
+
+        let times = g.add(Kind::Mul, &[value, next]);
+        let body = g.function(2, Type::Int, times);
+        let factorial = looping(&mut g, 1, body);
+        for (n, want) in [(0, 1), (1, 1), (5, 120), (20, 2_432_902_008_176_640_000)] {
+            assert_eq!(call(&mut g, factorial, &[n]), Ok(Value::Int(want)));
+        }
+
+        let plus = g.add(Kind::Add, &[value, next]);
+        let body = g.function(2, Type::Int, plus);
+        let sum_to = looping(&mut g, 0, body);
+        for (n, want) in [(0, 0), (4, 10), (100, 5050), (-3, 0)] {
+            assert_eq!(call(&mut g, sum_to, &[n]), Ok(Value::Int(want)));
+        }
+    }
+
+    #[test]
+    fn a_loop_body_reads_a_parameter_of_the_outer_function() {
+        let mut g = Graph::default();
+        // power(base, n) = loop n times from 1: value * base
+        let (value, base, n, one) = (g.param(0, 0), g.param(1, 0), g.param(0, 1), g.int(1));
+        let times = g.add(Kind::Mul, &[value, base]);
+        let body = g.function(2, Type::Int, times);
+        let run = g.add(Kind::Loop, &[n, one, body]);
+        let power = g.function(2, Type::Int, run);
+        assert_eq!(call(&mut g, power, &[2, 10]), Ok(Value::Int(1024)));
+        assert_eq!(call(&mut g, power, &[-3, 3]), Ok(Value::Int(-27)));
+    }
+
+    #[test]
+    fn an_error_inside_a_loop_names_the_node() {
+        let mut g = Graph::default();
+        let (value, step, one) = (g.param(0, 0), g.param(0, 1), g.int(1));
+        let next = g.add(Kind::Add, &[step, one]);
+        let hash = g.add(Kind::Mul, &[value, next]);
+        let body = g.function(2, Type::Int, hash);
+        let factorial = looping(&mut g, 1, body);
+        let (kind, fault) = ("Mul", Fault::Overflow);
+        let error = EvalError::Node { hash, kind, fault };
+        assert_eq!(call(&mut g, factorial, &[21]), Err(error));
+    }
+
     #[test]
     fn a_function_is_a_value() {
         let mut g = Graph::default();
@@ -365,6 +436,17 @@ mod tests {
             (put(Kind::Add, &[one]), "Add"),
             (put(Kind::If, &[one, one, one]), "If"),
             (put(Kind::Fn, &[one]), "Fn"),
+            (put(Kind::Loop, &[one, one, one]), "Loop"),
+            (
+                put(
+                    Kind::Signature(Signature {
+                        params: vec![],
+                        result: Type::Int,
+                    }),
+                    &[],
+                ),
+                "Signature",
+            ),
         ];
         for (hash, kind) in cases {
             let fault = Fault::Unchecked;
