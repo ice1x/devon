@@ -3,7 +3,9 @@
 mod bytes;
 mod hash;
 mod node;
+mod types;
 
 pub use bytes::{DecodeError, VERSION};
 pub use hash::{BadHash, Hash};
 pub use node::{Kind, Node};
+pub use types::{Signature, Type};
