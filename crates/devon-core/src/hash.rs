@@ -31,6 +31,14 @@ impl fmt::Debug for Hash {
 #[derive(Debug, PartialEq, Eq)]
 pub struct BadHash;
 
+impl fmt::Display for BadHash {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("a hash is 64 hex characters")
+    }
+}
+
+impl std::error::Error for BadHash {}
+
 impl FromStr for Hash {
     type Err = BadHash;
 
@@ -102,5 +110,6 @@ mod tests {
         ] {
             assert_eq!(bad.parse::<Hash>(), Err(BadHash), "{bad}");
         }
+        assert_eq!(BadHash.to_string(), "a hash is 64 hex characters");
     }
 }
