@@ -13,8 +13,8 @@
 //! (i64) and offset minutes (i16); a duration is milliseconds (i64).
 
 use crate::{
-    Currency, Date, DateTime, Decimal, Duration, External, Hash, Kind, Node, Rounding, Signature,
-    Type,
+    Currency, Date, DateTime, Decimal, Duration, External, Hash, Kind, Node, Rounding, Route,
+    Signature, Type,
 };
 use std::fmt;
 
@@ -65,6 +65,13 @@ impl Node {
             Kind::Binding { target, function } => {
                 write_text(&mut out, target);
                 write_text(&mut out, function);
+            }
+            Kind::Route(route) => {
+                write_text(&mut out, &route.method);
+                write_text(&mut out, &route.path);
+                out.extend((route.query.len() as u32).to_le_bytes());
+                route.query.iter().for_each(|key| write_text(&mut out, key));
+                out.push(route.body.into());
             }
             Kind::External(external) => {
                 let External {
@@ -158,6 +165,18 @@ impl Node {
                 target: read_text(b)?,
                 function: read_text(b)?,
             },
+            25 => Kind::Route(Box::new(Route {
+                method: read_text(b)?,
+                path: read_text(b)?,
+                query: (0..u32::from_le_bytes(take(b)?))
+                    .map(|_| read_text(b))
+                    .collect::<Result<_, _>>()?,
+                body: match take(b)? {
+                    [0] => false,
+                    [1] => true,
+                    _ => return Err(DecodeError::Data),
+                },
+            })),
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -195,6 +214,7 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Match => 22,
         Kind::External(_) => 23,
         Kind::Binding { .. } => 24,
+        Kind::Route(_) => 25,
     }
 }
 
@@ -339,6 +359,20 @@ mod tests {
             ty().prop_map(Kind::None),
             ty().prop_map(Kind::Ok),
             ty().prop_map(Kind::Err),
+            (
+                ".{0,6}",
+                ".{0,8}",
+                proptest::collection::vec(".{0,4}", 0..3),
+                any::<bool>()
+            )
+                .prop_map(|(method, path, query, body)| {
+                    Kind::Route(Box::new(Route {
+                        method,
+                        path,
+                        query,
+                        body,
+                    }))
+                }),
             (".{0,8}", ".{0,8}").prop_map(|(target, function)| Kind::Binding { target, function }),
             (".{0,8}", ".{0,8}", ".{0,8}", any::<[u8; 32]>()).prop_map(
                 |(package, version, symbol, lock)| {
@@ -466,7 +500,21 @@ mod tests {
         assert_eq!(node(15, b"usd"), Err(DecodeError::Data));
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(19, &[11]), Err(DecodeError::Type(11)));
-        assert_eq!(node(25, &[]), Err(DecodeError::Kind(25)));
+        assert_eq!(node(26, &[]), Err(DecodeError::Kind(26)));
+        let route = Route {
+            method: "GET".into(),
+            path: "/a".into(),
+            query: vec!["q".into()],
+            body: true,
+        };
+        let mut bytes = Node::new(Kind::Route(Box::new(route)), []).to_bytes();
+        let want = [
+            1, 25, 0, 0, 0, 0, 3, 0, 0, 0, b'G', b'E', b'T', 2, 0, 0, 0, b'/', b'a', 1, 0, 0, 0, 1,
+            0, 0, 0, b'q', 1,
+        ];
+        assert_eq!(bytes, want);
+        *bytes.last_mut().unwrap() = 2;
+        assert_eq!(Node::from_bytes(&bytes), Err(DecodeError::Data));
         let binding = Kind::Binding {
             target: "py".into(),
             function: "f".into(),

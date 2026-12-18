@@ -406,7 +406,7 @@ impl<'a> Interpreter<'a> {
                 }
                 None => Err(fail(Fault::External)),
             },
-            Kind::Binding { .. } => Err(fail(Fault::Unchecked)),
+            Kind::Binding { .. } | Kind::Route(_) => Err(fail(Fault::Unchecked)),
         }
     }
 
