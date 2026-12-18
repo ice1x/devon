@@ -3,8 +3,9 @@
 mod json;
 
 use clap::{Parser, Subcommand};
-use devon_core::Hash;
-use devon_store::{Drevo, GraphIndex, NameStore, NodeStore, Result, save};
+use devon_core::{Hash, Kind, Node};
+use devon_store::{Drevo, GraphIndex, Name, NameStore, NodeStore, Result, save};
+use serde_json::json;
 use std::{path::PathBuf, process::ExitCode};
 
 #[derive(Parser)]
@@ -21,6 +22,14 @@ struct Cli {
 enum Command {
     /// Check a node, save it, print its hash
     AddNode { json: String },
+    /// Set or move a name
+    Name {
+        name: String,
+        node: String,
+        /// Names of the function parameters, like `a,b`
+        #[arg(long, value_delimiter = ',')]
+        params: Vec<String>,
+    },
     /// Print one node
     Show { node: String },
 }
@@ -35,6 +44,24 @@ fn resolve(store: &impl NameStore, text: &str) -> Result<Hash> {
     }
 }
 
+/// The node with this hash, or an error.
+fn stored(store: &impl NodeStore, hash: Hash) -> Result<Node> {
+    Ok(store
+        .node(hash)?
+        .ok_or_else(|| format!("node {hash} is not in the store"))?)
+}
+
+/// How many parameters a node has: `None` if it is not a function.
+fn param_count(store: &impl NodeStore, node: &Node) -> Result<Option<usize>> {
+    let [signature, _] = node.inputs[..] else {
+        return Ok(None);
+    };
+    Ok(match (&node.kind, stored(store, signature)?.kind) {
+        (Kind::Fn, Kind::Signature(signature)) => Some(signature.params.len()),
+        _ => None,
+    })
+}
+
 /// Run one command and give the text to print.
 fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -> Result<String> {
     match command {
@@ -42,12 +69,30 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
             let node = json::to_node(&serde_json::from_str(&json)?, |text| resolve(store, text))?;
             Ok(save(store, &node)?.to_string())
         }
+        Command::Name { name, node, params } => {
+            let hash = resolve(store, &node)?;
+            let count = param_count(store, &stored(store, hash)?)?;
+            if !params.is_empty() && count != Some(params.len()) {
+                let have = count.map_or("is not a function".into(), |n| format!("has {n}"));
+                let given = params.len();
+                return Err(format!("{given} parameter names given, but the node {have}").into());
+            }
+            let text = format!("{name} -> {hash}");
+            store.set(Name { name, hash, params })?;
+            Ok(text)
+        }
         Command::Show { node } => {
             let hash = resolve(store, &node)?;
-            let node = store
-                .node(hash)?
-                .ok_or_else(|| format!("node {hash} is not in the store"))?;
-            Ok(json::from_node(&node, |hash| hash.to_string()).to_string())
+            let mut json = json::from_node(&stored(store, hash)?, |hash| hash.to_string());
+            // Names are labels next to the node, not a part of it.
+            let names = store.names()?.into_iter().filter(|name| name.hash == hash);
+            let names: Vec<_> = names
+                .map(|name| json!({ "name": name.name, "params": name.params }))
+                .collect();
+            if !names.is_empty() {
+                json["names"] = names.into();
+            }
+            Ok(json.to_string())
         }
     }
 }
@@ -69,7 +114,6 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use devon_core::{Kind, Node};
     use devon_store::Memory;
 
     /// Run `devon` with these words on a store.
@@ -195,11 +239,104 @@ mod tests {
         assert_eq!(store.hashes().unwrap().len(), 1, "nothing bad is stored");
     }
 
+    /// Save `max(a, b)` and give the hashes of the function and of `Int(5)`.
+    fn max(store: &mut Memory) -> (String, String) {
+        let mut add = |json: &str| devon(store, &["add-node", json]).unwrap();
+        let a = add(r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Int"}"#);
+        let b = add(r#"{"kind": "Param", "depth": 0, "index": 1, "type": "Int"}"#);
+        let less = add(&format!(r#"{{"kind": "Less", "inputs": ["{a}", "{b}"]}}"#));
+        let pick = add(&format!(
+            r#"{{"kind": "If", "inputs": ["{less}", "{b}", "{a}"]}}"#
+        ));
+        let signature = add(r#"{"kind": "Signature", "params": ["Int", "Int"], "result": "Int"}"#);
+        let function = add(&format!(
+            r#"{{"kind": "Fn", "inputs": ["{signature}", "{pick}"]}}"#
+        ));
+        (function, add(r#"{"kind": "Int", "value": 5}"#))
+    }
+
+    #[test]
+    fn a_name_points_to_a_node_and_can_move() {
+        let mut store = Memory::default();
+        let (function, five) = max(&mut store);
+        let said = devon(&mut store, &["name", "max", &function, "--params", "a,b"]).unwrap();
+        assert_eq!(said, format!("max -> {function}"));
+        let shown = devon(&mut store, &["show", "max"]).unwrap();
+        assert!(
+            shown.contains(r#""names":[{"name":"max","params":["a","b"]}]"#),
+            "{shown}"
+        );
+        assert!(
+            shown.contains(&format!(r#""hash":"{function}""#)),
+            "{shown}"
+        );
+
+        // A name works where a hash works.
+        devon(&mut store, &["name", "five", &five]).unwrap();
+        let call = r#"{"kind": "Call", "inputs": ["max", "five", "five"]}"#;
+        let call = devon(&mut store, &["add-node", call]).unwrap();
+        let shown = devon(&mut store, &["show", &call]).unwrap();
+        assert!(
+            shown.contains(&format!(r#""inputs":["{function}","{five}","{five}"]"#)),
+            "{shown}"
+        );
+
+        devon(&mut store, &["name", "max", "five"]).unwrap();
+        assert_eq!(store.name("max").unwrap().unwrap().hash.to_string(), five);
+    }
+
+    #[test]
+    fn names_change_no_hash() {
+        let mut store = Memory::default();
+        let (function, _) = max(&mut store);
+        let before = store.hashes().unwrap();
+        devon(&mut store, &["name", "max", &function, "--params", "a,b"]).unwrap();
+        devon(
+            &mut store,
+            &["name", "biggest", &function, "--params", "left,right"],
+        )
+        .unwrap();
+        devon(&mut store, &["name", "max", &function, "--params", "x,y"]).unwrap();
+        assert_eq!(store.hashes().unwrap(), before);
+        // The shown node, with its names, still has the same hash.
+        let shown = devon(&mut store, &["show", "biggest"]).unwrap();
+        assert_eq!(devon(&mut store, &["add-node", &shown]).unwrap(), function);
+    }
+
+    #[test]
+    fn a_wrong_name_command_is_rejected() {
+        let mut store = Memory::default();
+        let (function, five) = max(&mut store);
+        let gone = "ab".repeat(32);
+        let cases = [
+            (
+                vec!["name", "max", &function, "--params", "a"],
+                "1 parameter names given, but the node has 2".to_string(),
+            ),
+            (
+                vec!["name", "five", &five, "--params", "a"],
+                "1 parameter names given, but the node is not a function".into(),
+            ),
+            (
+                vec!["name", "x", &gone],
+                format!("node {gone} is not in the store"),
+            ),
+            (
+                vec!["name", "x", "y"],
+                r#""y" is not a name or a hash"#.into(),
+            ),
+        ];
+        for (args, want) in cases {
+            assert_eq!(error(&mut store, &args), want);
+        }
+        assert_eq!(store.names().unwrap(), []);
+    }
+
     #[test]
     fn show_needs_a_stored_node() {
         let mut store = Memory::default();
-        let gone = Node::new(Kind::Int(9), []).hash();
-        let text = error(&mut store, &["show", &gone.to_string()]);
+        let gone = "ab".repeat(32);
+        let text = error(&mut store, &["show", &gone]);
         assert_eq!(text, format!("node {gone} is not in the store"));
         assert_eq!(
             error(&mut store, &["show", "max"]),
