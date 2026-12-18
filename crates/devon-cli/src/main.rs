@@ -6,7 +6,7 @@ mod short;
 use clap::{Parser, Subcommand};
 use devon_core::{Checker, Hash, Kind, Node, Type};
 use devon_eval::{Interpreter, Value};
-use devon_store::{Drevo, GraphIndex, Name, NameStore, NodeStore, Result, save};
+use devon_store::{Drevo, GraphIndex, Name, NameStore, NodeStore, Result, reindex, save};
 use serde_json::json;
 use short::Hashes;
 use std::collections::{BTreeSet, HashSet};
@@ -44,6 +44,8 @@ enum Command {
     },
     /// Print the nodes that use this node
     Dependents { node: String },
+    /// Build the graph index again from the node store
+    Reindex,
     /// Show which named nodes would change if `old` became `new`
     Replace { old: String, new: String },
     /// Set or move a name
@@ -173,6 +175,7 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
             let lines = users.iter().map(|user| line(store, &known, *user));
             Ok(lines.collect::<Result<Vec<_>>>()?.join("\n"))
         }
+        Command::Reindex => Ok(format!("{} nodes", reindex(store)?)),
         // A preview: nothing is stored.
         Command::Replace { old, new } => {
             let (old, new) = (resolve(store, &known, &old)?, resolve(store, &known, &new)?);
@@ -720,6 +723,21 @@ mod tests {
         let json = format!(r#"{{"kind": "Add", "inputs": ["{start}", "{start}"]}}"#);
         assert!(error(&mut store, &["add-node", &json]).ends_with("give more characters"));
         assert_eq!(store.hashes().unwrap().len(), 40);
+    }
+
+    #[test]
+    fn reindex_builds_the_index_again() {
+        let mut store = Memory::default();
+        let [two, _, _, product] = square(&mut store);
+        let ask = |store: &mut Memory| {
+            let deps = devon(store, &["deps", &product, "--depth", "9"]).unwrap();
+            (deps, devon(store, &["dependents", &two]).unwrap())
+        };
+        let before = ask(&mut store);
+        store.clear().unwrap();
+        assert_ne!(ask(&mut store), before);
+        assert_eq!(devon(&mut store, &["reindex"]).unwrap(), "4 nodes");
+        assert_eq!(ask(&mut store), before);
     }
 
     #[test]
