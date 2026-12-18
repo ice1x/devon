@@ -2,8 +2,10 @@
 
 pub mod compiled;
 mod host;
+mod python;
 
 pub use host::{FUNCTIONS, HostFn, TARGET, host};
+pub use python::{PYTHON, python_app, python_program};
 
 use devon_core::{
     Checker, Currency, Date, DateTime, Decimal, Duration, Hash, Kind, Lookup, Node, Type, TypeError,
@@ -184,6 +186,8 @@ pub enum Fault {
     Host(String),
     /// The node does not type-check, so it cannot run.
     Unchecked,
+    /// A target language cannot run this node yet.
+    Target(&'static str),
 }
 
 impl fmt::Display for EvalError {
@@ -207,6 +211,9 @@ impl fmt::Display for Fault {
             Self::Currency => "the two amounts have different currencies",
             Self::External => "an external node needs a binding to run",
             Self::Host(error) => return write!(f, "the bound function failed: {error}"),
+            Self::Target(target) => {
+                return write!(f, "the {target} target does not have this node yet");
+            }
             Self::Unchecked => "the node does not type-check",
         })
     }

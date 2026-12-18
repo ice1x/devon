@@ -177,7 +177,7 @@ fn values(node: &Node) -> &[Hash] {
     }
 }
 
-/// The nodes of a program, inputs first, and how many times each is read.
+/// The nodes of some programs, inputs first, and how many times each is read.
 struct Program<'a> {
     get: Lookup<'a>,
     nodes: Vec<(Hash, Node)>,
@@ -202,6 +202,66 @@ impl Program<'_> {
     }
 }
 
+/// Where compiled code keeps the result of a node.
+pub(crate) enum Keep {
+    No,
+    /// One result for the whole run.
+    Run,
+    /// One result for each frame at this depth.
+    Frame(u32),
+}
+
+/// One node of a plan: function number `i` of the generated code.
+pub(crate) struct Step {
+    pub hash: Hash,
+    pub node: Node,
+    /// The numbers of the inputs that are values.
+    pub inputs: Vec<usize>,
+    pub keep: Keep,
+}
+
+/// What every target language needs to write code for some programs:
+/// their nodes, inputs first, and the number and type of each program.
+pub(crate) type Plan = (Vec<Step>, Vec<(usize, Type)>);
+
+pub(crate) fn plan(get: Lookup, programs: &[Hash]) -> Result<Plan, EvalError> {
+    let mut checker = Checker::new(get);
+    let (nodes, index, uses) = (vec![], HashMap::new(), HashMap::new());
+    let mut all = Program {
+        get,
+        nodes,
+        index,
+        uses,
+    };
+    let mut roots = vec![];
+    for program in programs {
+        let ty = checker.check(*program).map_err(EvalError::Type)?;
+        all.visit(*program)?;
+        roots.push((all.index[program], ty));
+    }
+    let Program {
+        nodes, index, uses, ..
+    } = all;
+    let step = |(hash, node): (Hash, Node)| {
+        let inputs: Vec<_> = values(&node).iter().map(|input| index[input]).collect();
+        // Keep a result where the interpreter keeps it and it can be
+        // asked for again: a node read once in its own frame runs once.
+        let cheap = inputs.is_empty() || node.kind == Kind::Fn;
+        let keep = match checker.reach(hash) {
+            Ok(None) if !cheap => Keep::Run,
+            Ok(Some(depth)) if !cheap && (depth > 0 || uses[&hash] > 1) => Keep::Frame(depth),
+            _ => Keep::No,
+        };
+        Step {
+            hash,
+            node,
+            inputs,
+            keep,
+        }
+    };
+    Ok((nodes.into_iter().map(step).collect(), roots))
+}
+
 /// The Rust source of a program. `bound` gives the name of the host
 /// function that an external node is bound to. The same program and
 /// bindings always give the same source.
@@ -210,30 +270,28 @@ pub fn generate(
     program: Hash,
     bound: &dyn Fn(Hash) -> Option<String>,
 ) -> Result<String, EvalError> {
-    let mut checker = Checker::new(get);
-    let ty = checker.check(program).map_err(EvalError::Type)?;
-    let (nodes, index, uses) = (vec![], HashMap::new(), HashMap::new());
-    let mut all = Program {
-        get,
-        nodes,
-        index,
-        uses,
-    };
-    all.visit(program)?;
-
+    let (steps, roots) = plan(get, &[program])?;
     let mut out = String::from(
         "// Made by Devon. Do not edit.\n#![allow(unused_variables)]\nuse devon_eval::compiled::*;\n\n\
          static T: std::sync::LazyLock<Vec<Site>> = std::sync::LazyLock::new(|| {\n    sites(&[\n",
     );
-    for (_, node) in &all.nodes {
-        writeln!(out, "        &{:?},", node.to_bytes()).unwrap();
+    for step in &steps {
+        writeln!(out, "        &{:?},", step.node.to_bytes()).unwrap();
     }
     out += "    ])\n});\n\n";
-    for (i, (hash, node)) in all.nodes.iter().enumerate() {
-        let code = |input: usize| format!("n{}", all.index[&node.inputs[input]]);
+    for (
+        i,
+        Step {
+            hash,
+            node,
+            inputs,
+            keep,
+        },
+    ) in steps.iter().enumerate()
+    {
+        let code = |input: usize| format!("n{}", inputs[input]);
         let run = |from: usize| {
-            let inputs = node.inputs[from..].iter();
-            let inputs = inputs.map(|input| format!("n{}(e)?", all.index[input]));
+            let inputs = inputs[from..].iter().map(|input| format!("n{input}(e)?"));
             inputs.collect::<Vec<_>>().join(", ")
         };
         let body = match &node.kind {
@@ -261,7 +319,7 @@ pub fn generate(
                 let (value, first, second) = (code(0), code(1), code(2));
                 format!("T[{i}].pick({value}(e)?, || {first}(e), || {second}(e))")
             }
-            Kind::Fn => format!("T[{i}].function({}, e)", code(1)),
+            Kind::Fn => format!("T[{i}].function({}, e)", code(0)),
             Kind::Param { .. } => format!("T[{i}].param(e)"),
             Kind::Call => format!("T[{i}].call({}(e)?, vec![{}])", code(0), run(1)),
             Kind::Loop => format!("T[{i}].repeat({})", run(0)),
@@ -274,17 +332,12 @@ pub fn generate(
                 return Err(EvalError::Node { hash, kind, fault });
             }
         };
-        // Keep a result where the interpreter keeps it and it can be
-        // asked for again: a node read once in its own frame runs once.
-        let cheap = values(node).is_empty() || node.kind == Kind::Fn;
-        let body = match checker.reach(*hash) {
-            Ok(None) if !cheap => format!(
+        let body = match keep {
+            Keep::No => body,
+            Keep::Run => format!(
                 "thread_local!(static K: Kept = const {{ Kept::new() }});\n    once(&K, || {body})"
             ),
-            Ok(Some(depth)) if !cheap && (depth > 0 || all.uses[hash] > 1) => {
-                format!("T[{i}].framed(e, {depth}, || {body})")
-            }
-            _ => body,
+            Keep::Frame(depth) => format!("T[{i}].framed(e, {depth}, || {body})"),
         };
         writeln!(
             out,
@@ -293,13 +346,13 @@ pub fn generate(
         )
         .unwrap();
     }
+    let (root, ty) = &roots[0];
     let signature = match ty {
         Type::Fn(signature) => {
-            Node::new(Kind::Signature(Signature::clone(&signature)), []).to_bytes()
+            Node::new(Kind::Signature(Signature::clone(signature)), []).to_bytes()
         }
         _ => vec![],
     };
-    let root = all.index[&program];
     writeln!(
         out,
         "fn main() -> std::process::ExitCode {{\n    start(&{signature:?}, n{root})\n}}"

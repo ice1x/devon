@@ -1,6 +1,6 @@
-//! Compiled mode: build the generated Rust with cargo and run it.
+//! Run generated code: Rust through cargo, Python through `python3`.
 //!
-//! All programs live in one cargo project, one file each, named by the
+//! All Rust programs live in one cargo project, one file each, named by the
 //! hash of the program. They share one target folder, so the runtime
 //! is built once.
 
@@ -46,7 +46,20 @@ pub fn run(folder: &Path, program: Hash, source: &str, args: &[String]) -> Resul
             return Err(format!("cargo did not build the program:\n{error}").into());
         }
     }
-    let run = Command::new(built).args(args).output()?;
+    output(Command::new(built).args(args))
+}
+
+/// Write the Python source of a program, then run it.
+pub fn python(folder: &Path, program: Hash, source: &str, args: &[String]) -> Result<String> {
+    let file = folder.join(format!("python/p{program}.py"));
+    fs::create_dir_all(folder.join("python"))?;
+    fs::write(&file, source)?;
+    output(Command::new("python3").arg(file).args(args))
+}
+
+/// What a program printed, or its error text.
+fn output(program: &mut Command) -> Result<String> {
+    let run = program.output()?;
     let text = |bytes| String::from_utf8_lossy(bytes).trim_end().to_owned();
     match run.status.success() {
         true => Ok(text(&run.stdout)),
