@@ -218,7 +218,7 @@ A target language is data, not code in Devon: a folder with `target.txt` and a r
 - Rust is built in, as code (see Compiled mode). Python, Go and TypeScript come with Devon as data, in `targets/`.
 - A user target lives in `targets/` next to the store. `devon new-target mine` copies Python there to start from; a folder with the name of a built-in target wins over it, so any target can be tuned. `devon targets` lists them.
 - `devon kit <target>` is the test kit every target must pass: more than 1000 small programs (limits, rounding, money, text, dates, options, loops, closures, bad arguments) run in the interpreter and in the target, and every line must be the same. A program prints one line for each case, with `\` and a new line written as two characters.
-- A bound function is `path:symbol`. The `import` template is filled for each package and put where the runtime has `{imports}`; `code bound` gets the package as `{package}`, the rest as `{symbol}` and the whole name as text as `{function}`.
+- A bound function is `path:symbol`. The `import` template is filled for each package and put where the runtime has `{imports}`; `code bound` gets the package as `{package}` (or the `global` template if the name has no path), the rest as `{symbol}` and the whole name as text as `{function}`.
 - `devon run --target <name> <program> [args]` writes one file and runs it with the `run` command of the target; a command of more than one line has one word on each line. `devon export app.py [--target T]` writes the routes and their handlers as one web app.
 
 Python is the second target, and WSGI is the second web framework.
@@ -237,7 +237,7 @@ TypeScript is the fourth target, with `node:http` as the web framework.
 
 - Node 22.6 or later runs the `.ts` file as it is, with no build step and no packages. Int values are `bigint`, so they are exact.
 - `devon export app.ts --target typescript` writes a web app; `node --experimental-strip-types app.ts 8080` serves it.
-- TypeScript has no bindings yet (task 00046).
+- A TypeScript binding names a function as `module:name` (`node:path:basename`), or a global one by its name (`BigInt`, `Math.abs`), from the `global` template. An `Int` goes to the function as a number if it is exact as one. What it gives is checked on every call, as in Python: `null` and `undefined` are `None`, and a thrown error is an `Err` for `Result<T, Text>`.
 
 Code: `crates/devon-cli/src/target.rs` (templates), `kit.rs` (test kit), `targets/`.
 
@@ -409,7 +409,7 @@ Do not start before the PoC is done.
 - [x] 00043 - TypeScript target, made with 00041
 - [ ] 00044 - Unison target, made with 00041
 - [x] 00045 - Go bindings: the generated file imports the package of a bound function and calls it; its result is checked on every call
-- [ ] 00046 - TypeScript bindings: a bound function is `module:name` of Node; its result is checked on every call, as in Python
+- [x] 00046 - TypeScript bindings: a bound function is `module:name` of Node; its result is checked on every call, as in Python
 
 Rules for this stage:
 

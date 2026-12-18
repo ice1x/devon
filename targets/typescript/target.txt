@@ -1,7 +1,8 @@
 TypeScript target of Devon, for Node 22.6 or later: Node runs a .ts
 file as it is. A line "== key" starts a template; it goes to the next
-such line. Devon fills in each {word} it knows. External nodes have no
-bindings in TypeScript yet.
+such line. Devon fills in each {word} it knows. A binding names a
+function as `module:name`, like `node:path:basename`, or a global
+function by its name, like `BigInt`.
 
 == runtime
 runtime.ts
@@ -70,6 +71,12 @@ T[{i}].param(e)
 T[{i}].call({0}(e), {inputs1})
 == code Loop
 T[{i}].repeat({0}(e), {1}(e), {2}(e))
+== import
+import * as {package} from "{path}";
+== global
+globalThis
+== code bound
+T[{i}].bound({package}.{symbol}, {result})
 == code unbound
 T[{i}].unbound()
 == keep run
