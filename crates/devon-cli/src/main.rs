@@ -7,7 +7,8 @@ use devon_core::{Checker, Hash, Kind, Node, Type};
 use devon_eval::{Interpreter, Value};
 use devon_store::{Drevo, GraphIndex, Name, NameStore, NodeStore, Result, save};
 use serde_json::json;
-use std::{collections::HashSet, path::PathBuf, process::ExitCode};
+use std::collections::{BTreeSet, HashSet};
+use std::{path::PathBuf, process::ExitCode};
 
 #[derive(Parser)]
 #[command(about = "Programs as a graph of nodes")]
@@ -41,6 +42,8 @@ enum Command {
     },
     /// Print the nodes that use this node
     Dependents { node: String },
+    /// Show which named nodes would change if `old` became `new`
+    Replace { old: String, new: String },
     /// Set or move a name
     Name {
         name: String,
@@ -160,6 +163,34 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
             let users = store.dependents(hash)?;
             let lines = users.iter().map(|user| line(store, *user));
             Ok(lines.collect::<Result<Vec<_>>>()?.join("\n"))
+        }
+        // A preview: nothing is stored.
+        Command::Replace { old, new } => {
+            let (old, new) = (resolve(store, &old)?, resolve(store, &new)?);
+            let get = |hash| store.node(hash);
+            let mut checker = Checker::new(&get);
+            let (was, will) = (checker.check_part(old)?, checker.check_part(new)?);
+            if was != will {
+                let text = format!("the types differ: {} and {}", was.ty, will.ty);
+                return Err(text.into());
+            }
+            // Every node above `old` would get a new hash.
+            let (mut changed, mut todo) = (HashSet::from([old]), vec![old]);
+            while let Some(hash) = todo.pop() {
+                let users = store.dependents(hash)?;
+                todo.extend(users.into_iter().filter(|user| changed.insert(*user)));
+            }
+            let names = store.names()?;
+            let named = names.iter().filter(|name| changed.contains(&name.hash));
+            let (count, named) = (named.clone().count(), named.map(|name| name.hash));
+            let mut lines = vec![format!(
+                "{} nodes and {count} names would change",
+                changed.len()
+            )];
+            for hash in named.collect::<BTreeSet<_>>() {
+                lines.push(line(store, hash)?);
+            }
+            Ok(lines.join("\n"))
         }
         Command::Name { name, node, params } => {
             let hash = resolve(store, &node)?;
@@ -575,6 +606,54 @@ mod tests {
         assert_eq!(
             text,
             format!("Add #{}: the result does not fit in 64 bits", &sum[..8])
+        );
+    }
+
+    #[test]
+    fn replace_shows_the_names_that_would_change() {
+        let mut store = Memory::default();
+        let [two, three, sum, product] = square(&mut store);
+        let mut add = |json: &str| devon(&mut store, &["add-node", json]).unwrap();
+        let other = add(&format!(
+            r#"{{"kind": "Mul", "inputs": ["{three}", "{three}"]}}"#
+        ));
+        let flag = add(&format!(
+            r#"{{"kind": "Less", "inputs": ["{two}", "{three}"]}}"#
+        ));
+        for (name, hash) in [
+            ("sum", &sum),
+            ("square", &product),
+            ("total", &product),
+            ("nine", &other),
+        ] {
+            devon(&mut store, &["name", name, hash]).unwrap();
+        }
+        let before = (store.hashes().unwrap(), store.names().unwrap());
+
+        // `two` is under the sum, the product and the flag; not under `nine`.
+        let text = devon(&mut store, &["replace", &two, &three]).unwrap();
+        let mut want = [
+            format!("{product} Mul = square = total"),
+            format!("{sum} Add = sum"),
+        ];
+        want.sort();
+        let want = format!("4 nodes and 3 names would change\n{}", want.join("\n"));
+        assert_eq!(text, want);
+        // Names work too. Only the node itself and what is above it change.
+        let text = devon(&mut store, &["replace", "square", "nine"]).unwrap();
+        assert_eq!(
+            text,
+            format!("1 nodes and 2 names would change\n{product} Mul = square = total")
+        );
+        let text = devon(&mut store, &["replace", &flag, &flag]).unwrap();
+        assert_eq!(text, "1 nodes and 0 names would change");
+
+        let text = error(&mut store, &["replace", &two, &flag]);
+        assert_eq!(text, "the types differ: Int and Bool");
+        assert_eq!(
+            (store.hashes().unwrap(), store.names().unwrap()),
+            before,
+            "only a preview"
         );
     }
 
