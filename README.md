@@ -17,7 +17,7 @@ Name: the first trees appeared in the Devonian period, and drevo means "tree". I
 ### Nodes
 
 - A node has a **kind**, **inputs** (hashes of other nodes) and optional **data** (for example, a number).
-- Hash = BLAKE3 of the canonical bytes: format version + kind + inputs + data.
+- Hash = BLAKE3 of the canonical bytes: format version + kind + inputs + data. The byte format is our own: small, fixed, little-endian.
 - Same content gives the same hash and is stored once. Nodes are never edited or deleted.
 - An edge is an entry in `inputs`. It points to a hash, never to a name.
 
@@ -94,7 +94,7 @@ Core
 - [x] 00001 - Cargo workspace: `devon-core`, `devon-store`, `devon-eval`, `devon-cli`; CI runs test, clippy, fmt
 - [x] 00002 - Node type: kind, inputs, data
 - [x] 00003 - Canonical bytes of a node, with a format version
-- [ ] 00004 - BLAKE3 hash of a node; same content gives the same hash
+- [x] 00004 - BLAKE3 hash of a node; same content gives the same hash
 
 Storage
 
@@ -192,7 +192,6 @@ Their code is written elsewhere. If Devon needs a feature from them or finds a b
 
 ## Open questions
 
-- Canonical bytes: CBOR or our own format?
 - How to map the graph index to drevo labels and properties?
 - `Int(1)` and other small nodes are used almost everywhere. Should `dependents` stop at the nearest named `Fn`?
 - Should `show` and `deps` print a compact text form instead of JSON, to save tokens?
