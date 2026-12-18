@@ -463,8 +463,17 @@ fn same(store: &str, targets: &[&str], args: &[&str]) -> String {
     interpreted.1 + &interpreted.2
 }
 
-fn every(store: &str, args: &[&str]) -> String {
+/// The same, in the targets that have bindings.
+fn with_bindings(store: &str, args: &[&str]) -> String {
     same(store, &["rust", "python", "go", "typescript"], args)
+}
+
+fn every(store: &str, args: &[&str]) -> String {
+    same(
+        store,
+        &["rust", "python", "go", "typescript", "unison"],
+        args,
+    )
 }
 
 #[test]
@@ -538,8 +547,8 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
     let zero = node(&store, &with_inputs("Fn", &[&text_to_int, &int(&store, 0)]));
     let open = node(&store, &with_inputs("Match", &[&parsed, &double, &zero]));
     let twice = node(&store, &with_inputs("Fn", &[&text_to_int, &open]));
-    assert_eq!(every(&store, &[&twice, "21"]), "42");
-    assert_eq!(every(&store, &[&twice, "many"]), "0");
+    assert_eq!(with_bindings(&store, &[&twice, "21"]), "42");
+    assert_eq!(with_bindings(&store, &[&twice, "many"]), "0");
 
     // An external node without a binding fails in both modes.
     let length = external("len", &text_to_int);
@@ -774,13 +783,15 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let store = store("targets");
     demo(&store);
     let folder = std::path::Path::new(&store).with_file_name("targets");
-    assert!(devon(&store, &["targets"]).starts_with("rust, go, python, typescript\n"));
+    assert!(devon(&store, &["targets"]).starts_with("rust, go, python, typescript, unison\n"));
     let said = devon(&store, &["new-target", "loud"]);
     assert_eq!(
         said.trim(),
         format!("python -> {}", folder.join("loud").display())
     );
-    assert!(devon(&store, &["targets"]).starts_with("rust, go, loud, python, typescript\n"));
+    assert!(
+        devon(&store, &["targets"]).starts_with("rust, go, loud, python, typescript, unison\n")
+    );
     let text = fail(&store, &["new-target", "loud"]);
     assert!(text.ends_with("loud is there already"), "{text}");
 
@@ -805,7 +816,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
-        "error: no target \"cobol\"; there are: rust, go, loud, python, typescript"
+        "error: no target \"cobol\"; there are: rust, go, loud, python, typescript, unison"
     );
 }
 
