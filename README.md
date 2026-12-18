@@ -1,0 +1,203 @@
+# Devon
+
+A language where a program is a graph of pure nodes. Each node is found by the hash of its content, like in Unison. The runtime is written in Rust.
+
+This file is the only source of truth for the design and the tasks. Code rules are in [CLAUDE.md](CLAUDE.md).
+
+Name: the first trees appeared in the Devonian period, and drevo means "tree". It also reads as "dev on".
+
+## Why
+
+- **Small context for AI agents.** An agent opens one node and sees its types and nearest neighbours. It never needs to read the whole program. This is the main reason for the project.
+- **Safe changes.** A node never changes. A change makes a new node with a new hash. Old code keeps working.
+- **Fast feedback.** Types are checked on save. The system knows what a change touches before anything runs.
+
+## Design
+
+### Nodes
+
+- A node has a **kind**, **inputs** (hashes of other nodes) and optional **data** (for example, a number).
+- Hash = BLAKE3 of the canonical bytes: format version + kind + inputs + data.
+- Same content gives the same hash and is stored once. Nodes are never edited or deleted.
+- An edge is an entry in `inputs`. It points to a hash, never to a name.
+
+### Names
+
+- A name is a label stored outside the nodes: `name -> hash`. Parameter names are labels too.
+- Renaming changes no hash. "Updating" a function means moving its name to a new hash.
+
+### Kinds and signatures
+
+- The list of kinds is fixed. Each kind has a typing rule in the type checker. There is no schema registry.
+- A **signature** is a node with parameter types and a result type, without names. It is the contract of a function.
+- `Fn` points to its signature. The body can change while the signature hash stays the same.
+- A node is checked once, on save. Bad nodes are rejected, so stored code always type-checks.
+
+| Kind | Inputs | Output |
+|---|---|---|
+| `Int` | data: a number | `Int` |
+| `Add`, `Mul` | `a: Int`, `b: Int` | `Int` |
+| `Less` | `a: Int`, `b: Int` | `Bool` |
+| `If` | `cond: Bool`, `then: T`, `else: T` | `T` |
+| `Loop` | `count: Int`, `init: T`, `body: Fn(T, Int) -> T` | `T` |
+| `Call` | `fn`, `args...` | result type of `fn` |
+| `Signature` | data: parameter types, result type | |
+| `Fn` | signature, body | `Fn(...)` |
+| `Param` | data: `depth`, `index` | type from the signature |
+
+- Types: `Int` (64-bit signed), `Bool`, `Fn(T1, ..., Tn) -> T`.
+- `Param` is a position, not a name. `depth` 0 is the nearest `Fn` around it, 1 is the next one out. A `Loop` body reads a value of the outer function with `depth = 1`.
+- All nodes are pure: no I/O, no shared state. No recursion; use `Loop`.
+
+### Storage
+
+Three roles. Each is a Rust trait with an in-memory version (for tests) and a drevo version (on disk).
+
+| Role | What it does |
+|---|---|
+| Node store | `put(bytes) -> hash`, `get(hash)`. The source of truth. |
+| Graph index | Who uses a node; what a node depends on. Built from the node store. |
+| Name store | `name -> hash`, parameter names. |
+
+- The graph index can be deleted and built again. It must give the same answers.
+- Saving a node twice is safe. No transactions between stores are needed.
+- The core (nodes, hash, types, interpreter) does not depend on drevo.
+
+### Runtime
+
+- A tree-walking interpreter. Input: a hash or a name, and argument values.
+- It caches results inside one run. Cache key: the node hash plus the arguments of the functions around it that the node can reach through `Param`.
+- An error shows the hash and kind of the failed node.
+
+### CLI
+
+Text in and out, for people and for AI agents. Hashes are printed as a short unique prefix. Any unique prefix works as input.
+
+| Command | What it does |
+|---|---|
+| `add-node <json>` | Check a node, save it, print its hash |
+| `name <name> <hash> [--params a,b]` | Set or move a name |
+| `show <name or hash>` | Print one node |
+| `deps <hash> --depth N` | Print a node and what it depends on, N steps deep |
+| `dependents <hash>` | Print the nodes that use this node |
+| `check <hash>` | Type-check a node and everything under it |
+| `run <name or hash> [args]` | Run and print the result |
+| `replace <old> <new>` | Show which named functions would change (preview only) |
+| `reindex` | Build the graph index again from the node store |
+
+## Tasks: PoC
+
+The PoC answers one question: can we store, edit and run a small program as a content-addressed graph, with drevo as its graph index? It does not need to be fast or complete.
+
+Core
+
+- [ ] 00001 - Cargo workspace: `devon-core`, `devon-store`, `devon-eval`, `devon-cli`; CI runs test, clippy, fmt
+- [ ] 00002 - Node type: kind, inputs, data
+- [ ] 00003 - Canonical bytes of a node, with a format version
+- [ ] 00004 - BLAKE3 hash of a node; same content gives the same hash
+
+Storage
+
+- [ ] 00005 - Storage traits: node store, graph index, name store
+- [ ] 00006 - In-memory stores
+
+Types
+
+- [ ] 00007 - Types: `Int`, `Bool`, `Fn`
+- [ ] 00008 - `Signature` node
+- [ ] 00009 - Typing rules: `Int`, `Add`, `Mul`, `Less`, `If`
+- [ ] 00010 - `Fn` and `Param` (depth, index); check the body against the signature
+- [ ] 00011 - Typing rules: `Call`, `Loop`
+- [ ] 00012 - Check a node on save; reject bad nodes; cache check results by hash
+
+Interpreter
+
+- [ ] 00013 - Run `Int`, `Add`, `Mul`, `Less`, `If`
+- [ ] 00014 - Run `Fn`, `Param`, `Call`
+- [ ] 00015 - Run `Loop`
+- [ ] 00016 - Cache results inside one run
+- [ ] 00017 - Errors show the hash and kind of the failed node
+
+drevo
+
+- [ ] 00018 - Node store on drevo
+- [ ] 00019 - Graph index on drevo
+- [ ] 00020 - Name store on drevo
+- [ ] 00021 - `reindex`
+
+CLI
+
+- [ ] 00022 - `add-node`, `show`
+- [ ] 00023 - `name` with `--params`
+- [ ] 00024 - `deps`, `dependents`
+- [ ] 00025 - `check`, `run`
+- [ ] 00026 - `replace` (preview only)
+- [ ] 00027 - Short hash prefixes in input and output
+
+Done
+
+- [ ] 00028 - Demo programs: `add(2, 3)`, `max(a, b)`, `factorial(n)`, `sum_to(n)`
+- [ ] 00029 - Demo: change `factorial`; the name moves, the old hash still runs
+- [ ] 00030 - Acceptance tests for every point in "PoC is done when"
+
+### PoC is done when
+
+- The same node saved twice gives the same hash and is stored once.
+- A node that breaks its typing rule is rejected with a clear error.
+- An `Fn` whose body does not match its signature is rejected. So is a `Call` with wrong arguments.
+- A `Param` that points outside every `Fn` around it is rejected.
+- Renaming a function or a parameter changes no hash.
+- A new body gives a new `Fn` hash and the same signature hash. The old `Fn` hash still runs.
+- `deps --depth 1` prints only the node and its direct inputs.
+- `dependents` lists every node that uses a hash.
+- After `reindex`, `deps` and `dependents` give the same answers.
+- An ambiguous hash prefix gives a clear error.
+- All demo programs give correct results.
+- Unit tests run on the in-memory stores, without drevo.
+- Data survives a restart.
+
+### Not in the PoC
+
+Text syntax, visual editor, strings, lists, records, I/O, recursion, speed work, name history, rhizodat, any disk store other than drevo.
+
+## Tasks: after the PoC
+
+Do not start before the PoC is done.
+
+- [ ] 00031 - Business types: `Decimal`, `Money` (amount, currency, rounding), `Date` and `DateTime` (time zone always given), `Duration`, `Option<T>`, `Result<T, E>`, `Text` (UTF-8)
+- [ ] 00032 - External nodes: one node per library thing we use (for example `HttpRequest`); no body; hash = signature + package name + version + lock file hash
+- [ ] 00033 - Bindings: data that connects an external node to a real function in a target language; one generic binding runtime per language
+- [ ] 00034 - Web flow with one framework: request -> typed input -> pure handler node -> response; route table in the graph
+- [ ] 00035 - Compiled mode: generate Rust from the graph; cache compiled nodes by hash; same results as the interpreter
+- [ ] 00036 - Second target language and second framework
+- [ ] 00037 - Records on rhizodat: names with history, examples, review status
+- [ ] 00038 - Knowledge links (`IMPLEMENTS`, `DOCUMENTED_BY`, `DECIDED_IN`) to a node hash; a link becomes stale when the node changes
+- [ ] 00039 - AI context: one node with its signature, neighbours, examples and linked requirements, inside a token budget; also through drevo-mcp
+
+Rules for this stage:
+
+- **Pure core, thin shell.** Business logic lives in the graph. Everything with side effects (web, database, files, time, random) lives in adapters outside it. The shell calls the core, never the other way.
+- **Break into nodes only what you write and change yourself.** Never use one node for a whole framework.
+- **Bindings are only for external nodes.** Your own logic cannot hide behind a binding. A binding is checked on save: its signature, then its examples.
+- **Examples are the review unit.** An example is input -> expected output, linked to a signature. People own signatures and examples; AI can own bodies. A review looks at: which hashes changed, did a signature change, do all examples pass.
+- **Import of old code** is done by an AI agent, not a parser. It is accepted only if the examples pass on the old code and on the new graph.
+- **Storage.** Immutable data (nodes, signatures, bindings) stays in the node store. Everything that changes over time is a [rhizodat](https://github.com/ice1x/rhizodat) record with full history. A record points to a node by its hash. Graph queries still go to drevo.
+- **Not promised:** "any language into any language". Promised: the same business logic gives the same results in every supported target, including rounding and time zones.
+
+Riskiest parts: the same `Decimal`, `Money` and `DateTime` behaviour in two languages (00031, 00036), and the same graph behind two frameworks by changing only bindings (00036).
+
+## drevo and rhizodat
+
+Their code is written elsewhere. If Devon needs a feature from them or finds a bug, open an issue there and work around it here.
+
+## Open questions
+
+- Canonical bytes: CBOR or our own format?
+- How to map the graph index to drevo labels and properties?
+- `Int(1)` and other small nodes are used almost everywhere. Should `dependents` stop at the nearest named `Fn`?
+- Should `show` and `deps` print a compact text form instead of JSON, to save tokens?
+- Effects later: an effect system like Unison abilities, or keep all effects in the shell?
+- Bindings: YAML, nodes, or both? How far can signature checks go in dynamic languages?
+- Who can change a signature: only people, or AI with approval?
+- rhizodat Rust crates are not published yet. Use them from git, or wait?
+- Does the node store stay in drevo after the PoC?
