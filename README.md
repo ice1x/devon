@@ -151,6 +151,31 @@ devon serve --port 8080
 curl "localhost:8080/max/7/40"
 ```
 
+### AI context
+
+`devon context <name> [--budget 1000]` prints what an agent needs to work on one node, inside a token budget (a token is about 4 characters):
+
+1. the name, its type, the full hash and the review status;
+2. its knowledge links;
+3. its examples, run now;
+4. the nodes that use it;
+5. its body, as `deps` prints it.
+
+The most useful parts come first. When the budget is too small, lines are cut from the end and the last line says how many.
+
+**Through drevo-mcp.** drevo-mcp runs Cypher on a drevo server over Bolt. Start a drevo server on a copy of the store (`DREVO_DATA_DIR` holding the store file as `native.wal`, `DREVO_READ_ONLY=true`), and an agent can read the same graph. Each `Node` has `kind` and `data` for people and agents; Devon itself reads only `bytes`.
+
+```
+// The hash of a name now.
+MATCH (r:Record {kind: 'name', key: $name}) RETURN r.fields[0] ORDER BY r.time DESC LIMIT 1
+// What a node reads, in order.
+MATCH (n:Node {hash: $hash})-[r:READS]->(i:Node) RETURN r.at, i.kind, i.data, i.hash ORDER BY r.at
+// Who uses a node.
+MATCH (u:Node)-[:READS]->(n:Node {hash: $hash}) RETURN DISTINCT u.kind, u.hash
+```
+
+Nodes saved before this change have no `kind` and `data`.
+
 ### Storage
 
 Three roles. Each is a Rust trait with an in-memory version (for tests) and a drevo version (on disk).
@@ -163,7 +188,7 @@ Three roles. Each is a Rust trait with an in-memory version (for tests) and a dr
 
 - The graph index can be deleted and built again. It must give the same answers.
 - Saving a node twice is safe. No transactions between stores are needed.
-- In drevo, a Devon node is a node with the label `Node` and the properties `hash` and `bytes` (hex text). The graph index is `READS` edges from a node to its inputs; the property `at` is the place of the input. One version of a record is a node with the label `Record` and the properties `kind`, `key`, `time` and `fields`. A name is a record of the kind `name`; its fields are the hash and the parameter names.
+- In drevo, a Devon node is a node with the label `Node` and the properties `hash` and `bytes` (hex text), and `kind` and `data` to read by eye. The graph index is `READS` edges from a node to its inputs; the property `at` is the place of the input. One version of a record is a node with the label `Record` and the properties `kind`, `key`, `time` and `fields`. A name is a record of the kind `name`; its fields are the hash and the parameter names.
 - The core (nodes, hash, types, interpreter) does not depend on drevo.
 
 ### Runtime
@@ -212,6 +237,7 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `review <name or hash> [approved\|rejected] [--note text]` | Set a review status, print what a review needs |
 | `link <name or hash> implements\|documented-by\|decided-in <target>` | Link a node to a requirement, a text or a decision |
 | `links [name or hash]` | Print links, and which are stale |
+| `context <name or hash> [--budget N]` | Print what an AI agent needs about one node, in N tokens |
 | `show <name or hash>` | Print one node |
 | `deps <hash> --depth N` | Print a node and what it depends on, N steps deep |
 | `dependents <hash>` | Print the nodes that use this node |
@@ -355,7 +381,7 @@ Do not start before the PoC is done.
 - [x] 00036 - Second target language and second framework
 - [x] 00037 - Records on rhizodat: names with history, examples, review status
 - [x] 00038 - Knowledge links (`IMPLEMENTS`, `DOCUMENTED_BY`, `DECIDED_IN`) to a node hash; a link becomes stale when the node changes
-- [ ] 00039 - AI context: one node with its signature, neighbours, examples and linked requirements, inside a token budget; also through drevo-mcp
+- [x] 00039 - AI context: one node with its signature, neighbours, examples and linked requirements, inside a token budget; also through drevo-mcp
 - [ ] 00040 - Python target: decimal, money and time values, with the same results as the interpreter
 
 Rules for this stage:
