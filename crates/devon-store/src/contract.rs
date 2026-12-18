@@ -1,6 +1,6 @@
 //! What every store must do. Each implementation runs these checks.
 
-use crate::{GraphIndex, Name, NameStore, NodeStore};
+use crate::{GraphIndex, Name, NameStore, NodeStore, reindex, save};
 use devon_core::{Hash, Kind, Node};
 
 fn int(n: i64) -> Node {
@@ -79,4 +79,28 @@ pub fn name_store(mut names: impl NameStore) {
         [name("add", 2, &[]), name("max", 3, &["x", "y"])],
         "sorted by text"
     );
+}
+
+/// A new index built from the node store gives the same answers.
+pub fn reindex_gives_the_same_index(mut store: impl NodeStore + GraphIndex) {
+    let mut add = |kind, inputs: &[Hash]| save(&mut store, &Node::new(kind, inputs)).unwrap();
+    let (two, three) = (add(Kind::Int(2), &[]), add(Kind::Int(3), &[]));
+    let sum = add(Kind::Add, &[two, three]);
+    let square = add(Kind::Mul, &[sum, sum]);
+    let all = [two, three, sum, square];
+    let answers = |store: &dyn GraphIndex| {
+        let one = |hash| (store.inputs(hash).unwrap(), store.dependents(hash).unwrap());
+        all.map(one)
+    };
+    let before = answers(&store);
+    assert_eq!(before[2], (vec![two, three], vec![square]));
+
+    assert_eq!(reindex(&mut store).unwrap(), 4);
+    assert_eq!(answers(&store), before);
+
+    // An index that is lost or wrong is repaired.
+    store.clear().unwrap();
+    store.add(two, &[square]).unwrap();
+    assert_eq!(reindex(&mut store).unwrap(), 4);
+    assert_eq!(answers(&store), before);
 }

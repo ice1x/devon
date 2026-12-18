@@ -128,7 +128,7 @@ drevo
 - [x] 00018 - Node store on drevo
 - [x] 00019 - Graph index on drevo
 - [x] 00020 - Name store on drevo
-- [ ] 00021 - `reindex`
+- [x] 00021 - `reindex`
 
 CLI
 

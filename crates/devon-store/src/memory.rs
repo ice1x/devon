@@ -93,6 +93,11 @@ mod tests {
     }
 
     #[test]
+    fn memory_can_be_indexed_again() {
+        contract::reindex_gives_the_same_index(Memory::default());
+    }
+
+    #[test]
     fn memory_is_a_name_store() {
         contract::name_store(Memory::default());
     }
