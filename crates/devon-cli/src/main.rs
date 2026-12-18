@@ -3,10 +3,10 @@
 mod json;
 
 use clap::{Parser, Subcommand};
-use devon_core::{Hash, Kind, Node};
+use devon_core::{Hash, Kind, Node, Type};
 use devon_store::{Drevo, GraphIndex, Name, NameStore, NodeStore, Result, save};
 use serde_json::json;
-use std::{path::PathBuf, process::ExitCode};
+use std::{collections::HashSet, path::PathBuf, process::ExitCode};
 
 #[derive(Parser)]
 #[command(about = "Programs as a graph of nodes")]
@@ -22,6 +22,15 @@ struct Cli {
 enum Command {
     /// Check a node, save it, print its hash
     AddNode { json: String },
+    /// Print a node and what it depends on
+    Deps {
+        node: String,
+        /// How many steps down to go
+        #[arg(long, default_value_t = 1)]
+        depth: usize,
+    },
+    /// Print the nodes that use this node
+    Dependents { node: String },
     /// Set or move a name
     Name {
         name: String,
@@ -62,12 +71,67 @@ fn param_count(store: &impl NodeStore, node: &Node) -> Result<Option<usize>> {
     })
 }
 
+/// One line about a node: hash, kind, data and names.
+fn line(store: &(impl NodeStore + NameStore), hash: Hash) -> Result<String> {
+    let node = stored(store, hash)?;
+    let mut line = format!("{hash} {}", node.kind.name());
+    match node.kind {
+        Kind::Int(value) => line += &format!(" {value}"),
+        Kind::Param { depth, index, ty } => line += &format!(" {depth}.{index}: {ty}"),
+        Kind::Signature(signature) => line += &format!(" {}", Type::Fn(Box::new(signature))),
+        _ => {}
+    }
+    for name in store.names()?.iter().filter(|name| name.hash == hash) {
+        line += &format!(" = {}", name.name);
+        if !name.params.is_empty() {
+            line += &format!("({})", name.params.join(", "));
+        }
+    }
+    Ok(line)
+}
+
+/// Add the lines of a node and its inputs, `depth` steps down.
+/// A node that was printed before is not opened again.
+fn deps<S: NodeStore + GraphIndex + NameStore>(
+    store: &S,
+    hash: Hash,
+    (level, depth): (usize, usize),
+    seen: &mut HashSet<Hash>,
+    out: &mut Vec<String>,
+) -> Result<()> {
+    out.push(format!("{}{}", "  ".repeat(level), line(store, hash)?));
+    if level < depth && seen.insert(hash) {
+        for input in store.inputs(hash)? {
+            deps(store, input, (level + 1, depth), seen, out)?;
+        }
+    }
+    Ok(())
+}
+
 /// Run one command and give the text to print.
 fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -> Result<String> {
     match command {
         Command::AddNode { json } => {
             let node = json::to_node(&serde_json::from_str(&json)?, |text| resolve(store, text))?;
             Ok(save(store, &node)?.to_string())
+        }
+        Command::Deps { node, depth } => {
+            let mut lines = vec![];
+            deps(
+                store,
+                resolve(store, &node)?,
+                (0, depth),
+                &mut HashSet::new(),
+                &mut lines,
+            )?;
+            Ok(lines.join("\n"))
+        }
+        Command::Dependents { node } => {
+            let hash = resolve(store, &node)?;
+            stored(store, hash)?;
+            let users = store.dependents(hash)?;
+            let lines = users.iter().map(|user| line(store, *user));
+            Ok(lines.collect::<Result<Vec<_>>>()?.join("\n"))
         }
         Command::Name { name, node, params } => {
             let hash = resolve(store, &node)?;
@@ -330,6 +394,97 @@ mod tests {
             assert_eq!(error(&mut store, &args), want);
         }
         assert_eq!(store.names().unwrap(), []);
+    }
+
+    /// Save `(2 + 3) * (2 + 3)` and give the hashes of 2, 3, sum, product.
+    fn square(store: &mut Memory) -> [String; 4] {
+        let mut add = |json: &str| devon(store, &["add-node", json]).unwrap();
+        let two = add(r#"{"kind": "Int", "value": 2}"#);
+        let three = add(r#"{"kind": "Int", "value": 3}"#);
+        let sum = add(&format!(
+            r#"{{"kind": "Add", "inputs": ["{two}", "{three}"]}}"#
+        ));
+        let product = add(&format!(
+            r#"{{"kind": "Mul", "inputs": ["{sum}", "{sum}"]}}"#
+        ));
+        [two, three, sum, product]
+    }
+
+    #[test]
+    fn deps_prints_a_node_and_its_inputs_to_a_depth() {
+        let mut store = Memory::default();
+        let [two, three, sum, product] = square(&mut store);
+        // Depth 1: only the node and its direct inputs.
+        let want = format!("{product} Mul\n  {sum} Add\n  {sum} Add");
+        assert_eq!(devon(&mut store, &["deps", &product]).unwrap(), want);
+        assert_eq!(
+            devon(&mut store, &["deps", &product, "--depth", "1"]).unwrap(),
+            want
+        );
+        assert_eq!(
+            devon(&mut store, &["deps", &product, "--depth", "0"]).unwrap(),
+            format!("{product} Mul")
+        );
+        // A node that is used twice is opened once.
+        let want =
+            format!("{product} Mul\n  {sum} Add\n    {two} Int 2\n    {three} Int 3\n  {sum} Add");
+        for depth in ["2", "9"] {
+            assert_eq!(
+                devon(&mut store, &["deps", &product, "--depth", depth]).unwrap(),
+                want
+            );
+        }
+    }
+
+    #[test]
+    fn dependents_lists_every_node_that_uses_a_hash() {
+        let mut store = Memory::default();
+        let [two, _, sum, product] = square(&mut store);
+        let double = format!(r#"{{"kind": "Add", "inputs": ["{two}", "{two}"]}}"#);
+        let double = devon(&mut store, &["add-node", &double]).unwrap();
+        let mut want = [format!("{sum} Add"), format!("{double} Add")];
+        want.sort();
+        assert_eq!(
+            devon(&mut store, &["dependents", &two]).unwrap(),
+            want.join("\n")
+        );
+        assert_eq!(
+            devon(&mut store, &["dependents", &sum]).unwrap(),
+            format!("{product} Mul")
+        );
+        assert_eq!(devon(&mut store, &["dependents", &product]).unwrap(), "");
+        let gone = "ab".repeat(32);
+        assert_eq!(
+            error(&mut store, &["dependents", &gone]),
+            format!("node {gone} is not in the store")
+        );
+    }
+
+    #[test]
+    fn a_line_shows_data_and_names() {
+        let mut store = Memory::default();
+        let (function, five) = max(&mut store);
+        devon(&mut store, &["name", "max", &function, "--params", "a,b"]).unwrap();
+        devon(&mut store, &["name", "biggest", &function]).unwrap();
+        let call = r#"{"kind": "Call", "inputs": ["max", "max", "max"]}"#;
+        assert!(devon(&mut store, &["add-node", call]).is_err());
+        let call = format!(r#"{{"kind": "Call", "inputs": ["max", "{five}", "{five}"]}}"#);
+        let call = devon(&mut store, &["add-node", &call]).unwrap();
+
+        let lines = devon(&mut store, &["deps", &call, "--depth", "3"]).unwrap();
+        let lines: Vec<_> = lines.lines().collect();
+        assert_eq!(lines[0], format!("{call} Call"));
+        assert_eq!(lines[1], format!("  {function} Fn = biggest = max(a, b)"));
+        assert!(
+            lines[2].ends_with(" Signature Fn(Int, Int) -> Int"),
+            "{}",
+            lines[2]
+        );
+        assert!(lines[3].ends_with(" If"), "{}", lines[3]);
+        assert!(lines[4].ends_with(" Less"), "{}", lines[4]);
+        assert!(lines[5].ends_with(" Param 0.1: Int"), "{}", lines[5]);
+        assert_eq!(lines[7], format!("  {five} Int 5"));
+        assert_eq!(devon(&mut store, &["dependents", "max"]).unwrap(), lines[0]);
     }
 
     #[test]

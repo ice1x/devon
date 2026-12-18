@@ -102,6 +102,14 @@ A node in JSON. `inputs` are hashes or names. `show` prints the same form, with 
 
 A type is `"Int"`, `"Bool"`, or a function type: `{"params": [...], "result": ...}`. The store is in `.devon/db`; `--store <path>` changes it.
 
+`deps` and `dependents` print one short line for each node: hash, kind, data, names. `deps` moves each step two spaces to the right. A node that is used twice is opened once.
+
+```
+<hash> Call
+  <hash> Fn = max(a, b)
+  <hash> Int 5
+```
+
 ## Tasks: PoC
 
 The PoC answers one question: can we store, edit and run a small program as a content-addressed graph, with drevo as its graph index? It does not need to be fast or complete.
@@ -146,7 +154,7 @@ CLI
 
 - [x] 00022 - `add-node`, `show`
 - [x] 00023 - `name` with `--params`
-- [ ] 00024 - `deps`, `dependents`
+- [x] 00024 - `deps`, `dependents`
 - [ ] 00025 - `check`, `run`
 - [ ] 00026 - `replace` (preview only)
 - [ ] 00027 - Short hash prefixes in input and output
@@ -210,7 +218,6 @@ Their code is written elsewhere. If Devon needs a feature from them or finds a b
 ## Open questions
 
 - `Int(1)` and other small nodes are used almost everywhere. Should `dependents` stop at the nearest named `Fn`?
-- Should `show` and `deps` print a compact text form instead of JSON, to save tokens?
 - Effects later: an effect system like Unison abilities, or keep all effects in the shell?
 - Bindings: YAML, nodes, or both? How far can signature checks go in dynamic languages?
 - Who can change a signature: only people, or AI with approval?
