@@ -158,6 +158,20 @@ Three roles. Each is a Rust trait with an in-memory version (for tests) and a dr
 - It keeps results inside one run, so a shared node runs once. A node that reads no parameters has one result for the run. A node that reads parameters has one result for each call it depends on, so a loop does not compute again what stays the same between steps.
 - An error shows the hash and kind of the failed node.
 
+### Compiled mode
+
+`devon run --compiled <program> [args]` makes Rust from the graph, builds it with cargo and runs it. It gives the same results and the same errors as the interpreter.
+
+- Each node becomes one Rust function. Control nodes (`If`, `Match`, `Call`, `Loop`, `Fn`, `Param`) become plain Rust code. The rules of all other nodes are one function, `strict`, used by both modes, so the two modes cannot drift apart.
+- The generated code keeps the values of the interpreter (one `Value` type). Typed Rust would be faster, but it is not needed yet.
+- Results are kept like in the interpreter, but only where a node can be asked for again: a node read once in its own frame is not kept.
+- Builds are cached by hash. All programs are in one cargo project, `build/` next to the store, one file `src/bin/p<hash>.rs` each. The same program with the same bindings is built once; the runtime is built once for all programs.
+- A bound external node calls its host function directly.
+- It needs cargo and the Devon source folder the tool was built from.
+- Measured: `sum_to 3000000` takes 1.15 s in the interpreter and 0.28 s compiled.
+
+Code: `crates/devon-eval/src/compiled.rs` (generator and runtime), `crates/devon-cli/src/build.rs` (cargo).
+
 ### CLI
 
 Text in and out, for people and for AI agents. Hashes are printed as a short unique prefix, 8 characters or more. Any unique prefix works as input. A name wins over a prefix.
@@ -170,7 +184,7 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `deps <hash> --depth N` | Print a node and what it depends on, N steps deep |
 | `dependents <hash>` | Print the nodes that use this node |
 | `check <hash>` | Type-check a node and everything under it |
-| `run <name or hash> [args]` | Run and print the result |
+| `run [--compiled] <name or hash> [args]` | Run and print the result |
 | `replace <old> <new>` | Show which named functions would change (preview only) |
 | `reindex` | Build the graph index again from the node store |
 | `bind <external> <function> [--target T]` | Bind an external node to a real function |
@@ -304,7 +318,7 @@ Do not start before the PoC is done.
 - [x] 00032 - External nodes: one node per library thing we use (for example `HttpRequest`); no body; hash = signature + package name + version + lock file hash
 - [x] 00033 - Bindings: data that connects an external node to a real function in a target language; one generic binding runtime per language
 - [x] 00034 - Web flow with one framework: request -> typed input -> pure handler node -> response; route table in the graph
-- [ ] 00035 - Compiled mode: generate Rust from the graph; cache compiled nodes by hash; same results as the interpreter
+- [x] 00035 - Compiled mode: generate Rust from the graph; cache compiled nodes by hash; same results as the interpreter
 - [ ] 00036 - Second target language and second framework
 - [ ] 00037 - Records on rhizodat: names with history, examples, review status
 - [ ] 00038 - Knowledge links (`IMPLEMENTS`, `DOCUMENTED_BY`, `DECIDED_IN`) to a node hash; a link becomes stale when the node changes

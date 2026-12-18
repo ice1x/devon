@@ -1,5 +1,6 @@
 //! The tree-walking interpreter.
 
+pub mod compiled;
 mod host;
 
 pub use host::{FUNCTIONS, HostFn, TARGET, host};
@@ -40,26 +41,77 @@ impl Value {
             Self::Fn(_) | Self::Option(_) | Self::Result(_) => return None,
         })
     }
+
+    /// Read a value of this type from its text form.
+    pub fn parse(ty: &Type, text: &str) -> Result<Self, String> {
+        let value = match ty {
+            Type::Int => text.parse().ok().map(Self::Int),
+            Type::Bool => text.parse().ok().map(Self::Bool),
+            Type::Text => Some(Self::Text(text.into())),
+            Type::Decimal => text.parse().ok().map(Self::Decimal),
+            Type::Date => text.parse().ok().map(Self::Date),
+            Type::DateTime => text.parse().ok().map(Self::DateTime),
+            Type::Duration => text.parse().ok().map(Self::Duration),
+            // Money is an amount and a currency: "12.50 USD".
+            Type::Money => text.split_once(' ').and_then(|(amount, currency)| {
+                Some(Self::Money(amount.parse().ok()?, currency.parse().ok()?))
+            }),
+            Type::Fn(_) | Type::Option(_) | Type::Result(..) => {
+                return Err(format!("a value of type {ty} cannot be an argument here"));
+            }
+        };
+        value.ok_or_else(|| format!("argument \"{text}\" is not a value of type {ty}"))
+    }
 }
 
 /// A function value: a function node and the arguments around it.
 pub struct Closure {
     function: Hash,
-    body: Hash,
+    body: Body,
     env: Env,
-    /// The real function, if this is a bound external node.
-    host: Option<HostFn>,
 }
 
+/// What a function value runs.
+#[derive(Clone, Copy)]
+enum Body {
+    /// A node, for the interpreter.
+    Node(Hash),
+    /// Compiled code.
+    Code(compiled::Code),
+    /// The real function of a bound external node.
+    Host(HostFn),
+}
+
+impl Closure {
+    /// Call the function in a new frame. `run` runs a body that is a node.
+    fn apply(&self, args: Vec<Value>, run: &mut dyn FnMut(Hash, &Env) -> Run) -> Run {
+        let frame = |args| {
+            let (outer, cache) = (self.env.clone(), RefCell::default());
+            Some(Rc::new(Frame { args, outer, cache }))
+        };
+        match self.body {
+            Body::Node(body) => run(body, &frame(args)),
+            Body::Code(code) => code(&frame(args)),
+            Body::Host(host) => host(&args).map_err(|error| EvalError::Node {
+                hash: self.function,
+                kind: "External",
+                fault: Fault::Host(error),
+            }),
+        }
+    }
+}
+
+type Run = Result<Value, EvalError>;
+
 /// The arguments of one call, and the frame of the function around it.
-struct Frame {
+pub struct Frame {
     args: Vec<Value>,
     outer: Env,
     /// Results of nodes that read the arguments of this frame.
     cache: RefCell<HashMap<Hash, Value>>,
 }
 
-type Env = Option<Rc<Frame>>;
+pub type Env = Option<Rc<Frame>>;
 
 /// Two function values are equal if they are the same node with the
 /// same arguments around it.
@@ -277,66 +329,31 @@ impl<'a> Interpreter<'a> {
         let kind = node.kind.name();
         let fail = |fault| EvalError::Node { hash, kind, fault };
         match &node.kind {
-            Kind::Int(n) => Ok(Value::Int(*n)),
-            Kind::Text(text) => Ok(Value::Text(text.as_str().into())),
-            Kind::Decimal(decimal) => Ok(Value::Decimal(*decimal)),
-            Kind::Date(date) => Ok(Value::Date(*date)),
-            Kind::DateTime(moment) => Ok(Value::DateTime(*moment)),
-            Kind::Duration(duration) => Ok(Value::Duration(*duration)),
-            Kind::Add | Kind::Mul | Kind::Less | Kind::Equal => {
-                use Value::*;
-                let (a, b) = (self.input(node, 0, env)?, self.input(node, 1, env)?);
-                if matches!((&a, &b), (Money(_, c), Money(_, d)) if c != d)
-                    && node.kind != Kind::Equal
-                {
-                    return Err(fail(Fault::Currency));
+            Kind::Int(_)
+            | Kind::Text(_)
+            | Kind::Decimal(_)
+            | Kind::Date(_)
+            | Kind::DateTime(_)
+            | Kind::Duration(_)
+            | Kind::Add
+            | Kind::Mul
+            | Kind::Less
+            | Kind::Equal
+            | Kind::Money(_)
+            | Kind::Round { .. }
+            | Kind::Some
+            | Kind::None(_)
+            | Kind::Ok(_)
+            | Kind::Err(_) => {
+                let mut args = [Value::Bool(false), Value::Bool(false)];
+                if node.inputs.len() > args.len() {
+                    return Err(fail(Fault::Unchecked));
                 }
-                let result = match (&node.kind, a, b) {
-                    (Kind::Equal, a, b) => Some(Bool(a == b)),
-                    (Kind::Add, Int(a), Int(b)) => a.checked_add(b).map(Int),
-                    (Kind::Add, Decimal(a), Decimal(b)) => a.checked_add(b).map(Decimal),
-                    (Kind::Add, Money(a, c), Money(b, _)) => {
-                        a.checked_add(b).map(|sum| Money(sum, c))
-                    }
-                    (Kind::Add, Duration(a), Duration(b)) => {
-                        a.0.checked_add(b.0)
-                            .map(|sum| Duration(devon_core::Duration(sum)))
-                    }
-                    (Kind::Add, DateTime(a), Duration(b)) => a.plus(b).map(DateTime),
-                    (Kind::Add, Text(a), Text(b)) => Some(Text(format!("{a}{b}").into())),
-                    (Kind::Mul, Int(a), Int(b)) => a.checked_mul(b).map(Int),
-                    (Kind::Mul, Decimal(a), Decimal(b)) => a.checked_mul(b).map(Decimal),
-                    (Kind::Mul, Money(a, c), Decimal(b)) => {
-                        a.checked_mul(b).map(|amount| Money(amount, c))
-                    }
-                    (Kind::Less, Int(a), Int(b)) => Some(Bool(a < b)),
-                    (Kind::Less, Decimal(a), Decimal(b))
-                    | (Kind::Less, Money(a, _), Money(b, _)) => Some(Bool(a < b)),
-                    (Kind::Less, Date(a), Date(b)) => Some(Bool(a < b)),
-                    // Moments are compared by time; the offset does not matter.
-                    (Kind::Less, DateTime(a), DateTime(b)) => Some(Bool(a.millis() < b.millis())),
-                    (Kind::Less, Duration(a), Duration(b)) => Some(Bool(a < b)),
-                    // Text is compared by its UTF-8 bytes.
-                    (Kind::Less, Text(a), Text(b)) => Some(Bool(a < b)),
-                    _ => return Err(fail(Fault::Unchecked)),
-                };
-                result.ok_or_else(|| fail(Fault::Overflow))
+                for (arg, input) in args.iter_mut().zip(&node.inputs) {
+                    *arg = self.run(*input, env)?;
+                }
+                strict(&node.kind, &args[..node.inputs.len()]).map_err(fail)
             }
-            Kind::Money(currency) => match self.input(node, 0, env)? {
-                Value::Decimal(amount) => Ok(Value::Money(amount, *currency)),
-                _ => Err(fail(Fault::Unchecked)),
-            },
-            Kind::Round { places, mode } => match self.input(node, 0, env)? {
-                Value::Decimal(number) => Ok(Value::Decimal(number.round(*places, *mode))),
-                Value::Money(amount, currency) => {
-                    Ok(Value::Money(amount.round(*places, *mode), currency))
-                }
-                _ => Err(fail(Fault::Unchecked)),
-            },
-            Kind::Some => Ok(Value::Option(Some(self.input(node, 0, env)?.into()))),
-            Kind::None(_) => Ok(Value::Option(None)),
-            Kind::Ok(_) => Ok(Value::Result(Ok(self.input(node, 0, env)?.into()))),
-            Kind::Err(_) => Ok(Value::Result(Err(self.input(node, 0, env)?.into()))),
             // Only the branch of the case that happened runs.
             Kind::Match => {
                 let (branch, value) = match self.input(node, 0, env)? {
@@ -359,12 +376,11 @@ impl<'a> Interpreter<'a> {
             // A function value remembers the frames it was made in.
             Kind::Fn => match node.inputs[..] {
                 [_signature, body] => {
-                    let (function, env) = (hash, env.clone());
+                    let (function, body, env) = (hash, Body::Node(body), env.clone());
                     Ok(Value::Fn(Rc::new(Closure {
                         function,
                         body,
                         env,
-                        host: None,
                     })))
                 }
                 _ => Err(fail(Fault::Unchecked)),
@@ -396,12 +412,11 @@ impl<'a> Interpreter<'a> {
             Kind::Signature(_) => Err(fail(Fault::Unchecked)),
             Kind::External(_) => match self.bindings.and_then(|bindings| bindings(hash)) {
                 Some(host) => {
-                    let (function, body, env, host) = (hash, hash, None, Some(host));
+                    let (function, body, env) = (hash, Body::Host(host), None);
                     Ok(Value::Fn(Rc::new(Closure {
                         function,
                         body,
                         env,
-                        host,
                     })))
                 }
                 None => Err(fail(Fault::External)),
@@ -410,20 +425,8 @@ impl<'a> Interpreter<'a> {
         }
     }
 
-    /// Run the body of a function in a new frame with these arguments.
     fn apply(&mut self, function: &Closure, args: Vec<Value>) -> Result<Value, EvalError> {
-        if let Some(host) = function.host {
-            let (hash, kind) = (function.function, "External");
-            let fail = |error| EvalError::Node {
-                hash,
-                kind,
-                fault: Fault::Host(error),
-            };
-            return host(&args).map_err(fail);
-        }
-        let (outer, cache) = (function.env.clone(), RefCell::default());
-        let frame = Frame { args, outer, cache };
-        self.run(function.body, &Some(Rc::new(frame)))
+        function.apply(args, &mut |body, env| self.run(body, env))
     }
 
     /// Run input `index` of a node.
@@ -437,6 +440,57 @@ impl<'a> Interpreter<'a> {
             }),
         }
     }
+}
+
+/// The result of a node that runs all its inputs first. Both the
+/// interpreter and compiled code use these rules.
+pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
+    use Value::*;
+    let result = match (kind, inputs) {
+        (Kind::Int(n), []) => Some(Int(*n)),
+        (Kind::Text(text), []) => Some(Text(text.as_str().into())),
+        (Kind::Decimal(decimal), []) => Some(Decimal(*decimal)),
+        (Kind::Date(date), []) => Some(Date(*date)),
+        (Kind::DateTime(moment), []) => Some(DateTime(*moment)),
+        (Kind::Duration(duration), []) => Some(Duration(*duration)),
+        (Kind::Add | Kind::Mul | Kind::Less, [Money(_, c), Money(_, d)]) if c != d => {
+            return Err(Fault::Currency);
+        }
+        (Kind::Equal, [a, b]) => Some(Bool(a == b)),
+        (Kind::Add, [Int(a), Int(b)]) => a.checked_add(*b).map(Int),
+        (Kind::Add, [Decimal(a), Decimal(b)]) => a.checked_add(*b).map(Decimal),
+        (Kind::Add, [Money(a, c), Money(b, _)]) => a.checked_add(*b).map(|sum| Money(sum, *c)),
+        (Kind::Add, [Duration(a), Duration(b)]) => {
+            let sum = a.0.checked_add(b.0);
+            sum.map(|sum| Duration(devon_core::Duration(sum)))
+        }
+        (Kind::Add, [DateTime(a), Duration(b)]) => a.plus(*b).map(DateTime),
+        (Kind::Add, [Text(a), Text(b)]) => Some(Text(format!("{a}{b}").into())),
+        (Kind::Mul, [Int(a), Int(b)]) => a.checked_mul(*b).map(Int),
+        (Kind::Mul, [Decimal(a), Decimal(b)]) => a.checked_mul(*b).map(Decimal),
+        (Kind::Mul, [Money(a, c), Decimal(b)]) => a.checked_mul(*b).map(|amount| Money(amount, *c)),
+        (Kind::Less, [Int(a), Int(b)]) => Some(Bool(a < b)),
+        (Kind::Less, [Decimal(a), Decimal(b)] | [Money(a, _), Money(b, _)]) => Some(Bool(a < b)),
+        (Kind::Less, [Date(a), Date(b)]) => Some(Bool(a < b)),
+        // Moments are compared by time; the offset does not matter.
+        (Kind::Less, [DateTime(a), DateTime(b)]) => Some(Bool(a.millis() < b.millis())),
+        (Kind::Less, [Duration(a), Duration(b)]) => Some(Bool(a < b)),
+        // Text is compared by its UTF-8 bytes.
+        (Kind::Less, [Text(a), Text(b)]) => Some(Bool(a < b)),
+        (Kind::Money(currency), [Decimal(amount)]) => Some(Money(*amount, *currency)),
+        (Kind::Round { places, mode }, [Decimal(number)]) => {
+            Some(Decimal(number.round(*places, *mode)))
+        }
+        (Kind::Round { places, mode }, [Money(amount, currency)]) => {
+            Some(Money(amount.round(*places, *mode), *currency))
+        }
+        (Kind::Some, [value]) => Some(Value::Option(Some(value.clone().into()))),
+        (Kind::None(_), []) => Some(Value::Option(None)),
+        (Kind::Ok(_), [value]) => Some(Value::Result(Ok(value.clone().into()))),
+        (Kind::Err(_), [value]) => Some(Value::Result(Err(value.clone().into()))),
+        _ => return Err(Fault::Unchecked),
+    };
+    result.ok_or(Fault::Overflow)
 }
 
 /// The frame `depth` levels out. Depth 0 is the nearest one.
@@ -456,24 +510,24 @@ mod tests {
 
     /// A store for tests, with short ways to add nodes.
     #[derive(Default)]
-    struct Graph(Memory);
+    pub(crate) struct Graph(pub(crate) Memory);
 
     impl Graph {
-        fn add(&mut self, kind: Kind, inputs: &[Hash]) -> Hash {
+        pub(crate) fn add(&mut self, kind: Kind, inputs: &[Hash]) -> Hash {
             save(&mut self.0, &Node::new(kind, inputs)).unwrap()
         }
 
-        fn int(&mut self, n: i64) -> Hash {
+        pub(crate) fn int(&mut self, n: i64) -> Hash {
             self.add(Kind::Int(n), &[])
         }
 
-        fn param(&mut self, depth: u32, index: u32) -> Hash {
+        pub(crate) fn param(&mut self, depth: u32, index: u32) -> Hash {
             let ty = Type::Int;
             self.add(Kind::Param { depth, index, ty }, &[])
         }
 
         /// A function from `params` Int values to `result`.
-        fn function(&mut self, params: usize, result: Type, body: Hash) -> Hash {
+        pub(crate) fn function(&mut self, params: usize, result: Type, body: Hash) -> Hash {
             let params = vec![Type::Int; params];
             let signature = self.add(Kind::Signature(Signature { params, result }), &[]);
             self.add(Kind::Fn, &[signature, body])

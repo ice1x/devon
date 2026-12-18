@@ -1,17 +1,19 @@
 //! The `devon` command-line tool.
 
+mod build;
 mod json;
 mod short;
 mod web;
 
 use clap::{Parser, Subcommand};
 use devon_core::{Checker, Hash, Kind, Node, Route, Type};
-use devon_eval::{FUNCTIONS, Interpreter, TARGET, Value, host};
+use devon_eval::{FUNCTIONS, Interpreter, TARGET, Value, compiled::generate, host};
 use devon_store::{Drevo, GraphIndex, Name, NameStore, NodeStore, Result, reindex, save};
 use serde_json::json;
 use short::Hashes;
 use std::collections::{BTreeSet, HashSet};
-use std::{path::PathBuf, process::ExitCode};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
 
 #[derive(Parser)]
 #[command(about = "Programs as a graph of nodes")]
@@ -56,8 +58,11 @@ enum Command {
     Check { node: String },
     /// Run a program and print the result
     Run {
+        /// Build the program as Rust and run that. Put it before the node
+        #[arg(long)]
+        compiled: bool,
         node: String,
-        /// Arguments of the function: whole numbers, `true` or `false`
+        /// Arguments of the function, in the text form of their types
         #[arg(allow_hyphen_values = true)]
         args: Vec<String>,
     },
@@ -210,44 +215,30 @@ fn params(store: &impl NodeStore, hash: Hash) -> Result<(Type, Vec<Type>)> {
     Ok((program, params))
 }
 
+/// The host function that the active binding of an external node names.
+fn bound<S: NodeStore + NameStore>(store: &S, external: Hash) -> Option<String> {
+    let name = store.name(&binding_name(TARGET, external)).ok()??;
+    match store.node(name.hash).ok()??.kind {
+        Kind::Binding { function, .. } => Some(function),
+        _ => None,
+    }
+}
+
 /// Run a program. The active binding of an external node is found by
 /// its name.
 fn execute<S: NodeStore + NameStore>(store: &S, hash: Hash, args: Vec<Value>) -> Result<Value> {
     let get = |hash| store.node(hash);
-    let bindings = |external| {
-        let name = store.name(&binding_name(TARGET, external)).ok()??;
-        match store.node(name.hash).ok()??.kind {
-            Kind::Binding { function, .. } => host(&function).map(|(_, call)| call),
-            _ => None,
-        }
-    };
+    let bindings = |external| host(&bound(store, external)?).map(|(_, call)| call);
     let mut interpreter = Interpreter::new(&get).with_bindings(&bindings);
     Ok(interpreter.run_program(hash, args)?)
 }
 
-/// Read one argument of a program as a value of this type.
-fn argument(ty: &Type, text: &str) -> Result<Value> {
-    let value = match ty {
-        Type::Int => text.parse().ok().map(Value::Int),
-        Type::Bool => text.parse().ok().map(Value::Bool),
-        Type::Text => Some(Value::Text(text.into())),
-        Type::Decimal => text.parse().ok().map(Value::Decimal),
-        Type::Date => text.parse().ok().map(Value::Date),
-        Type::DateTime => text.parse().ok().map(Value::DateTime),
-        Type::Duration => text.parse().ok().map(Value::Duration),
-        // Money is an amount and a currency: "12.50 USD".
-        Type::Money => text.split_once(' ').and_then(|(amount, currency)| {
-            Some(Value::Money(amount.parse().ok()?, currency.parse().ok()?))
-        }),
-        Type::Fn(_) | Type::Option(_) | Type::Result(..) => {
-            return Err(format!("a value of type {ty} cannot be an argument here").into());
-        }
-    };
-    Ok(value.ok_or_else(|| format!("argument \"{text}\" is not a value of type {ty}"))?)
-}
-
-/// Run one command and give the text to print.
-fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -> Result<String> {
+/// `build` is the folder for compiled programs.
+fn run<S: NodeStore + GraphIndex + NameStore>(
+    store: &mut S,
+    command: Command,
+    build: &Path,
+) -> Result<String> {
     let mut known = Hashes(store.hashes()?);
     match command {
         Command::AddNode { json } => {
@@ -279,7 +270,11 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
                 .check(hash)?
                 .to_string())
         }
-        Command::Run { node, args } => {
+        Command::Run {
+            node,
+            args,
+            compiled,
+        } => {
             let hash = resolve(store, &known, &node)?;
             // The signature says how to read each argument.
             let (program, params) = params(store, hash)?;
@@ -288,11 +283,15 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
                     format!("the arguments do not match the program type {program}").into(),
                 );
             }
-            let args = params
-                .iter()
-                .zip(&args)
-                .map(|(ty, text)| argument(ty, text));
-            Ok(execute(store, hash, args.collect::<Result<_>>()?)?.to_string())
+            let values = params.iter().zip(&args);
+            let values = values.map(|(ty, text)| Value::parse(ty, text));
+            let values = values.collect::<std::result::Result<_, _>>()?;
+            if compiled {
+                let external = |external| bound(store, external);
+                let source = generate(&|hash| store.node(hash), hash, &external)?;
+                return build::run(build, hash, &source, &args);
+            }
+            Ok(execute(store, hash, values)?.to_string())
         }
         Command::Route {
             method,
@@ -393,7 +392,8 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
-    match Drevo::open(&cli.store).and_then(|mut store| run(&mut store, cli.command)) {
+    let build = cli.store.with_file_name("build");
+    match Drevo::open(&cli.store).and_then(|mut store| run(&mut store, cli.command, &build)) {
         Ok(text) => {
             println!("{text}");
             ExitCode::SUCCESS
@@ -413,7 +413,11 @@ mod tests {
     /// Run `devon` with these words on a store.
     fn devon(store: &mut Memory, args: &[&str]) -> Result<String> {
         let cli = Cli::try_parse_from([&["devon"], args].concat())?;
-        run(store, cli.command)
+        run(
+            store,
+            cli.command,
+            Path::new("no compiled programs in unit tests"),
+        )
     }
 
     fn error(store: &mut Memory, args: &[&str]) -> String {
