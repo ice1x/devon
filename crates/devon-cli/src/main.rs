@@ -1,12 +1,14 @@
 //! The `devon` command-line tool.
 
 mod json;
+mod short;
 
 use clap::{Parser, Subcommand};
 use devon_core::{Checker, Hash, Kind, Node, Type};
 use devon_eval::{Interpreter, Value};
 use devon_store::{Drevo, GraphIndex, Name, NameStore, NodeStore, Result, save};
 use serde_json::json;
+use short::Hashes;
 use std::collections::{BTreeSet, HashSet};
 use std::{path::PathBuf, process::ExitCode};
 
@@ -56,13 +58,11 @@ enum Command {
     Show { node: String },
 }
 
-/// A name or a hash, as the user typed it.
-fn resolve(store: &impl NameStore, text: &str) -> Result<Hash> {
+/// A name or the start of a hash, as the user typed it.
+fn resolve(store: &impl NameStore, known: &Hashes, text: &str) -> Result<Hash> {
     match store.name(text)? {
         Some(name) => Ok(name.hash),
-        None => Ok(text
-            .parse()
-            .map_err(|_| format!("\"{text}\" is not a name or a hash"))?),
+        None => known.find(text),
     }
 }
 
@@ -85,9 +85,9 @@ fn param_count(store: &impl NodeStore, node: &Node) -> Result<Option<usize>> {
 }
 
 /// One line about a node: hash, kind, data and names.
-fn line(store: &(impl NodeStore + NameStore), hash: Hash) -> Result<String> {
+fn line(store: &(impl NodeStore + NameStore), known: &Hashes, hash: Hash) -> Result<String> {
     let node = stored(store, hash)?;
-    let mut line = format!("{hash} {}", node.kind.name());
+    let mut line = format!("{} {}", known.short(hash), node.kind.name());
     match node.kind {
         Kind::Int(value) => line += &format!(" {value}"),
         Kind::Param { depth, index, ty } => line += &format!(" {depth}.{index}: {ty}"),
@@ -106,16 +106,20 @@ fn line(store: &(impl NodeStore + NameStore), hash: Hash) -> Result<String> {
 /// Add the lines of a node and its inputs, `depth` steps down.
 /// A node that was printed before is not opened again.
 fn deps<S: NodeStore + GraphIndex + NameStore>(
-    store: &S,
+    (store, known): (&S, &Hashes),
     hash: Hash,
     (level, depth): (usize, usize),
     seen: &mut HashSet<Hash>,
     out: &mut Vec<String>,
 ) -> Result<()> {
-    out.push(format!("{}{}", "  ".repeat(level), line(store, hash)?));
+    out.push(format!(
+        "{}{}",
+        "  ".repeat(level),
+        line(store, known, hash)?
+    ));
     if level < depth && seen.insert(hash) {
         for input in store.inputs(hash)? {
-            deps(store, input, (level + 1, depth), seen, out)?;
+            deps((store, known), input, (level + 1, depth), seen, out)?;
         }
     }
     Ok(())
@@ -123,19 +127,24 @@ fn deps<S: NodeStore + GraphIndex + NameStore>(
 
 /// Run one command and give the text to print.
 fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -> Result<String> {
+    let mut known = Hashes(store.hashes()?);
     match command {
         Command::AddNode { json } => {
-            let node = json::to_node(&serde_json::from_str(&json)?, |text| resolve(store, text))?;
-            Ok(save(store, &node)?.to_string())
+            let node = json::to_node(&serde_json::from_str(&json)?, |text| {
+                resolve(store, &known, text)
+            })?;
+            let hash = save(store, &node)?;
+            known.add(hash);
+            Ok(known.short(hash))
         }
         Command::Check { node } => {
-            let hash = resolve(store, &node)?;
+            let hash = resolve(store, &known, &node)?;
             Ok(Checker::new(&|hash| store.node(hash))
                 .check(hash)?
                 .to_string())
         }
         Command::Run { node, args } => {
-            let hash = resolve(store, &node)?;
+            let hash = resolve(store, &known, &node)?;
             let arg = |text: &String| match text.parse() {
                 Ok(flag) => Ok(Value::Bool(flag)),
                 Err(_) => Ok(Value::Int(text.parse().map_err(|_| {
@@ -148,9 +157,10 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
         }
         Command::Deps { node, depth } => {
             let mut lines = vec![];
+            let hash = resolve(store, &known, &node)?;
             deps(
-                store,
-                resolve(store, &node)?,
+                (store, &known),
+                hash,
                 (0, depth),
                 &mut HashSet::new(),
                 &mut lines,
@@ -158,15 +168,14 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
             Ok(lines.join("\n"))
         }
         Command::Dependents { node } => {
-            let hash = resolve(store, &node)?;
-            stored(store, hash)?;
+            let hash = resolve(store, &known, &node)?;
             let users = store.dependents(hash)?;
-            let lines = users.iter().map(|user| line(store, *user));
+            let lines = users.iter().map(|user| line(store, &known, *user));
             Ok(lines.collect::<Result<Vec<_>>>()?.join("\n"))
         }
         // A preview: nothing is stored.
         Command::Replace { old, new } => {
-            let (old, new) = (resolve(store, &old)?, resolve(store, &new)?);
+            let (old, new) = (resolve(store, &known, &old)?, resolve(store, &known, &new)?);
             let get = |hash| store.node(hash);
             let mut checker = Checker::new(&get);
             let (was, will) = (checker.check_part(old)?, checker.check_part(new)?);
@@ -188,25 +197,25 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
                 changed.len()
             )];
             for hash in named.collect::<BTreeSet<_>>() {
-                lines.push(line(store, hash)?);
+                lines.push(line(store, &known, hash)?);
             }
             Ok(lines.join("\n"))
         }
         Command::Name { name, node, params } => {
-            let hash = resolve(store, &node)?;
+            let hash = resolve(store, &known, &node)?;
             let count = param_count(store, &stored(store, hash)?)?;
             if !params.is_empty() && count != Some(params.len()) {
                 let have = count.map_or("is not a function".into(), |n| format!("has {n}"));
                 let given = params.len();
                 return Err(format!("{given} parameter names given, but the node {have}").into());
             }
-            let text = format!("{name} -> {hash}");
+            let text = format!("{name} -> {}", known.short(hash));
             store.set(Name { name, hash, params })?;
             Ok(text)
         }
         Command::Show { node } => {
-            let hash = resolve(store, &node)?;
-            let mut json = json::from_node(&stored(store, hash)?, |hash| hash.to_string());
+            let hash = resolve(store, &known, &node)?;
+            let mut json = json::from_node(&stored(store, hash)?, |hash| known.short(hash));
             // Names are labels next to the node, not a part of it.
             let names = store.names()?.into_iter().filter(|name| name.hash == hash);
             let names: Vec<_> = names
@@ -253,7 +262,7 @@ mod tests {
     fn add_node_saves_a_node_and_prints_its_hash() {
         let mut store = Memory::default();
         let five = devon(&mut store, &["add-node", r#"{"kind": "Int", "value": 5}"#]).unwrap();
-        assert_eq!(five, Node::new(Kind::Int(5), []).hash().to_string());
+        assert_eq!(five, Node::new(Kind::Int(5), []).hash().to_string()[..8]);
         // The same node again gives the same hash and is stored once.
         let again = devon(&mut store, &["add-node", r#"{"value": 5, "kind": "Int"}"#]).unwrap();
         assert_eq!(again, five);
@@ -308,9 +317,11 @@ mod tests {
             value, n, body, one, less, call, mul, pick, looped, signature, function,
         ] {
             let shown = devon(&mut store, &["show", &hash]).unwrap();
-            let json = serde_json::from_str(&shown).unwrap();
-            let node = json::to_node(&json, |text| Ok(text.parse()?)).unwrap();
-            assert_eq!(node.hash().to_string(), hash, "{shown}");
+            assert_eq!(
+                devon(&mut store, &["add-node", &shown]).unwrap(),
+                hash,
+                "{shown}"
+            );
         }
     }
 
@@ -327,7 +338,7 @@ mod tests {
             ),
             (
                 r#"{"kind": "Add", "inputs": ["max", "max"]}"#,
-                r#""max" is not a name or a hash"#,
+                r#""max" is not a name or the start of a stored hash"#,
             ),
             (
                 r#"{"kind": "Add", "inputs": "max"}"#,
@@ -405,7 +416,15 @@ mod tests {
         );
 
         devon(&mut store, &["name", "max", "five"]).unwrap();
-        assert_eq!(store.name("max").unwrap().unwrap().hash.to_string(), five);
+        assert!(
+            store
+                .name("max")
+                .unwrap()
+                .unwrap()
+                .hash
+                .to_string()
+                .starts_with(&five)
+        );
     }
 
     #[test]
@@ -442,11 +461,11 @@ mod tests {
             ),
             (
                 vec!["name", "x", &gone],
-                format!("node {gone} is not in the store"),
+                format!(r#""{gone}" is not a name or the start of a stored hash"#),
             ),
             (
                 vec!["name", "x", "y"],
-                r#""y" is not a name or a hash"#.into(),
+                r#""y" is not a name or the start of a stored hash"#.into(),
             ),
         ];
         for (args, want) in cases {
@@ -515,7 +534,7 @@ mod tests {
         let gone = "ab".repeat(32);
         assert_eq!(
             error(&mut store, &["dependents", &gone]),
-            format!("node {gone} is not in the store")
+            format!(r#""{gone}" is not a name or the start of a stored hash"#)
         );
     }
 
@@ -658,14 +677,63 @@ mod tests {
     }
 
     #[test]
+    fn hashes_are_short_in_output_and_any_unique_start_works_in_input() {
+        let mut store = Memory::default();
+        let mut shorts = vec![];
+        for n in 0..40 {
+            let json = format!(r#"{{"kind": "Int", "value": {n}}}"#);
+            shorts.push(devon(&mut store, &["add-node", &json]).unwrap());
+        }
+        assert!(shorts.iter().all(|short| short.len() == 8), "{shorts:?}");
+        let full = Node::new(Kind::Int(7), []).hash().to_string();
+        for start in [
+            &full[..],
+            &full[..20],
+            &full[..8],
+            &full[..8].to_uppercase(),
+        ] {
+            let shown = devon(&mut store, &["show", start]).unwrap();
+            assert_eq!(
+                shown,
+                format!(r#"{{"hash":"{}","kind":"Int","value":7}}"#, shorts[7])
+            );
+        }
+
+        // 40 hashes and 16 first characters: some start is not unique.
+        let first = |short: &String| short[..1].to_string();
+        let start = shorts.iter().map(first).find(|start| {
+            shorts
+                .iter()
+                .filter(|short| short.starts_with(start))
+                .count()
+                > 1
+        });
+        let start = start.unwrap();
+        for command in ["show", "run", "check", "deps", "dependents"] {
+            let text = error(&mut store, &[command, &start]);
+            assert!(
+                text.starts_with(&format!(r#""{start}" is the start of "#)),
+                "{text}"
+            );
+            assert!(text.ends_with("give more characters"), "{text}");
+        }
+        let json = format!(r#"{{"kind": "Add", "inputs": ["{start}", "{start}"]}}"#);
+        assert!(error(&mut store, &["add-node", &json]).ends_with("give more characters"));
+        assert_eq!(store.hashes().unwrap().len(), 40);
+    }
+
+    #[test]
     fn show_needs_a_stored_node() {
         let mut store = Memory::default();
         let gone = "ab".repeat(32);
         let text = error(&mut store, &["show", &gone]);
-        assert_eq!(text, format!("node {gone} is not in the store"));
+        assert_eq!(
+            text,
+            format!(r#""{gone}" is not a name or the start of a stored hash"#)
+        );
         assert_eq!(
             error(&mut store, &["show", "max"]),
-            r#""max" is not a name or a hash"#
+            r#""max" is not a name or the start of a stored hash"#
         );
     }
 }
