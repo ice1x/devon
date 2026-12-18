@@ -3,10 +3,18 @@
 //! Layout: version, kind tag, input count (u32), inputs (32 bytes each),
 //! then the data of the kind. All numbers are little-endian.
 //!
-//! A type is one tag byte: 0 `Int`, 1 `Bool`, 2 `Fn`. After `Fn` comes its
-//! signature: parameter count (u32), parameter types, result type.
+//! A type is one tag byte: 0 `Int`, 1 `Bool`, 2 `Fn`, 3 `Text`, 4 `Decimal`,
+//! 5 `Money`, 6 `Date`, 7 `DateTime`, 8 `Duration`, 9 `Option`, 10 `Result`.
+//! After `Fn` comes its signature: parameter count (u32), parameter types,
+//! result type. After `Option` comes one type, after `Result` two.
+//!
+//! Data: text is its length (u32) and UTF-8 bytes; a decimal is its units
+//! (i128) and scale (u8); a date is days (i32); a moment is milliseconds
+//! (i64) and offset minutes (i16); a duration is milliseconds (i64).
 
-use crate::{Hash, Kind, Node, Signature, Type};
+use crate::{
+    Currency, Date, DateTime, Decimal, Duration, Hash, Kind, Node, Rounding, Signature, Type,
+};
 use std::fmt;
 
 /// The version of the byte format. It is part of every hash.
@@ -20,6 +28,8 @@ pub enum DecodeError {
     Type(u8),
     /// Too few or too many bytes.
     Length,
+    /// The data is not in its one allowed form.
+    Data,
 }
 
 impl fmt::Display for DecodeError {
@@ -29,6 +39,7 @@ impl fmt::Display for DecodeError {
             Self::Kind(k) => write!(f, "unknown kind tag {k}"),
             Self::Type(t) => write!(f, "unknown type tag {t}"),
             Self::Length => write!(f, "wrong number of bytes"),
+            Self::Data => write!(f, "data that is not allowed"),
         }
     }
 }
@@ -49,6 +60,23 @@ impl Node {
                 write_type(&mut out, ty);
             }
             Kind::Signature(signature) => write_signature(&mut out, signature),
+            Kind::Text(text) => {
+                out.extend((text.len() as u32).to_le_bytes());
+                out.extend(text.as_bytes());
+            }
+            Kind::Decimal(decimal) => {
+                out.extend(decimal.units().to_le_bytes());
+                out.push(decimal.scale());
+            }
+            Kind::Date(date) => out.extend(date.days().to_le_bytes()),
+            Kind::DateTime(moment) => {
+                out.extend(moment.millis().to_le_bytes());
+                out.extend(moment.offset().to_le_bytes());
+            }
+            Kind::Duration(duration) => out.extend(duration.0.to_le_bytes()),
+            Kind::Money(currency) => out.extend(currency.code()),
+            Kind::Round { places, mode } => out.extend([*places, *mode as u8]),
+            Kind::None(ty) | Kind::Ok(ty) | Kind::Err(ty) => write_type(&mut out, ty),
             _ => {}
         }
         out
@@ -78,6 +106,39 @@ impl Node {
                 ty: read_type(b)?,
             },
             9 => Kind::Signature(read_signature(b)?),
+            10 => {
+                let length = u32::from_le_bytes(take(b)?) as usize;
+                let (text, rest) = b.split_at_checked(length).ok_or(DecodeError::Length)?;
+                *b = rest;
+                Kind::Text(String::from_utf8(text.to_vec()).map_err(|_| DecodeError::Data)?)
+            }
+            11 => {
+                let (units, [scale]) = (i128::from_le_bytes(take(b)?), take(b)?);
+                // Only the one form without zeros at the end is allowed.
+                let decimal = Decimal::new(units, scale).filter(|d| d.scale() == scale);
+                Kind::Decimal(decimal.ok_or(DecodeError::Data)?)
+            }
+            12 => Kind::Date(Date::new(i32::from_le_bytes(take(b)?)).ok_or(DecodeError::Data)?),
+            13 => {
+                let (millis, offset) = (i64::from_le_bytes(take(b)?), i16::from_le_bytes(take(b)?));
+                Kind::DateTime(DateTime::new(millis, offset).ok_or(DecodeError::Data)?)
+            }
+            14 => Kind::Duration(Duration(i64::from_le_bytes(take(b)?))),
+            15 => Kind::Money(Currency::new(take(b)?).ok_or(DecodeError::Data)?),
+            16 => {
+                let [places, mode] = take(b)?;
+                let mode = Rounding::ALL
+                    .get(usize::from(mode))
+                    .ok_or(DecodeError::Data)?
+                    .0;
+                Kind::Round { places, mode }
+            }
+            17 => Kind::Equal,
+            18 => Kind::Some,
+            19 => Kind::None(read_type(b)?),
+            20 => Kind::Ok(read_type(b)?),
+            21 => Kind::Err(read_type(b)?),
+            22 => Kind::Match,
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -100,6 +161,19 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Fn => 7,
         Kind::Param { .. } => 8,
         Kind::Signature(_) => 9,
+        Kind::Text(_) => 10,
+        Kind::Decimal(_) => 11,
+        Kind::Date(_) => 12,
+        Kind::DateTime(_) => 13,
+        Kind::Duration(_) => 14,
+        Kind::Money(_) => 15,
+        Kind::Round { .. } => 16,
+        Kind::Equal => 17,
+        Kind::Some => 18,
+        Kind::None(_) => 19,
+        Kind::Ok(_) => 20,
+        Kind::Err(_) => 21,
+        Kind::Match => 22,
     }
 }
 
@@ -117,6 +191,21 @@ fn write_type(out: &mut Vec<u8>, ty: &Type) {
             out.push(2);
             write_signature(out, signature);
         }
+        Type::Text => out.push(3),
+        Type::Decimal => out.push(4),
+        Type::Money => out.push(5),
+        Type::Date => out.push(6),
+        Type::DateTime => out.push(7),
+        Type::Duration => out.push(8),
+        Type::Option(value) => {
+            out.push(9);
+            write_type(out, value);
+        }
+        Type::Result(ok, error) => {
+            out.push(10);
+            write_type(out, ok);
+            write_type(out, error);
+        }
     }
 }
 
@@ -133,6 +222,14 @@ fn read_type(b: &mut &[u8]) -> Result<Type, DecodeError> {
         [0] => Type::Int,
         [1] => Type::Bool,
         [2] => Type::Fn(Box::new(read_signature(b)?)),
+        [3] => Type::Text,
+        [4] => Type::Decimal,
+        [5] => Type::Money,
+        [6] => Type::Date,
+        [7] => Type::DateTime,
+        [8] => Type::Duration,
+        [9] => Type::option(read_type(b)?),
+        [10] => Type::result(read_type(b)?, read_type(b)?),
         [other] => return Err(DecodeError::Type(other)),
     })
 }
@@ -150,10 +247,20 @@ mod tests {
     use proptest::prelude::*;
 
     fn ty() -> impl Strategy<Value = Type> {
-        let leaf = prop_oneof![Just(Type::Int), Just(Type::Bool)];
+        use Type::*;
+        let leaf = proptest::sample::select(vec![
+            Int, Bool, Text, Decimal, Money, Date, DateTime, Duration,
+        ]);
         leaf.prop_recursive(3, 12, 3, |inner| {
-            (proptest::collection::vec(inner.clone(), 0..3), inner)
-                .prop_map(|(params, result)| Type::function(params, result))
+            prop_oneof![
+                (
+                    proptest::collection::vec(inner.clone(), 0..3),
+                    inner.clone()
+                )
+                    .prop_map(|(params, result)| Type::function(params, result)),
+                inner.clone().prop_map(Type::option),
+                (inner.clone(), inner).prop_map(|(ok, error)| Type::result(ok, error)),
+            ]
         })
     }
 
@@ -178,8 +285,27 @@ mod tests {
                 Kind::If,
                 Kind::Loop,
                 Kind::Call,
-                Kind::Fn
+                Kind::Fn,
+                Kind::Equal,
+                Kind::Some,
+                Kind::Match,
             ]),
+            ".{0,12}".prop_map(Kind::Text),
+            (any::<i128>(), 0..=38u8)
+                .prop_map(|(units, scale)| Kind::Decimal(Decimal::new(units, scale).unwrap())),
+            (-719_162..=2_932_896).prop_map(|days| Kind::Date(Date::new(days).unwrap())),
+            (-62_000_000_000_000..253_000_000_000_000i64, -1439..1440i16).prop_map(
+                |(millis, offset)| Kind::DateTime(DateTime::new(millis, offset).unwrap())
+            ),
+            any::<i64>().prop_map(|millis| Kind::Duration(Duration(millis))),
+            "[A-Z]{3}".prop_map(|code| Kind::Money(code.parse().unwrap())),
+            (any::<u8>(), 0..3usize).prop_map(|(places, mode)| Kind::Round {
+                places,
+                mode: Rounding::ALL[mode].0
+            }),
+            ty().prop_map(Kind::None),
+            ty().prop_map(Kind::Ok),
+            ty().prop_map(Kind::Err),
         ]
     }
 
@@ -200,6 +326,77 @@ mod tests {
                 prop_assert_eq!(node.to_bytes(), bytes);
             }
         }
+    }
+
+    #[test]
+    fn business_data_has_a_fixed_layout() {
+        let bytes = |kind| Node::new(kind, []).to_bytes();
+        let text = [1, 10, 0, 0, 0, 0, 3, 0, 0, 0, b'h', 0xc3, 0xa9];
+        assert_eq!(bytes(Kind::Text("hé".into())), text);
+        // 12.50 is 125 units with scale 1.
+        let mut want = vec![1, 11, 0, 0, 0, 0, 125];
+        want.extend([0; 15]);
+        want.push(1);
+        assert_eq!(bytes(Kind::Decimal("12.50".parse().unwrap())), want);
+        assert_eq!(
+            bytes(Kind::Date("1970-01-02".parse().unwrap())),
+            [1, 12, 0, 0, 0, 0, 1, 0, 0, 0]
+        );
+        let moment = "1970-01-01T03:00:01+03:00".parse().unwrap();
+        assert_eq!(
+            bytes(Kind::DateTime(moment)),
+            [1, 13, 0, 0, 0, 0, 0xe8, 3, 0, 0, 0, 0, 0, 0, 180, 0]
+        );
+        assert_eq!(
+            bytes(Kind::Duration(Duration(-1))),
+            [[1, 14, 0, 0, 0, 0].as_slice(), &[255; 8]].concat()
+        );
+        assert_eq!(
+            bytes(Kind::Money("USD".parse().unwrap())),
+            [1, 15, 0, 0, 0, 0, b'U', b'S', b'D']
+        );
+        let round = Kind::Round {
+            places: 2,
+            mode: Rounding::Down,
+        };
+        assert_eq!(bytes(round), [1, 16, 0, 0, 0, 0, 2, 2]);
+        assert_eq!(
+            bytes(Kind::None(Type::option(Type::Text))),
+            [1, 19, 0, 0, 0, 0, 9, 3]
+        );
+        assert_eq!(
+            bytes(Kind::Ok(Type::result(Type::Money, Type::Date))),
+            [1, 20, 0, 0, 0, 0, 10, 5, 6]
+        );
+    }
+
+    #[test]
+    fn data_in_a_second_form_is_rejected() {
+        let node = |tag: u8, data: &[u8]| Node::from_bytes(&[&[1, tag, 0, 0, 0, 0], data].concat());
+        let decimal =
+            |units: i128, scale: u8| node(11, &[&units.to_le_bytes()[..], &[scale]].concat());
+        assert!(decimal(125, 1).is_ok());
+        // 12.50 must be stored as 12.5.
+        assert_eq!(decimal(1250, 2), Err(DecodeError::Data));
+        assert_eq!(decimal(1, 39), Err(DecodeError::Data));
+        assert_eq!(
+            node(10, &[2, 0, 0, 0, 0xff, 0xfe]),
+            Err(DecodeError::Data),
+            "not UTF-8"
+        );
+        assert_eq!(node(10, &[9, 0, 0, 0, b'a']), Err(DecodeError::Length));
+        assert_eq!(node(12, &i32::MAX.to_le_bytes()), Err(DecodeError::Data));
+        assert_eq!(
+            node(
+                13,
+                &[&0i64.to_le_bytes()[..], &1440i16.to_le_bytes()].concat()
+            ),
+            Err(DecodeError::Data)
+        );
+        assert_eq!(node(15, b"usd"), Err(DecodeError::Data));
+        assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
+        assert_eq!(node(19, &[11]), Err(DecodeError::Type(11)));
+        assert_eq!(node(23, &[]), Err(DecodeError::Kind(23)));
     }
 
     #[test]
@@ -254,7 +451,7 @@ mod tests {
             Err(DecodeError::Length)
         );
         assert_eq!(Node::from_bytes(&[]), Err(DecodeError::Length));
-        let bad_type = [1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 3];
-        assert_eq!(Node::from_bytes(&bad_type), Err(DecodeError::Type(3)));
+        let bad_type = [1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 11];
+        assert_eq!(Node::from_bytes(&bad_type), Err(DecodeError::Type(11)));
     }
 }

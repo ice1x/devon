@@ -43,6 +43,8 @@ pub enum Problem {
     Unbound { depth: u32, index: u32 },
     /// Input 0 of a `Call` is not a function.
     NotFunction { got: Type },
+    /// The kind has no rule for an input 0 of this type.
+    NoRule { got: Type },
 }
 
 /// The parameters that a node reads from functions around it:
@@ -104,6 +106,7 @@ impl fmt::Display for Problem {
                 write!(f, "parameter ({depth}, {index}) is outside every Fn")
             }
             Self::NotFunction { got } => write!(f, "input 0 must be a function, but it is {got}"),
+            Self::NoRule { got } => write!(f, "does not work when input 0 is {got}"),
         }
     }
 }
@@ -226,12 +229,59 @@ impl<'a> Checker<'a> {
 
 /// The typing rule of each kind.
 fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
-    use Type::{Bool, Int};
+    use Type::{Bool, Date, DateTime, Decimal, Duration, Int, Money, Text};
+    // The type of input 0 chooses the rule of a kind that has several.
+    let first = inputs.first().unwrap_or(&Int).clone();
+    let literal = |ty: Type| expect(inputs, &[]).and(Ok(ty));
     match kind {
-        Kind::Int(_) => expect(inputs, &[]).and(Ok(Int)),
-        Kind::Add | Kind::Mul => expect(inputs, &[Int, Int]).and(Ok(Int)),
-        Kind::Less => expect(inputs, &[Int, Int]).and(Ok(Bool)),
-        Kind::Param { ty, .. } => expect(inputs, &[]).and(Ok(ty.clone())),
+        Kind::Int(_) => literal(Int),
+        Kind::Text(_) => literal(Text),
+        Kind::Decimal(_) => literal(Decimal),
+        Kind::Date(_) => literal(Date),
+        Kind::DateTime(_) => literal(DateTime),
+        Kind::Duration(_) => literal(Duration),
+        Kind::Param { ty, .. } => literal(ty.clone()),
+        Kind::None(ty) => literal(Type::option(ty.clone())),
+        // A moment plus a duration; else two values of one type. Text is joined.
+        Kind::Add if first == DateTime => expect(inputs, &[DateTime, Duration]).and(Ok(first)),
+        Kind::Add => same(inputs, &[Int, Decimal, Money, Duration, Text]),
+        // Money times a decimal; else two numbers of one type.
+        Kind::Mul if first == Money => expect(inputs, &[Money, Decimal]).and(Ok(first)),
+        Kind::Mul => same(inputs, &[Int, Decimal]),
+        Kind::Less => {
+            let ordered = [Int, Decimal, Money, Date, DateTime, Duration, Text];
+            same(inputs, &ordered).and(Ok(Bool))
+        }
+        Kind::Equal => match first {
+            Type::Fn(_) => Err(Problem::NoRule { got: first }),
+            _ => expect(inputs, &[first.clone(), first]).and(Ok(Bool)),
+        },
+        Kind::Money(_) => expect(inputs, &[Decimal]).and(Ok(Money)),
+        Kind::Round { .. } if first == Money => expect(inputs, &[Money]).and(Ok(Money)),
+        Kind::Round { .. } => expect(inputs, &[Decimal]).and(Ok(Decimal)),
+        Kind::Some => expect(inputs, std::slice::from_ref(&first)).and(Ok(Type::option(first))),
+        Kind::Ok(error) => {
+            expect(inputs, std::slice::from_ref(&first)).and(Ok(Type::result(first, error.clone())))
+        }
+        Kind::Err(ok) => {
+            expect(inputs, std::slice::from_ref(&first)).and(Ok(Type::result(ok.clone(), first)))
+        }
+        Kind::Match => {
+            // Both branches give the type that the first branch gives.
+            let result = match inputs.get(1) {
+                Some(Type::Fn(signature)) => signature.result.clone(),
+                _ => Int,
+            };
+            let branch = |value: &Type| Type::function([value.clone()], result.clone());
+            let want = match &first {
+                // Option: what to do with the value, and the result if there is none.
+                Type::Option(value) => [first.clone(), branch(value), result.clone()],
+                // Result: what to do with the good value, and with the error.
+                Type::Result(ok, error) => [first.clone(), branch(ok), branch(error)],
+                _ => return Err(Problem::NoRule { got: first }),
+            };
+            expect(inputs, &want).and(Ok(result))
+        }
         Kind::If => {
             // Both branches must have the type of the first one.
             let branch = inputs.get(1).unwrap_or(&Int).clone();
@@ -255,6 +305,15 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         Kind::Signature(_) => expect(inputs, &[]).and(Err(Problem::NotValue)),
         Kind::Fn => unreachable!("Fn has its own rule in the checker"),
     }
+}
+
+/// Two inputs of one type, and the kind works on that type.
+fn same(inputs: &[Type], allowed: &[Type]) -> Result<Type, Problem> {
+    let first = inputs.first().unwrap_or(&allowed[0]).clone();
+    if inputs.len() == 2 && !allowed.contains(&first) {
+        return Err(Problem::NoRule { got: first });
+    }
+    expect(inputs, &[first.clone(), first.clone()]).and(Ok(first))
 }
 
 /// The inputs must have exactly these types.
@@ -371,6 +430,235 @@ mod tests {
         );
     }
 
+    /// One value of a simple type.
+    fn literal(g: &Graph, ty: &Type) -> Hash {
+        use crate::Duration;
+        let kind = match ty {
+            Type::Int => Kind::Int(1),
+            Type::Text => Kind::Text("a".into()),
+            Type::Decimal => Kind::Decimal("1.5".parse().unwrap()),
+            Type::Date => Kind::Date("2026-12-18".parse().unwrap()),
+            Type::DateTime => Kind::DateTime("2026-12-18T09:30:00Z".parse().unwrap()),
+            Type::Duration => Kind::Duration(Duration(1)),
+            Type::Money => {
+                let amount = literal(g, &Type::Decimal);
+                return g.add(Kind::Money("USD".parse().unwrap()), &[amount]);
+            }
+            Type::Bool => return g.add(Kind::Less, &[g.int(1), g.int(2)]),
+            other => panic!("no literal of {other}"),
+        };
+        g.add(kind, &[])
+    }
+
+    fn simple() -> [Type; 8] {
+        use Type::*;
+        [Int, Bool, Text, Decimal, Money, Date, DateTime, Duration]
+    }
+
+    #[test]
+    fn literals_have_their_types() {
+        let g = Graph::default();
+        for ty in simple() {
+            assert_eq!(g.check(literal(&g, &ty)), Ok(ty));
+        }
+        let int = g.int(1);
+        let extra = g.add(Kind::Text("a".into()), &[int]);
+        assert_eq!(g.problem(extra), Problem::Inputs { want: 0, got: 1 });
+        let money = g.add(Kind::Money("USD".parse().unwrap()), &[int]);
+        let wrong = Problem::Input {
+            index: 0,
+            want: Type::Decimal,
+            got: Int,
+        };
+        assert_eq!(g.problem(money), wrong);
+    }
+
+    #[test]
+    fn add_mul_less_and_equal_work_on_the_types_they_know() {
+        use Type::{Date, DateTime, Decimal, Duration, Money, Text};
+        let g = Graph::default();
+        let two = |kind: Kind, a: &Type, b: &Type| g.add(kind, &[literal(&g, a), literal(&g, b)]);
+        for ty in simple() {
+            let known = |types: &[Type]| types.contains(&ty);
+            let cases = [
+                (
+                    Kind::Add,
+                    known(&[Int, Decimal, Money, Duration, Text]),
+                    ty.clone(),
+                ),
+                (Kind::Mul, known(&[Int, Decimal]), ty.clone()),
+                (
+                    Kind::Less,
+                    known(&[Int, Decimal, Money, Date, DateTime, Duration, Text]),
+                    Bool,
+                ),
+                (Kind::Equal, true, Bool),
+            ];
+            for (kind, known, result) in cases {
+                // A moment and money have their own rules, tested below.
+                if (kind == Kind::Add && ty == DateTime) || (kind == Kind::Mul && ty == Money) {
+                    continue;
+                }
+                let node = two(kind.clone(), &ty, &ty);
+                match known {
+                    true => assert_eq!(g.check(node), Ok(result), "{} of {ty}", kind.name()),
+                    false => assert_eq!(g.problem(node), Problem::NoRule { got: ty.clone() }),
+                }
+            }
+        }
+        // Two different types never mix.
+        let wrong = |want: Type, got: Type| Problem::Input {
+            index: 1,
+            want,
+            got,
+        };
+        assert_eq!(
+            g.problem(two(Kind::Add, &Decimal, &Int)),
+            wrong(Decimal, Int)
+        );
+        assert_eq!(
+            g.problem(two(Kind::Less, &Date, &DateTime)),
+            wrong(Date, DateTime)
+        );
+        assert_eq!(g.problem(two(Kind::Equal, &Text, &Int)), wrong(Text, Int));
+        assert_eq!(
+            g.problem(two(Kind::Add, &Money, &Decimal)),
+            wrong(Money, Decimal)
+        );
+
+        assert_eq!(g.check(two(Kind::Add, &DateTime, &Duration)), Ok(DateTime));
+        assert_eq!(
+            g.problem(two(Kind::Add, &DateTime, &DateTime)),
+            wrong(Duration, DateTime)
+        );
+        assert_eq!(g.check(two(Kind::Mul, &Money, &Decimal)), Ok(Money));
+        assert_eq!(
+            g.problem(two(Kind::Mul, &Money, &Money)),
+            wrong(Decimal, Money)
+        );
+        assert_eq!(
+            g.problem(two(Kind::Mul, &Decimal, &Money)),
+            wrong(Decimal, Money)
+        );
+
+        let function = g.function(&[], Int, g.int(1));
+        let equal = g.add(Kind::Equal, &[function, function]);
+        let got = Type::function([], Int);
+        assert_eq!(g.problem(equal), Problem::NoRule { got });
+    }
+
+    #[test]
+    fn round_keeps_the_type() {
+        use crate::Rounding;
+        let g = Graph::default();
+        let round = || Kind::Round {
+            places: 2,
+            mode: Rounding::HalfEven,
+        };
+        for ty in [Type::Decimal, Type::Money] {
+            assert_eq!(g.check(g.add(round(), &[literal(&g, &ty)])), Ok(ty));
+        }
+        let wrong = Problem::Input {
+            index: 0,
+            want: Type::Decimal,
+            got: Int,
+        };
+        assert_eq!(g.problem(g.add(round(), &[g.int(1)])), wrong);
+        assert_eq!(
+            g.problem(g.add(round(), &[])),
+            Problem::Inputs { want: 1, got: 0 }
+        );
+    }
+
+    #[test]
+    fn option_and_result_hold_the_types_of_their_values() {
+        use Type::Text;
+        let g = Graph::default();
+        let (int, text) = (g.int(1), literal(&g, &Text));
+        assert_eq!(g.check(g.add(Kind::Some, &[int])), Ok(Type::option(Int)));
+        assert_eq!(
+            g.check(g.add(Kind::None(Text), &[])),
+            Ok(Type::option(Text))
+        );
+        assert_eq!(
+            g.check(g.add(Kind::Ok(Text), &[int])),
+            Ok(Type::result(Int, Text))
+        );
+        assert_eq!(
+            g.check(g.add(Kind::Err(Int), &[text])),
+            Ok(Type::result(Int, Text))
+        );
+        let some = g.add(Kind::Some, &[int]);
+        assert_eq!(
+            g.check(g.add(Kind::Some, &[some])),
+            Ok(Type::option(Type::option(Int)))
+        );
+        for kind in [Kind::Some, Kind::Ok(Int), Kind::Err(Int)] {
+            assert_eq!(
+                g.problem(g.add(kind.clone(), &[])),
+                Problem::Inputs { want: 1, got: 0 }
+            );
+            assert_eq!(
+                g.problem(g.add(kind, &[int, int])),
+                Problem::Inputs { want: 1, got: 2 }
+            );
+        }
+        assert_eq!(
+            g.problem(g.add(Kind::None(Int), &[int])),
+            Problem::Inputs { want: 0, got: 1 }
+        );
+    }
+
+    #[test]
+    fn match_needs_one_branch_for_each_case() {
+        use Type::Text;
+        let g = Graph::default();
+        let (int, text) = (g.int(1), literal(&g, &Text));
+        let on_int = g.function(&[Int], Bool, g.add(Kind::Less, &[g.param(0, 0, Int), int]));
+        let on_text = g.function(
+            &[Text],
+            Bool,
+            g.add(Kind::Equal, &[g.param(0, 0, Text), text]),
+        );
+        let flag = literal(&g, &Bool);
+        let (some, none) = (g.add(Kind::Some, &[int]), g.add(Kind::None(Int), &[]));
+        let (ok, err) = (
+            g.add(Kind::Ok(Text), &[int]),
+            g.add(Kind::Err(Int), &[text]),
+        );
+
+        for option in [some, none] {
+            assert_eq!(
+                g.check(g.add(Kind::Match, &[option, on_int, flag])),
+                Ok(Bool)
+            );
+        }
+        for result in [ok, err] {
+            assert_eq!(
+                g.check(g.add(Kind::Match, &[result, on_int, on_text])),
+                Ok(Bool)
+            );
+        }
+        let wrong = |index, want, got| Problem::Input { index, want, got };
+        let (int_branch, text_branch) = (Type::function([Int], Bool), Type::function([Text], Bool));
+        // The branch must take the value inside, and both branches give one type.
+        let bad = g.add(Kind::Match, &[some, on_text, flag]);
+        assert_eq!(
+            g.problem(bad),
+            wrong(1, int_branch.clone(), text_branch.clone())
+        );
+        let bad = g.add(Kind::Match, &[some, on_int, int]);
+        assert_eq!(g.problem(bad), wrong(2, Bool, Int));
+        let bad = g.add(Kind::Match, &[ok, on_int, on_int]);
+        assert_eq!(g.problem(bad), wrong(2, text_branch, int_branch));
+        let bad = g.add(Kind::Match, &[ok, int, on_text]);
+        assert_eq!(g.problem(bad), wrong(1, Type::function([Int], Int), Int));
+        let bad = g.add(Kind::Match, &[some, on_int]);
+        assert_eq!(g.problem(bad), Problem::Inputs { want: 3, got: 2 });
+        let bad = g.add(Kind::Match, &[int, on_int, flag]);
+        assert_eq!(g.problem(bad), Problem::NoRule { got: Int });
+    }
+
     #[test]
     fn a_wrong_input_type_is_rejected() {
         let g = Graph::default();
@@ -378,11 +666,10 @@ mod tests {
         let less = g.add(Kind::Less, &[a, a]);
         let wrong = |index, want, got| Problem::Input { index, want, got };
         assert_eq!(g.problem(g.add(Kind::Add, &[a, less])), wrong(1, Int, Bool));
-        assert_eq!(g.problem(g.add(Kind::Mul, &[less, a])), wrong(0, Int, Bool));
-        assert_eq!(
-            g.problem(g.add(Kind::Less, &[less, a])),
-            wrong(0, Int, Bool)
-        );
+        let no_rule = Problem::NoRule { got: Bool };
+        assert_eq!(g.problem(g.add(Kind::Mul, &[less, a])), no_rule);
+        assert_eq!(g.problem(g.add(Kind::Less, &[less, a])), no_rule);
+        assert_eq!(no_rule.to_string(), "does not work when input 0 is Bool");
         assert_eq!(g.problem(g.add(Kind::If, &[a, a, a])), wrong(0, Bool, Int));
         assert_eq!(
             g.problem(g.add(Kind::If, &[less, a, less])),
