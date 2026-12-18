@@ -242,7 +242,7 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
             let body = Type::function([value.clone(), Int], value.clone());
             expect(inputs, &[Int, value.clone(), body]).and(Ok(value))
         }
-        Kind::Signature(_) => Err(Problem::NotValue),
+        Kind::Signature(_) => expect(inputs, &[]).and(Err(Problem::NotValue)),
         Kind::Fn => unreachable!("Fn has its own rule in the checker"),
     }
 }
