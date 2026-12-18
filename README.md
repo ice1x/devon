@@ -215,10 +215,10 @@ Code: `crates/devon-eval/src/compiled.rs` (generator and runtime), `crates/devon
 
 A target language is data, not code in Devon: a folder with `target.txt` and a runtime file. `target.txt` is a list of templates. A line `== key` starts one; Devon fills in each `{word}` it knows. There is one template for each kind of node that needs its own code, one for the data of a node, one for the file, and the run command. All targets get the same plan as the Rust code: one function for each node, results kept in the same places.
 
-- Rust is built in, as code (see Compiled mode). Python comes with Devon as data: `targets/python`.
+- Rust is built in, as code (see Compiled mode). Python and Go come with Devon as data: `targets/python`, `targets/go`.
 - A user target lives in `targets/` next to the store. `devon new-target mine` copies Python there to start from; a folder with the name of a built-in target wins over it, so any target can be tuned. `devon targets` lists them.
 - `devon kit <target>` is the test kit every target must pass: more than 1000 small programs (limits, rounding, money, text, dates, options, loops, closures, bad arguments) run in the interpreter and in the target, and every line must be the same. A program prints one line for each case, with `\` and a new line written as two characters.
-- `devon run --target <name> <program> [args]` writes one file and runs it. `devon export app.py [--target T]` writes the routes and their handlers as one web app.
+- `devon run --target <name> <program> [args]` writes one file and runs it with the `run` command of the target; a command of more than one line has one word on each line. `devon export app.py [--target T]` writes the routes and their handlers as one web app.
 
 Python is the second target, and WSGI is the second web framework.
 
@@ -226,7 +226,13 @@ Python is the second target, and WSGI is the second web framework.
 - Decimal, money and time values are small classes in the runtime with the same integer rules as devon-core.
 - A Python binding names a function as `module:name`: `devon bind length builtins:len --target python`. It gives and takes only `Int`, `Bool`, `Text`, `Option` and `Result` (the `plain` template). The runtime checks the result of a bound function on every call. An `Option` is `None` or the value. For a result type `Result<T, Text>`, a raised error becomes `Err(text)`.
 
-Code: `crates/devon-cli/src/target.rs` (templates), `kit.rs` (test kit), `targets/python`.
+Go is the third target, with `net/http` as the web framework.
+
+- A Go file is built with `go build`, then run; `go run` would add a line to the error text. Decimals use `math/big` for 128-bit units.
+- `devon export app.go --target go` writes a web app; `go build -o app app.go && ./app 8080` serves it.
+- Go has no bindings yet (task 00045): Go cannot find a function by its name while it runs. An external node fails as it does without a binding.
+
+Code: `crates/devon-cli/src/target.rs` (templates), `kit.rs` (test kit), `targets/`.
 
 ### CLI
 
@@ -392,9 +398,10 @@ Do not start before the PoC is done.
 - [x] 00039 - AI context: one node with its signature, neighbours, examples and linked requirements, inside a token budget; also through drevo-mcp
 - [x] 00040 - Python target: decimal, money and time values, with the same results as the interpreter
 - [x] 00041 - Targets as data: a target is a folder with a runtime file and one code template for each kind of node; anyone can add or change a target without changing Devon; one shared test kit every target must pass
-- [ ] 00042 - Go target, made with 00041
+- [x] 00042 - Go target, made with 00041
 - [ ] 00043 - TypeScript target, made with 00041
 - [ ] 00044 - Unison target, made with 00041
+- [ ] 00045 - Go bindings: the generated file imports the package of a bound function and calls it; its types are checked when the file is built
 
 Rules for this stage:
 
