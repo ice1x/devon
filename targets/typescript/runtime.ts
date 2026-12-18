@@ -2,6 +2,7 @@
 // program below it. It has the same rules as devon-core. Int values are
 // bigint, so they are exact.
 import http from "node:http";
+// The modules of bound functions: {imports}
 
 type Value = any;
 
@@ -448,6 +449,47 @@ class Site {
 
   unbound(): Value {
     throw this.fail("an external node needs a binding to run");
+  }
+
+  // An external node bound to a JavaScript function. JavaScript does not
+  // know Devon types, so the values are changed and checked on every
+  // call, as in Python.
+  bound(fn: Value, result: Value): Fn {
+    const site = this;
+    const code = (e: Frame) => {
+      if (typeof fn !== "function") throw site.fail(`the bound value is not a function`);
+      let value: Value;
+      try {
+        value = fn(...e.args.map((arg) => site.toJs(arg)));
+      } catch (error) {
+        // A function that can fail has the type Result<T, Text>.
+        const message = error instanceof Error ? error.message : String(error);
+        if (result[0] === "Result" && result[2] === "Text") return new Opt("Err", message);
+        throw site.fail(`the bound function failed: ${message}`);
+      }
+      return site.fromJs(value, result);
+    };
+    return new Fn(this, code, null);
+  }
+
+  // An Int is a JavaScript number if it is exact as one; an Option is
+  // null or the value.
+  toJs(value: Value): Value {
+    if (value instanceof Opt) return value.tag === "None" ? null : this.toJs(value.value);
+    if (typeof value !== "bigint") return value;
+    if (abs(value) > BigInt(Number.MAX_SAFE_INTEGER)) throw this.fail(`${value} is too big for a JavaScript number`);
+    return Number(value);
+  }
+
+  fromJs(value: Value, ty: Value): Value {
+    if (ty[0] === "Result") return new Opt("Ok", this.fromJs(value, ty[1]));
+    if (ty[0] === "Option") return value == null ? new Opt("None") : new Opt("Some", this.fromJs(value, ty[1]));
+    if (ty === "Int" && Number.isSafeInteger(value)) return BigInt(value);
+    if (ty === "Int" && typeof value === "bigint" && fits(value)) return value;
+    if (ty === "Text" && typeof value === "string") return value;
+    if (ty === "Bool" && typeof value === "boolean") return value;
+    const shown = typeof value === "bigint" ? `${value}n` : (JSON.stringify(value) ?? String(value));
+    throw this.fail(`the bound function gave ${shown}, which is not a value of type ${ty}`);
   }
 }
 
