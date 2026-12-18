@@ -158,6 +158,9 @@ version = "0.0.0"
 [[package]]
 name = "devon-store"
 version = "0.0.0"
+dependencies = [
+ "devon-core",
+]
 
 [[package]]
 name = "equivalent"
