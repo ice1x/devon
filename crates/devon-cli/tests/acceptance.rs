@@ -524,6 +524,10 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
         &["bind", &parse, "builtins:int", "--target", "python"],
     );
     devon(&store, &["bind", &parse, "strconv:Atoi", "--target", "go"]);
+    devon(
+        &store,
+        &["bind", &parse, "BigInt", "--target", "typescript"],
+    );
     let parsed = node(&store, &with_inputs("Call", &[&parse, &text]));
     let sum = node(&store, &with_inputs("Add", &[&number, &number]));
     let double = node(
@@ -534,14 +538,8 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
     let zero = node(&store, &with_inputs("Fn", &[&text_to_int, &int(&store, 0)]));
     let open = node(&store, &with_inputs("Match", &[&parsed, &double, &zero]));
     let twice = node(&store, &with_inputs("Fn", &[&text_to_int, &open]));
-    assert_eq!(
-        same(&store, &["rust", "python", "go"], &[&twice, "21"]),
-        "42"
-    );
-    assert_eq!(
-        same(&store, &["rust", "python", "go"], &[&twice, "many"]),
-        "0"
-    );
+    assert_eq!(every(&store, &[&twice, "21"]), "42");
+    assert_eq!(every(&store, &[&twice, "many"]), "0");
 
     // An external node without a binding fails in both modes.
     let length = external("len", &text_to_int);
@@ -838,6 +836,47 @@ fn go_calls_a_bound_function_and_checks_what_it_gives() {
     // Go does not know Devon types: a wrong result is a clear error.
     let wrong = bound("wrong", r#""Int""#, "strings:ToLower");
     let text = fail(&store, &["run", "--target", "go", &wrong, "X"]);
+    let end = r#": the bound function gave "x", which is not a value of type Int"#;
+    assert!(text.ends_with(end), "{text}");
+}
+
+#[test]
+fn typescript_calls_a_bound_function_and_checks_what_it_gives() {
+    let store = store("ts-bindings");
+    let bound = |name: &str, param: &str, result: &str, function: &str| {
+        let signature =
+            format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
+        let signature = node(&store, &signature);
+        let lock = "00".repeat(32);
+        let json = format!(
+            r#"{{"kind": "External", "package": "node", "version": "24", "symbol": "{name}", "lock": "{lock}", "inputs": ["{signature}"]}}"#
+        );
+        let external = node(&store, &json);
+        devon(
+            &store,
+            &["bind", &external, function, "--target", "typescript"],
+        );
+        external
+    };
+    let ts = |args: &[&str]| devon(&store, &[&["run", "--target", "typescript"], args].concat());
+
+    let base = bound("base", "Text", r#""Text""#, "node:path:basename");
+    assert_eq!(ts(&[&base, "/a/b.txt"]), "b.txt\n");
+    let abs = bound("abs", "Int", r#""Int""#, "Math.abs");
+    assert_eq!(ts(&[&abs, "-5"]), "5\n");
+    let text = fail(
+        &store,
+        &["run", "--target", "typescript", &abs, "9007199254740993"],
+    );
+    assert!(
+        text.ends_with(": 9007199254740993 is too big for a JavaScript number"),
+        "{text}"
+    );
+    // `undefined` is None.
+    let nothing = bound("nothing", "Text", r#"{"option": "Text"}"#, "clearTimeout");
+    assert_eq!(ts(&[&nothing, "x"]), "None\n");
+    let wrong = bound("wrong", "Text", r#""Int""#, "node:path:basename");
+    let text = fail(&store, &["run", "--target", "typescript", &wrong, "x"]);
     let end = r#": the bound function gave "x", which is not a value of type Int"#;
     assert!(text.ends_with(end), "{text}");
 }

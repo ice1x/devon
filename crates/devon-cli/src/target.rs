@@ -9,7 +9,7 @@
 //! A bound function is `path:symbol`. The runtime may hold `{imports}`:
 //! the `import` template for each package of a bound function goes
 //! there, each on a new line, and `code bound` gets its short name as
-//! `{package}`.
+//! `{package}`. A function with no path gets the `global` template.
 
 use devon_core::{Hash, Kind, Lookup, Node, Route, Type};
 use devon_eval::compiled::{Keep, Step, plan};
@@ -239,7 +239,10 @@ impl Target {
                     let function = function.unwrap_or_default();
                     let (path, symbol) = function.rsplit_once(':').unwrap_or(("", &function));
                     let at = packages.iter().position(|known| known == path);
-                    let package = format!("b{}", at.unwrap_or(packages.len()));
+                    let package = match path {
+                        "" => self.get("global").unwrap_or_default().to_owned(),
+                        _ => format!("b{}", at.unwrap_or(packages.len())),
+                    };
                     if at.is_none() && !path.is_empty() {
                         let values = [("package", &*package), ("path", path)];
                         imports += "\n";
