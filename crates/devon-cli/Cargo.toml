@@ -19,3 +19,4 @@ devon-core = { version = "0.0.0", path = "../devon-core" }
 devon-eval = { version = "0.0.0", path = "../devon-eval" }
 devon-store = { version = "0.0.0", path = "../devon-store" }
 serde_json = "1.0.157"
+tiny_http = "0.12.0"

@@ -47,6 +47,8 @@ pub enum Problem {
     NoRule { got: Type },
     /// A binding points to a node that is not external.
     NotExternal,
+    /// A route gives another number of values than its handler takes.
+    Values { want: usize, got: usize },
 }
 
 /// The parameters that a node reads from functions around it:
@@ -83,6 +85,10 @@ impl fmt::Display for Problem {
             }
             Self::NotSignature => f.write_str("input 0 must be a signature node"),
             Self::NotValue => f.write_str("this node is not a value"),
+            Self::Values { want, got } => write!(
+                f,
+                "the route gives {got} values, but the handler takes {want}"
+            ),
             Self::NotExternal => {
                 f.write_str("input 0 must be an external node: only they have bindings")
             }
@@ -149,6 +155,33 @@ impl<'a> Checker<'a> {
                 _ => fail(Problem::NotExternal),
             },
             (Kind::Binding { .. }, inputs) => fail(Problem::Inputs {
+                want: 1,
+                got: inputs.len(),
+            }),
+            (Kind::Route(route), [handler]) => {
+                let signature = match self.check(*handler)? {
+                    Type::Fn(signature) => signature,
+                    got => return fail(Problem::NotFunction { got }),
+                };
+                let (want, got) = (signature.params.len(), route.values());
+                // A request is text, so only simple values can be read from it.
+                let hard =
+                    |ty: &&Type| matches!(ty, Type::Fn(_) | Type::Option(_) | Type::Result(..));
+                match signature.params.iter().find(hard) {
+                    _ if want != got => fail(Problem::Values { want, got }),
+                    Some(got) => fail(Problem::NoRule { got: got.clone() }),
+                    None if route.body && signature.params[want - 1] != Type::Text => {
+                        let got = signature.params[want - 1].clone();
+                        fail(Problem::Input {
+                            index: want - 1,
+                            want: Type::Text,
+                            got,
+                        })
+                    }
+                    None => Ok(()),
+                }
+            }
+            (Kind::Route(_), inputs) => fail(Problem::Inputs {
                 want: 1,
                 got: inputs.len(),
             }),
@@ -346,7 +379,7 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
             expect(inputs, &[Int, value.clone(), body]).and(Ok(value))
         }
         Kind::Signature(_) => expect(inputs, &[]).and(Err(Problem::NotValue)),
-        Kind::Binding { .. } => Err(Problem::NotValue),
+        Kind::Binding { .. } | Kind::Route(_) => Err(Problem::NotValue),
         Kind::Fn | Kind::External(_) => unreachable!("it has its own rule in the checker"),
     }
 }
@@ -791,6 +824,86 @@ mod tests {
         // A binding is not a value: nothing can read it or run it.
         assert_eq!(g.problem(bound), Problem::NotValue);
         assert_eq!(problem(g.add(Kind::Some, &[bound])), Problem::NotValue);
+    }
+
+    #[test]
+    fn a_route_must_fit_its_handler() {
+        use crate::Route;
+        use Type::Text;
+        let g = Graph::default();
+        let check_node =
+            |hash| Checker::new(&|h| Ok(g.0.borrow().get(&h).cloned())).check_node(hash);
+        let problem = |hash| match check_node(hash) {
+            Err(TypeError::Node { problem, .. }) => problem,
+            other => panic!("{other:?}"),
+        };
+        let route = |path: &str, query: &[&str], body: bool| {
+            let query = query.iter().map(|key| key.to_string()).collect();
+            Kind::Route(Box::new(Route {
+                method: "GET".into(),
+                path: path.into(),
+                query,
+                body,
+            }))
+        };
+        let handler = |params: &[Type]| g.function(params, Int, g.int(1));
+        let two = handler(&[Int, Text]);
+
+        for kind in [
+            route("/a/{}/b/{}", &[], false),
+            route("/a/{}", &["q"], false),
+            route("/a", &["q"], true),
+            route("/{}", &[], true),
+        ] {
+            assert_eq!(check_node(g.add(kind, &[two])), Ok(()));
+        }
+        assert_eq!(
+            check_node(g.add(route("/", &[], false), &[handler(&[])])),
+            Ok(())
+        );
+        assert_eq!(
+            problem(g.add(route("/a", &[], false), &[two])),
+            Problem::Values { want: 2, got: 0 }
+        );
+        assert_eq!(
+            problem(g.add(route("/{}/{}", &["q"], false), &[two])),
+            Problem::Values { want: 2, got: 3 }
+        );
+        // The body is text.
+        let wrong = Problem::Input {
+            index: 1,
+            want: Text,
+            got: Int,
+        };
+        assert_eq!(
+            problem(g.add(route("/{}", &[], true), &[handler(&[Int, Int])])),
+            wrong
+        );
+        let hard = handler(&[Type::option(Int)]);
+        assert_eq!(
+            problem(g.add(route("/{}", &[], false), &[hard])),
+            Problem::NoRule {
+                got: Type::option(Int)
+            }
+        );
+        assert_eq!(
+            problem(g.add(route("/", &[], false), &[g.int(1)])),
+            Problem::NotFunction { got: Int }
+        );
+        assert_eq!(
+            problem(g.add(route("/", &[], false), &[])),
+            Problem::Inputs { want: 1, got: 0 }
+        );
+        // A handler is a whole program.
+        let open = g.function(&[], Int, g.param(1, 0, Int));
+        assert_eq!(
+            problem(g.add(route("/", &[], false), &[open])),
+            Problem::Unbound { depth: 0, index: 0 }
+        );
+        assert_eq!(
+            g.problem(g.add(route("/", &[], false), &[handler(&[])])),
+            Problem::NotValue
+        );
     }
 
     #[test]

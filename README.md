@@ -120,6 +120,23 @@ devon bind length text.length
 devon run length "hello"
 ```
 
+### Web
+
+request -> route -> typed values -> pure handler -> response. The web server is a thin shell (`crates/devon-cli/src/web.rs`, on `tiny_http`); the logic is in the graph.
+
+- A route is a node: `Route` with a `method`, a `path` like `/orders/{}`, `query` keys and a `body` flag. Its input is the handler function. It is data, not a value.
+- The route table is the route nodes with a name `route/<METHOD> <path>`. `devon route` saves the node and sets the name. To change a route, run it again: the name moves.
+- The values go to the handler parameters in this order: each `{}` of the path, each query key, then the body (as `Text`). Each value is read by the type of its parameter, in the text forms of the business types.
+- A route is checked on save: the handler must be a function and take exactly these values, all of simple types.
+- Responses: a value is `200` with its text form. `Option`: nothing is `404`. `Result`: an error value is `400`. A value that cannot be read is `400`, no route is `404`, an error inside the program is `500`.
+
+```
+devon route GET "/max/{}/{}" max
+devon route GET "/tax/{}" with_tax --query rate
+devon serve --port 8080
+curl "localhost:8080/max/7/40"
+```
+
 ### Storage
 
 Three roles. Each is a Rust trait with an in-memory version (for tests) and a drevo version (on disk).
@@ -157,6 +174,8 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `replace <old> <new>` | Show which named functions would change (preview only) |
 | `reindex` | Build the graph index again from the node store |
 | `bind <external> <function> [--target T]` | Bind an external node to a real function |
+| `route <method> <path> <handler> [--query a,b] [--body]` | Send web requests to a handler |
+| `serve [--port N]` | Serve the routes over HTTP |
 
 A node in JSON. `inputs` are hashes or names. `show` prints the same form, with the `hash`.
 
@@ -284,7 +303,7 @@ Do not start before the PoC is done.
 - [x] 00031 - Business types: `Decimal`, `Money` (amount, currency, rounding), `Date` and `DateTime` (time zone always given), `Duration`, `Option<T>`, `Result<T, E>`, `Text` (UTF-8)
 - [x] 00032 - External nodes: one node per library thing we use (for example `HttpRequest`); no body; hash = signature + package name + version + lock file hash
 - [x] 00033 - Bindings: data that connects an external node to a real function in a target language; one generic binding runtime per language
-- [ ] 00034 - Web flow with one framework: request -> typed input -> pure handler node -> response; route table in the graph
+- [x] 00034 - Web flow with one framework: request -> typed input -> pure handler node -> response; route table in the graph
 - [ ] 00035 - Compiled mode: generate Rust from the graph; cache compiled nodes by hash; same results as the interpreter
 - [ ] 00036 - Second target language and second framework
 - [ ] 00037 - Records on rhizodat: names with history, examples, review status
