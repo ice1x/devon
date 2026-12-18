@@ -2,8 +2,11 @@
 //!
 //! A Devon node is a drevo node with the label `Node`. Its `hash` and
 //! its canonical `bytes` are hex text, because drevo has no byte type.
+//! The graph index is `READS` edges from a node to its inputs. The
+//! property `at` is the place of the input. A node with no `bytes` is
+//! known to the index only.
 
-use crate::{NodeStore, Result};
+use crate::{GraphIndex, NodeStore, Result};
 use devon_core::{Hash, Node};
 use drevo::cypher::{executor::Value, parser::parse};
 use drevo::native_service::NativeService;
@@ -73,7 +76,7 @@ impl NodeStore for Drevo {
 
     fn node(&self, hash: Hash) -> Result<Option<Node>> {
         let rows = self.run(
-            "MATCH (n:Node {hash: $hash}) RETURN n.bytes",
+            "MATCH (n:Node {hash: $hash}) WHERE n.bytes IS NOT NULL RETURN n.bytes",
             [("hash", text(hash))],
         )?;
         let Some(row) = rows.first() else {
@@ -83,17 +86,63 @@ impl NodeStore for Drevo {
     }
 
     fn hashes(&self) -> Result<Vec<Hash>> {
-        let rows = self.run("MATCH (n:Node) RETURN n.hash ORDER BY n.hash", [])?;
+        let rows = self.run(
+            "MATCH (n:Node) WHERE n.bytes IS NOT NULL RETURN n.hash ORDER BY n.hash",
+            [],
+        )?;
         rows.iter()
             .map(|row| Ok(column(row, 0)?.parse()?))
             .collect()
     }
 }
 
+impl Drevo {
+    /// Run a query that gives one hash in each row.
+    fn hashes_of(&self, query: &str, hash: Hash) -> Result<Vec<Hash>> {
+        let rows = self.run(query, [("hash", text(hash))])?;
+        rows.iter()
+            .map(|row| Ok(column(row, 0)?.parse()?))
+            .collect()
+    }
+}
+
+impl GraphIndex for Drevo {
+    fn add(&mut self, hash: Hash, inputs: &[Hash]) -> Result<()> {
+        for (at, input) in inputs.iter().enumerate() {
+            let params = [
+                ("from", text(hash)),
+                ("to", text(input)),
+                ("at", Value::Integer(at as i64)),
+            ];
+            self.run(
+                "MERGE (a:Node {hash: $from}) MERGE (b:Node {hash: $to}) \
+                 MERGE (a)-[:READS {at: $at}]->(b)",
+                params,
+            )?;
+        }
+        Ok(())
+    }
+
+    fn inputs(&self, hash: Hash) -> Result<Vec<Hash>> {
+        let query = "MATCH (:Node {hash: $hash})-[r:READS]->(b) RETURN b.hash ORDER BY r.at";
+        self.hashes_of(query, hash)
+    }
+
+    fn dependents(&self, hash: Hash) -> Result<Vec<Hash>> {
+        let query =
+            "MATCH (a)-[:READS]->(:Node {hash: $hash}) RETURN DISTINCT a.hash ORDER BY a.hash";
+        self.hashes_of(query, hash)
+    }
+
+    fn clear(&mut self) -> Result<()> {
+        self.run("MATCH ()-[r:READS]->() DELETE r", []).map(drop)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::contract;
+    use crate::{contract, save};
     use devon_core::Kind;
     use std::path::PathBuf;
 
@@ -107,6 +156,41 @@ mod tests {
     #[test]
     fn drevo_is_a_node_store() {
         contract::node_store(Drevo::open(folder("node-store").join("db")).unwrap());
+    }
+
+    #[test]
+    fn drevo_is_a_graph_index() {
+        contract::graph_index(Drevo::open(folder("graph-index").join("db")).unwrap());
+    }
+
+    #[test]
+    fn a_saved_program_is_a_graph_in_drevo() {
+        let mut store = Drevo::open(folder("saved").join("db")).unwrap();
+        let mut add = |kind, inputs: &[Hash]| save(&mut store, &Node::new(kind, inputs)).unwrap();
+        let (two, three) = (add(Kind::Int(2), &[]), add(Kind::Int(3), &[]));
+        let sum = add(Kind::Add, &[two, three]);
+        let product = add(Kind::Mul, &[sum, two]);
+
+        assert_eq!(store.inputs(product).unwrap(), [sum, two]);
+        let mut both = [sum, product];
+        both.sort();
+        assert_eq!(store.dependents(two).unwrap(), both);
+        assert_eq!(store.hashes().unwrap().len(), 4);
+
+        // The index can be thrown away; the nodes stay.
+        store.clear().unwrap();
+        assert_eq!(store.dependents(two).unwrap(), []);
+        assert_eq!(store.hashes().unwrap().len(), 4);
+        assert!(store.node(product).unwrap().is_some());
+    }
+
+    #[test]
+    fn a_hash_only_the_index_knows_is_not_a_stored_node() {
+        let mut store = Drevo::open(folder("index-only").join("db")).unwrap();
+        let [a, b] = [1, 2].map(|n| Hash([n; 32]));
+        store.add(a, &[b]).unwrap();
+        assert_eq!(store.node(a).unwrap(), None);
+        assert_eq!(store.hashes().unwrap(), []);
     }
 
     #[test]
