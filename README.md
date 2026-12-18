@@ -90,6 +90,18 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `replace <old> <new>` | Show which named functions would change (preview only) |
 | `reindex` | Build the graph index again from the node store |
 
+A node in JSON. `inputs` are hashes or names. `show` prints the same form, with the `hash`.
+
+```json
+{"kind": "Int", "value": 5}
+{"kind": "Add", "inputs": ["<hash>", "<hash>"]}
+{"kind": "Param", "depth": 0, "index": 1, "type": "Int"}
+{"kind": "Signature", "params": ["Int", "Int"], "result": "Bool"}
+{"kind": "Fn", "inputs": ["<signature>", "<body>"]}
+```
+
+A type is `"Int"`, `"Bool"`, or a function type: `{"params": [...], "result": ...}`. The store is in `.devon/db`; `--store <path>` changes it.
+
 ## Tasks: PoC
 
 The PoC answers one question: can we store, edit and run a small program as a content-addressed graph, with drevo as its graph index? It does not need to be fast or complete.
@@ -132,7 +144,7 @@ drevo
 
 CLI
 
-- [ ] 00022 - `add-node`, `show`
+- [x] 00022 - `add-node`, `show`
 - [ ] 00023 - `name` with `--params`
 - [ ] 00024 - `deps`, `dependents`
 - [ ] 00025 - `check`, `run`
