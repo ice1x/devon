@@ -49,6 +49,21 @@ pub enum Kind {
     Err(Type),
     /// Open an `Option` or a `Result`: one branch for each case.
     Match,
+    /// A thing from a library, like an HTTP call. Input: its signature
+    /// node. It has no body: a binding outside the graph does the work.
+    External(Box<External>),
+}
+
+/// Which library thing an external node stands for. All of it is part
+/// of the hash, so a new library version is a new node.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct External {
+    pub package: String,
+    pub version: String,
+    /// The name of the thing inside the package.
+    pub symbol: String,
+    /// The hash of the lock file that fixes every package under it.
+    pub lock: [u8; 32],
 }
 
 /// A node: its kind and the nodes it reads from. Never changes.
@@ -85,6 +100,7 @@ impl Kind {
             Self::Ok(_) => "Ok",
             Self::Err(_) => "Err",
             Self::Match => "Match",
+            Self::External(_) => "External",
         }
     }
 }

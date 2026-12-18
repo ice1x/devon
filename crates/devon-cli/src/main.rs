@@ -77,11 +77,12 @@ fn stored(store: &impl NodeStore, hash: Hash) -> Result<Node> {
 
 /// How many parameters a node has: `None` if it is not a function.
 fn param_count(store: &impl NodeStore, node: &Node) -> Result<Option<usize>> {
-    let [signature, _] = node.inputs[..] else {
+    // A function and an external node start with their signature.
+    let (Kind::Fn | Kind::External(_), Some(signature)) = (&node.kind, node.inputs.first()) else {
         return Ok(None);
     };
-    Ok(match (&node.kind, stored(store, signature)?.kind) {
-        (Kind::Fn, Kind::Signature(signature)) => Some(signature.params.len()),
+    Ok(match stored(store, *signature)?.kind {
+        Kind::Signature(signature) => Some(signature.params.len()),
         _ => None,
     })
 }
@@ -98,6 +99,12 @@ fn line(store: &(impl NodeStore + NameStore), known: &Hashes, hash: Hash) -> Res
         Kind::DateTime(moment) => line += &format!(" {moment}"),
         Kind::Duration(duration) => line += &format!(" {duration}"),
         Kind::Money(currency) => line += &format!(" {currency}"),
+        Kind::External(external) => {
+            line += &format!(
+                " {} {} {}",
+                external.package, external.version, external.symbol
+            );
+        }
         Kind::Round { places, mode } => line += &format!(" {places} {mode}"),
         Kind::None(ty) | Kind::Ok(ty) | Kind::Err(ty) => line += &format!(" {ty}"),
         Kind::Param { depth, index, ty } => line += &format!(" {depth}.{index}: {ty}"),
@@ -967,6 +974,61 @@ mod tests {
             assert_eq!(error(&mut store, &["add-node", json]), want, "{json}");
         }
         assert_eq!(store.hashes().unwrap(), []);
+    }
+
+    #[test]
+    fn an_external_node_is_saved_shown_and_checked() {
+        let mut store = Memory::default();
+        let mut add = |json: &str| devon(&mut store, &["add-node", json]).unwrap();
+        let signature = add(
+            r#"{"kind": "Signature", "params": ["Text"], "result": {"ok": "Text", "error": "Text"}}"#,
+        );
+        let lock = "ab".repeat(32);
+        let external = |version: &str| {
+            format!(
+                r#"{{"kind": "External", "package": "requests", "version": "{version}", "symbol": "get", "lock": "{lock}", "inputs": ["{signature}"]}}"#
+            )
+        };
+        let get = add(&external("2.32.3"));
+        assert_ne!(add(&external("2.32.4")), get, "a new version is a new node");
+        let url = add(r#"{"kind": "Text", "value": "https://example.com"}"#);
+        let call = add(&format!(
+            r#"{{"kind": "Call", "inputs": ["{get}", "{url}"]}}"#
+        ));
+        devon(&mut store, &["name", "http_get", &get, "--params", "url"]).unwrap();
+
+        let shown = devon(&mut store, &["show", "http_get"]).unwrap();
+        assert!(shown.contains(&format!(r#""lock":"{lock}""#)), "{shown}");
+        assert_eq!(devon(&mut store, &["add-node", &shown]).unwrap(), get);
+        assert_eq!(
+            devon(&mut store, &["check", &call]).unwrap(),
+            "Result<Text, Text>"
+        );
+        let line = devon(&mut store, &["deps", "http_get", "--depth", "0"]).unwrap();
+        assert_eq!(
+            line,
+            format!("{get} External requests 2.32.3 get = http_get(url)")
+        );
+        let text = error(&mut store, &["run", &call]);
+        assert!(
+            text.ends_with(": an external node needs a binding to run"),
+            "{text}"
+        );
+
+        let bad = external("1").replace(&lock, "abc");
+        let text = error(&mut store, &["add-node", &bad]);
+        assert_eq!(
+            text,
+            r#""lock" is the hash of the lock file: 64 hex characters"#
+        );
+        let text = error(
+            &mut store,
+            &["add-node", &external("1").replace(&signature, &url)],
+        );
+        assert!(
+            text.ends_with(": input 0 must be a signature node"),
+            "{text}"
+        );
     }
 
     #[test]

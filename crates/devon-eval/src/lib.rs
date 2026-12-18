@@ -120,6 +120,8 @@ pub enum Fault {
     Overflow,
     /// Two amounts of money have different currencies.
     Currency,
+    /// An external node cannot run here: it needs a binding.
+    External,
     /// The node does not type-check, so it cannot run.
     Unchecked,
 }
@@ -143,6 +145,7 @@ impl fmt::Display for Fault {
         f.write_str(match self {
             Self::Overflow => "the result does not fit in its type",
             Self::Currency => "the two amounts have different currencies",
+            Self::External => "an external node needs a binding to run",
             Self::Unchecked => "the node does not type-check",
         })
     }
@@ -370,6 +373,7 @@ impl<'a> Interpreter<'a> {
                 })
             }
             Kind::Signature(_) => Err(fail(Fault::Unchecked)),
+            Kind::External(_) => Err(fail(Fault::External)),
         }
     }
 
@@ -977,6 +981,31 @@ mod tests {
         );
         let option = Value::Option(None);
         assert!(run(&g, with_tax, &[money("1"), option]).is_err());
+    }
+
+    #[test]
+    fn an_external_node_does_not_run_without_a_binding() {
+        use devon_core::External;
+        let mut g = Graph::default();
+        let signature = Signature {
+            params: vec![Type::Int],
+            result: Type::Int,
+        };
+        let signature = g.add(Kind::Signature(signature), &[]);
+        let (package, version, symbol) = ("math".into(), "1.0".into(), "abs".into());
+        let external = External {
+            package,
+            version,
+            symbol,
+            lock: [0; 32],
+        };
+        let hash = g.add(Kind::External(Box::new(external)), &[signature]);
+        let five = g.int(5);
+        let call = g.add(Kind::Call, &[hash, five]);
+        let (kind, fault) = ("External", Fault::External);
+        assert_eq!(g.eval(call), Err(EvalError::Node { hash, kind, fault }));
+        let text = format!("External {hash:?}: an external node needs a binding to run");
+        assert_eq!(g.eval(call).unwrap_err().to_string(), text);
     }
 
     #[test]
