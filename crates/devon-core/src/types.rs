@@ -9,6 +9,20 @@ pub enum Type {
     Int,
     Bool,
     Fn(Box<Signature>),
+    /// UTF-8 text.
+    Text,
+    /// An exact decimal number.
+    Decimal,
+    /// A decimal amount with a currency.
+    Money,
+    Date,
+    /// A moment with its offset from UTC.
+    DateTime,
+    Duration,
+    /// A value that may be missing.
+    Option(Box<Type>),
+    /// A good value, or an error value.
+    Result(Box<Type>, Box<Type>),
 }
 
 /// The contract of a function: parameter types and a result type.
@@ -20,6 +34,14 @@ pub struct Signature {
 }
 
 impl Type {
+    pub fn option(value: Type) -> Self {
+        Self::Option(Box::new(value))
+    }
+
+    pub fn result(ok: Type, error: Type) -> Self {
+        Self::Result(Box::new(ok), Box::new(error))
+    }
+
     pub fn function(params: impl Into<Vec<Type>>, result: Type) -> Self {
         Self::Fn(Box::new(Signature {
             params: params.into(),
@@ -31,9 +53,11 @@ impl Type {
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
         match self {
-            Self::Int => f.write_str("Int"),
-            Self::Bool => f.write_str("Bool"),
             Self::Fn(signature) => signature.fmt(f),
+            Self::Option(value) => write!(f, "Option<{value}>"),
+            Self::Result(ok, error) => write!(f, "Result<{ok}, {error}>"),
+            // The other types are printed by their names.
+            simple => fmt::Debug::fmt(simple, f),
         }
     }
 }
@@ -66,6 +90,20 @@ mod tests {
         assert_eq!(
             Type::function([body], Bool).to_string(),
             "Fn(Fn(Int, Int) -> Int) -> Bool"
+        );
+    }
+
+    #[test]
+    fn business_types_are_printed_by_name() {
+        let simple = [Text, Decimal, Money, Date, DateTime, Duration];
+        let names = ["Text", "Decimal", "Money", "Date", "DateTime", "Duration"];
+        assert_eq!(simple.map(|ty| ty.to_string()), names);
+        assert_eq!(Type::option(Money).to_string(), "Option<Money>");
+        let result = Type::result(Type::option(Int), Text);
+        assert_eq!(result.to_string(), "Result<Option<Int>, Text>");
+        assert_eq!(
+            Type::function([result], Date).to_string(),
+            "Fn(Result<Option<Int>, Text>) -> Date"
         );
     }
 

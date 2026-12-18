@@ -1,6 +1,6 @@
 //! A node of the program graph.
 
-use crate::{Hash, Signature, Type};
+use crate::{Currency, Date, DateTime, Decimal, Duration, Hash, Rounding, Signature, Type};
 
 /// What a node does. A kind carries its own data, so data never
 /// mismatches the kind.
@@ -25,6 +25,30 @@ pub enum Kind {
         index: u32,
         ty: Type,
     },
+    Text(String),
+    Decimal(Decimal),
+    Date(Date),
+    DateTime(DateTime),
+    Duration(Duration),
+    /// Money from a decimal amount, in this currency.
+    Money(Currency),
+    /// Keep `places` digits of the fraction of a decimal or of money.
+    Round {
+        places: u8,
+        mode: Rounding,
+    },
+    /// Are two values of one type the same?
+    Equal,
+    /// An `Option` with a value.
+    Some,
+    /// An `Option` with no value of this type.
+    None(Type),
+    /// A good `Result`. It holds the type of the error it could be.
+    Ok(Type),
+    /// An error `Result`. It holds the type of the good value it could be.
+    Err(Type),
+    /// Open an `Option` or a `Result`: one branch for each case.
+    Match,
 }
 
 /// A node: its kind and the nodes it reads from. Never changes.
@@ -48,6 +72,19 @@ impl Kind {
             Self::Signature(_) => "Signature",
             Self::Fn => "Fn",
             Self::Param { .. } => "Param",
+            Self::Text(_) => "Text",
+            Self::Decimal(_) => "Decimal",
+            Self::Date(_) => "Date",
+            Self::DateTime(_) => "DateTime",
+            Self::Duration(_) => "Duration",
+            Self::Money(_) => "Money",
+            Self::Round { .. } => "Round",
+            Self::Equal => "Equal",
+            Self::Some => "Some",
+            Self::None(_) => "None",
+            Self::Ok(_) => "Ok",
+            Self::Err(_) => "Err",
+            Self::Match => "Match",
         }
     }
 }

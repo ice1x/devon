@@ -32,7 +32,7 @@ enum Command {
     Run {
         node: String,
         /// Arguments of the function: whole numbers, `true` or `false`
-        #[arg(allow_negative_numbers = true)]
+        #[arg(allow_hyphen_values = true)]
         args: Vec<String>,
     },
     /// Print a node and what it depends on
@@ -92,6 +92,14 @@ fn line(store: &(impl NodeStore + NameStore), known: &Hashes, hash: Hash) -> Res
     let mut line = format!("{} {}", known.short(hash), node.kind.name());
     match node.kind {
         Kind::Int(value) => line += &format!(" {value}"),
+        Kind::Text(text) => line += &format!(" {text:?}"),
+        Kind::Decimal(decimal) => line += &format!(" {decimal}"),
+        Kind::Date(date) => line += &format!(" {date}"),
+        Kind::DateTime(moment) => line += &format!(" {moment}"),
+        Kind::Duration(duration) => line += &format!(" {duration}"),
+        Kind::Money(currency) => line += &format!(" {currency}"),
+        Kind::Round { places, mode } => line += &format!(" {places} {mode}"),
+        Kind::None(ty) | Kind::Ok(ty) | Kind::Err(ty) => line += &format!(" {ty}"),
         Kind::Param { depth, index, ty } => line += &format!(" {depth}.{index}: {ty}"),
         Kind::Signature(signature) => line += &format!(" {}", Type::Fn(Box::new(signature))),
         _ => {}
@@ -127,6 +135,27 @@ fn deps<S: NodeStore + GraphIndex + NameStore>(
     Ok(())
 }
 
+/// Read one argument of a program as a value of this type.
+fn argument(ty: &Type, text: &str) -> Result<Value> {
+    let value = match ty {
+        Type::Int => text.parse().ok().map(Value::Int),
+        Type::Bool => text.parse().ok().map(Value::Bool),
+        Type::Text => Some(Value::Text(text.into())),
+        Type::Decimal => text.parse().ok().map(Value::Decimal),
+        Type::Date => text.parse().ok().map(Value::Date),
+        Type::DateTime => text.parse().ok().map(Value::DateTime),
+        Type::Duration => text.parse().ok().map(Value::Duration),
+        // Money is an amount and a currency: "12.50 USD".
+        Type::Money => text.split_once(' ').and_then(|(amount, currency)| {
+            Some(Value::Money(amount.parse().ok()?, currency.parse().ok()?))
+        }),
+        Type::Fn(_) | Type::Option(_) | Type::Result(..) => {
+            return Err(format!("a value of type {ty} cannot be an argument here").into());
+        }
+    };
+    Ok(value.ok_or_else(|| format!("argument \"{text}\" is not a value of type {ty}"))?)
+}
+
 /// Run one command and give the text to print.
 fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -> Result<String> {
     let mut known = Hashes(store.hashes()?);
@@ -147,14 +176,23 @@ fn run<S: NodeStore + GraphIndex + NameStore>(store: &mut S, command: Command) -
         }
         Command::Run { node, args } => {
             let hash = resolve(store, &known, &node)?;
-            let arg = |text: &String| match text.parse() {
-                Ok(flag) => Ok(Value::Bool(flag)),
-                Err(_) => Ok(Value::Int(text.parse().map_err(|_| {
-                    format!("argument \"{text}\" is not a whole number, true or false")
-                })?)),
-            };
-            let args = args.iter().map(arg).collect::<Result<_>>()?;
             let get = |hash| store.node(hash);
+            // The signature says how to read each argument.
+            let program = Checker::new(&get).check(hash)?;
+            let params = match &program {
+                Type::Fn(signature) => &signature.params[..],
+                _ => &[],
+            };
+            if params.len() != args.len() {
+                return Err(
+                    format!("the arguments do not match the program type {program}").into(),
+                );
+            }
+            let args = params
+                .iter()
+                .zip(&args)
+                .map(|(ty, text)| argument(ty, text));
+            let args = args.collect::<Result<_>>()?;
             Ok(Interpreter::new(&get).run_program(hash, args)?.to_string())
         }
         Command::Deps { node, depth } => {
@@ -348,8 +386,8 @@ mod tests {
                 r#""inputs" is a list"#,
             ),
             (
-                r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Text"}"#,
-                r#""Text" is not a type"#,
+                r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Word"}"#,
+                r#""Word" is not a type"#,
             ),
             (
                 r#"{"kind": "Param", "depth": -1, "index": 0, "type": "Int"}"#,
@@ -616,9 +654,10 @@ mod tests {
         let (function, _) = max(&mut store);
         let wrong = "the arguments do not match the program type Fn(Int, Int) -> Int";
         assert_eq!(error(&mut store, &["run", &function, "2"]), wrong);
-        assert_eq!(error(&mut store, &["run", &function, "2", "true"]), wrong);
+        let text = error(&mut store, &["run", &function, "2", "true"]);
+        assert_eq!(text, r#"argument "true" is not a value of type Int"#);
         let text = error(&mut store, &["run", &function, "2", "x"]);
-        assert_eq!(text, r#"argument "x" is not a whole number, true or false"#);
+        assert_eq!(text, r#"argument "x" is not a value of type Int"#);
 
         let big = format!(r#"{{"kind": "Int", "value": {}}}"#, i64::MAX);
         let big = devon(&mut store, &["add-node", &big]).unwrap();
@@ -627,7 +666,7 @@ mod tests {
         let text = error(&mut store, &["run", &sum]);
         assert_eq!(
             text,
-            format!("Add #{}: the result does not fit in 64 bits", &sum[..8])
+            format!("Add #{}: the result does not fit in its type", &sum[..8])
         );
     }
 
@@ -738,6 +777,196 @@ mod tests {
         assert_ne!(ask(&mut store), before);
         assert_eq!(devon(&mut store, &["reindex"]).unwrap(), "4 nodes");
         assert_eq!(ask(&mut store), before);
+    }
+
+    /// Save `with_tax(price, rate) = round(price * rate)` to cents and name it.
+    fn with_tax(store: &mut Memory) {
+        let mut add = |json: &str| devon(store, &["add-node", json]).unwrap();
+        let price = add(r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Money"}"#);
+        let rate = add(r#"{"kind": "Param", "depth": 0, "index": 1, "type": "Decimal"}"#);
+        let product = add(&format!(
+            r#"{{"kind": "Mul", "inputs": ["{price}", "{rate}"]}}"#
+        ));
+        let round = r#""kind": "Round", "places": 2, "mode": "half_even""#;
+        let body = add(&format!(r#"{{{round}, "inputs": ["{product}"]}}"#));
+        let signature =
+            r#"{"kind": "Signature", "params": ["Money", "Decimal"], "result": "Money"}"#;
+        let function = format!(
+            r#"{{"kind": "Fn", "inputs": ["{}", "{body}"]}}"#,
+            add(signature)
+        );
+        let function = add(&function);
+        devon(
+            store,
+            &["name", "with_tax", &function, "--params", "price,rate"],
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn business_values_are_arguments_and_results() {
+        let mut store = Memory::default();
+        with_tax(&mut store);
+        assert_eq!(
+            devon(&mut store, &["check", "with_tax"]).unwrap(),
+            "Fn(Money, Decimal) -> Money"
+        );
+        assert_eq!(
+            devon(&mut store, &["run", "with_tax", "10.99 EUR", "1.2"]).unwrap(),
+            "13.19 EUR"
+        );
+        assert_eq!(
+            devon(&mut store, &["run", "with_tax", "-0.125 USD", "1"]).unwrap(),
+            "-0.12 USD"
+        );
+        for (args, text) in [
+            (
+                ["10.99", "1.2"],
+                r#"argument "10.99" is not a value of type Money"#,
+            ),
+            (
+                ["10.99 eur", "1.2"],
+                r#"argument "10.99 eur" is not a value of type Money"#,
+            ),
+            (
+                ["10.99 EUR", "1,2"],
+                r#"argument "1,2" is not a value of type Decimal"#,
+            ),
+        ] {
+            assert_eq!(
+                error(&mut store, &["run", "with_tax", args[0], args[1]]),
+                text
+            );
+        }
+        let lines = devon(&mut store, &["deps", "with_tax", "--depth", "3"]).unwrap();
+        assert!(lines.contains(" Round 2 half_even\n"), "{lines}");
+        assert!(lines.contains(" Param 0.0: Money\n"), "{lines}");
+    }
+
+    #[test]
+    fn every_business_kind_goes_to_json_and_back() {
+        let mut store = Memory::default();
+        let mut add = |json: &str| devon(&mut store, &["add-node", json]).unwrap();
+        let text = add(r#"{"kind": "Text", "value": "hi \"you\""}"#);
+        let amount = add(r#"{"kind": "Decimal", "value": "12.50"}"#);
+        let day = add(r#"{"kind": "Date", "value": "2026-12-18"}"#);
+        let moment = add(
+            r#"{"kind": "DateTime", "value": "2026-12-18T09:30:00.5+03:00"}"#
+                .replace(".5", ".500")
+                .as_str(),
+        );
+        let hour = add(r#"{"kind": "Duration", "value": "3600s"}"#);
+        let money = add(&format!(
+            r#"{{"kind": "Money", "currency": "USD", "inputs": ["{amount}"]}}"#
+        ));
+        let round = add(&format!(
+            r#"{{"kind": "Round", "places": 0, "mode": "down", "inputs": ["{money}"]}}"#
+        ));
+        let later = add(&format!(
+            r#"{{"kind": "Add", "inputs": ["{moment}", "{hour}"]}}"#
+        ));
+        let equal = add(&format!(
+            r#"{{"kind": "Equal", "inputs": ["{day}", "{day}"]}}"#
+        ));
+        let some = add(&format!(r#"{{"kind": "Some", "inputs": ["{text}"]}}"#));
+        let none = add(r#"{"kind": "None", "type": {"option": "Date"}}"#);
+        let ok = add(&format!(
+            r#"{{"kind": "Ok", "error": "Text", "inputs": ["{round}"]}}"#
+        ));
+        let err = add(&format!(
+            r#"{{"kind": "Err", "ok": {{"ok": "Money", "error": "Int"}}, "inputs": ["{text}"]}}"#
+        ));
+        let param = add(r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Text"}"#);
+        let signature = add(r#"{"kind": "Signature", "params": ["Text"], "result": "Text"}"#);
+        let same = add(&format!(
+            r#"{{"kind": "Fn", "inputs": ["{signature}", "{param}"]}}"#
+        ));
+        let open = add(&format!(
+            r#"{{"kind": "Match", "inputs": ["{some}", "{same}", "{text}"]}}"#
+        ));
+
+        let all = [
+            &text, &amount, &day, &moment, &hour, &money, &round, &later, &equal, &some, &none,
+            &ok, &err, &open,
+        ];
+        for hash in all {
+            let shown = devon(&mut store, &["show", hash]).unwrap();
+            assert_eq!(
+                &devon(&mut store, &["add-node", &shown]).unwrap(),
+                hash,
+                "{shown}"
+            );
+        }
+        let results = [
+            (&text, "hi \"you\"", "Text"),
+            (&amount, "12.5", "Decimal"),
+            (&money, "12.5 USD", "Money"),
+            (&round, "12 USD", "Money"),
+            (&later, "2026-12-18T10:30:00.500+03:00", "DateTime"),
+            (&equal, "true", "Bool"),
+            (&some, "Some(hi \"you\")", "Option<Text>"),
+            (&none, "None", "Option<Option<Date>>"),
+            (&ok, "Ok(12 USD)", "Result<Money, Text>"),
+            (&err, "Err(hi \"you\")", "Result<Result<Money, Int>, Text>"),
+            (&open, "hi \"you\"", "Text"),
+        ];
+        for (hash, result, ty) in results {
+            assert_eq!(devon(&mut store, &["run", hash]).unwrap(), result);
+            assert_eq!(devon(&mut store, &["check", hash]).unwrap(), ty);
+        }
+        let line = devon(&mut store, &["deps", &text, "--depth", "0"]).unwrap();
+        assert_eq!(line, format!(r#"{text} Text "hi \"you\"""#));
+    }
+
+    #[test]
+    fn bad_business_data_is_rejected_with_a_clear_error() {
+        let mut store = Memory::default();
+        let cases = [
+            (
+                r#"{"kind": "Decimal", "value": 12.5}"#,
+                r#"Decimal needs a text "value""#,
+            ),
+            (
+                r#"{"kind": "Decimal", "value": "12,5"}"#,
+                "a decimal is digits with a point inside, like -12.50",
+            ),
+            (
+                r#"{"kind": "Date", "value": "2026-02-30"}"#,
+                "a date is a real day like 2026-12-18",
+            ),
+            (
+                r#"{"kind": "DateTime", "value": "2026-12-18T09:30:00"}"#,
+                "a moment is like 2026-12-18T09:30:00+03:00, always with an offset",
+            ),
+            (
+                r#"{"kind": "Duration", "value": "1h"}"#,
+                "a duration is seconds like 90s or 0.25s, to the millisecond",
+            ),
+            (
+                r#"{"kind": "Money", "currency": "usd"}"#,
+                "a currency is three capital letters, like USD",
+            ),
+            (
+                r#"{"kind": "Round", "places": 2, "mode": "up"}"#,
+                "rounding is half_even, half_up or down",
+            ),
+            (
+                r#"{"kind": "Round", "places": 300, "mode": "down"}"#,
+                r#"Round needs "places" from 0 to 255"#,
+            ),
+            (
+                r#"{"kind": "None", "type": "Number"}"#,
+                r#""Number" is not a type"#,
+            ),
+            (
+                r#"{"kind": "None", "type": {"option": 5}}"#,
+                "5 is not a type",
+            ),
+        ];
+        for (json, want) in cases {
+            assert_eq!(error(&mut store, &["add-node", json]), want, "{json}");
+        }
+        assert_eq!(store.hashes().unwrap(), []);
     }
 
     #[test]
