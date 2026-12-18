@@ -1,0 +1,530 @@
+-- The Devon runtime for Unison. Devon puts the code of a program below it.
+-- It needs only the builtins of ucm (`builtins.mergeio`), not the base
+-- library. It has the same rules as devon-core.
+
+ability Fail where
+  fail : Text ->{Fail} a
+
+-- A type: its name and the types inside it.
+type Ty = Ty Text [Ty]
+
+-- The number units / 10^scale, with no zeros at the end of the fraction.
+type Dec = Dec Integer Nat
+
+type V
+  = I Int
+  | B Boolean
+  | T Text
+  | D Dec
+  | M Dec Text
+  | Dy Int
+  | Tm Int Int
+  | Du Int
+  | No
+  | Op Text V
+  | F Text (Optional Frame ->{Fail} V) (Optional Frame)
+  | R Nat Text
+  | P Nat Nat
+
+type Frame = Frame [V] (Optional Frame)
+
+-- A program of the test kit, the types of its parameters, its arguments.
+type Case = Case [Ty] (Optional Frame ->{Fail} V) [Text]
+
+day : Int
+day = +86400000
+
+big : Int -> Integer
+big = Integer.fromInt
+
+limit : Nat -> Integer
+limit bits = Integer.shiftLeft (big +1) bits
+
+fits : Nat -> Integer -> Boolean
+fits bits x = Integer.gteq x (Integer.neg (limit bits)) && Integer.lt x (limit bits)
+
+int : Text -> Int
+int show = Integer.toInt (Integer.unsafeFromText show)
+
+ten : Nat -> Integer
+ten n = Integer.pow (big +10) (big (Nat.toInt n))
+
+-- Division toward zero, as in Rust.
+quotient : Integer -> Integer -> Integer
+quotient a b =
+  q = Integer.div (Integer.abs a) (Integer.abs b)
+  if (Integer.signum a Int.* Integer.signum b) < +0 then Integer.neg q else q
+
+-- An Int result, or a fault if it does not fit.
+checked : Integer -> Optional Int
+checked x = if fits 63 x then Some (Integer.toInt x) else None
+
+normal : Integer -> Nat -> Dec
+normal units scale =
+  if (scale > 0) && Integer.eq (Integer.mod units (big +10)) (big +0)
+  then normal (quotient units (big +10)) (Nat.drop scale 1)
+  else Dec units scale
+
+decimal : Integer -> Nat -> Optional Dec
+decimal units scale =
+  match normal units scale with
+    Dec u s -> if fits 127 units && (s <= 38) then Some (Dec u s) else None
+
+raised : Dec -> Nat -> Optional Integer
+raised d scale =
+  match d with
+    Dec units s ->
+      if (scale < s) || (Nat.drop scale s > 38) then None
+      else
+        u = Integer.mul units (ten (Nat.drop scale s))
+        if fits 127 u then Some u else None
+
+decAdd : Dec -> Dec -> Optional Dec
+decAdd a b =
+  match (a, b) with
+    (Dec _ sa, Dec _ sb) ->
+      scale = if sa > sb then sa else sb
+      match (raised a scale, raised b scale) with
+        (Some x, Some y) ->
+          sum = Integer.add x y
+          if fits 127 sum then decimal sum scale else None
+        _ -> None
+
+decMul : Dec -> Dec -> Optional Dec
+decMul a b =
+  match (a, b) with
+    (Dec x sa, Dec y sb) ->
+      u = Integer.mul x y
+      if fits 127 u then decimal u (sa Nat.+ sb) else None
+
+-- A number that does not fit is further from zero than the other.
+decLess : Dec -> Dec -> Boolean
+decLess a b =
+  match (a, b) with
+    (Dec x sa, Dec y sb) ->
+      scale = if sa > sb then sa else sb
+      match (raised a scale, raised b scale) with
+        (Some p, Some q) -> Integer.lt p q
+        (None, _) -> Integer.lt x (big +0)
+        (_, None) -> Integer.lt (big +0) y
+
+decRound : Nat -> Text -> Dec -> Dec
+decRound places mode d =
+  match d with
+    Dec units scale ->
+      if scale <= places then d
+      else
+        unit = ten (Nat.drop scale places)
+        whole = quotient units unit
+        rest = Integer.abs (Integer.sub units (Integer.mul whole unit))
+        other = Integer.sub unit rest
+        up =
+          if (mode == "down") || Integer.lt rest other then false
+          else if (mode == "half_even") && Integer.eq rest other then Integer.isOdd whole
+          else true
+        step = if up then big (Integer.signum units) else big +0
+        normal (Integer.add whole step) places
+
+decText : Dec -> Text
+decText d =
+  match d with
+    Dec units scale ->
+      digits = Integer.toText (Integer.abs units)
+      show = Text.alignRightWith (scale Nat.+ 1) ?0 digits
+      cut = Nat.drop (Text.size show) scale
+      sign = if Integer.lt units (big +0) then "-" else ""
+      fraction = if scale == 0 then "" else "." Text.++ Text.drop cut show
+      sign Text.++ Text.take cut show Text.++ fraction
+
+isDigits : Text -> Boolean
+isDigits show =
+  go = cases
+    [] -> true
+    c +: rest -> (Char.toNat c >= 48) && (Char.toNat c <= 57) && go rest
+  go (Text.toCharList show)
+
+ascii : Text -> Boolean
+ascii show =
+  go = cases
+    [] -> true
+    c +: rest -> (Char.toNat c < 128) && go rest
+  go (Text.toCharList show)
+
+parseDec : Text -> Optional Dec
+parseDec show =
+  negative = Text.take 1 show == "-"
+  number = if negative then Text.drop 1 show else show
+  (whole, fraction, point) =
+    match Text.indexOf "." number with
+      Some dot -> (Text.take dot number, Text.drop (dot Nat.+ 1) number, true)
+      None -> (number, "", false)
+  good = (Text.size whole > 0) && isDigits whole && isDigits fraction
+  if good && (Boolean.not (point && (fraction == ""))) && (Text.size fraction <= 255) then
+    units = Integer.unsafeFromText (whole Text.++ fraction)
+    if Integer.gteq units (limit 127) then None
+    else decimal (if negative then Integer.neg units else units) (Text.size fraction)
+  else None
+
+-- Days from 1970 and back, with division that rounds down.
+toDays : Int -> Int -> Int -> Int
+toDays year month dayOf =
+  y = if month <= +2 then year Int.- +1 else year
+  era = y Int./ +400
+  inEra = y Int.- (era Int.* +400)
+  shifted = if month > +2 then month Int.- +3 else month Int.+ +9
+  inYear = ((+153 Int.* shifted) Int.+ +2) Int./ +5 Int.+ dayOf Int.- +1
+  era Int.* +146097 Int.+ inEra Int.* +365 Int.+ inEra Int./ +4 Int.- inEra Int./ +100 Int.+ inYear Int.- +719468
+
+fromDays : Int -> (Int, Int, Int)
+fromDays days0 =
+  days = days0 Int.+ +719468
+  era = days Int./ +146097
+  inEra = days Int.- (era Int.* +146097)
+  year = (inEra Int.- inEra Int./ +1460 Int.+ inEra Int./ +36524 Int.- inEra Int./ +146096) Int./ +365
+  inYear = inEra Int.- (+365 Int.* year Int.+ year Int./ +4 Int.- year Int./ +100)
+  part = (+5 Int.* inYear Int.+ +2) Int./ +153
+  month = if part < +10 then part Int.+ +3 else part Int.- +9
+  dayOf = inYear Int.- (+153 Int.* part Int.+ +2) Int./ +5 Int.+ +1
+  (year Int.+ era Int.* +400 Int.+ (if month <= +2 then +1 else +0), month, dayOf)
+
+iabs : Int -> Int
+iabs n = if n < +0 then Int.negate n else n
+
+pad : Nat -> Int -> Text
+pad width n = Text.alignRightWith width ?0 (Int.toText n)
+
+goodDay : Int -> Boolean
+goodDay days = (toDays +1 +1 +1 <= days) && (days <= toDays +9999 +12 +31)
+
+dayText : Int -> Text
+dayText days =
+  match fromDays days with
+    (y, m, d) -> pad 4 y Text.++ "-" Text.++ pad 2 m Text.++ "-" Text.++ pad 2 d
+
+-- A whole number written with exactly these characters.
+digits : Text -> Nat -> Nat -> Optional Int
+digits show runMain end =
+  part = Text.take (Nat.drop end runMain) (Text.drop runMain show)
+  if (Text.size show >= end) && (Text.size part > 0) && isDigits part
+  then Some (int part)
+  else None
+
+charAt : Nat -> Text -> Text
+charAt n show = Text.take 1 (Text.drop n show)
+
+parseDay : Text -> Optional Int
+parseDay show =
+  match (digits show 0 4, digits show 5 7, digits show 8 10) with
+    (Some y, Some m, Some d) ->
+      days = toDays y m d
+      real = (Text.size show == 10) && (charAt 4 show == "-") && (charAt 7 show == "-")
+      if real && (fromDays days == (y, m, d)) && goodDay days then Some days else None
+    _ -> None
+
+moment : Int -> Int -> Optional V
+moment millis offset =
+  match checked (Integer.add (big millis) (big (offset Int.* +60000))) with
+    Some local ->
+      if (iabs offset < +1440) && goodDay (local Int./ day) then Some (Tm millis offset) else None
+    None -> None
+
+momentText : Int -> Int -> Text
+momentText millis offset =
+  local = millis Int.+ offset Int.* +60000
+  inDay = local Int.- (local Int./ day) Int.* day
+  seconds = inDay Int./ +1000
+  ms = inDay Int.- seconds Int.* +1000
+  clock = pad 2 (seconds Int./ +3600) Text.++ ":" Text.++ pad 2 (Int.mod (seconds Int./ +60) +60) Text.++ ":" Text.++ pad 2 (Int.mod seconds +60)
+  fraction = if ms == +0 then "" else "." Text.++ pad 3 ms
+  sign = if offset < +0 then "-" else "+"
+  zone = sign Text.++ pad 2 (iabs offset Int./ +60) Text.++ ":" Text.++ pad 2 (Int.mod (iabs offset) +60)
+  dayText (local Int./ day) Text.++ "T" Text.++ clock Text.++ fraction Text.++ zone
+
+parseMoment : Text -> Optional V
+parseMoment show =
+  if Text.size show < 20 then None
+  else
+    dot = charAt 19 show == "."
+    millis = if dot then digits show 20 23 else Some +0
+    zone = Text.drop (if dot then 23 else 19) show
+    offset =
+      if zone == "Z" then Some +0
+      else
+        good = (Text.size zone == 6) && (charAt 3 zone == ":") && ((charAt 0 zone == "+") || (charAt 0 zone == "-"))
+        match (digits zone 1 3, digits zone 4 6) with
+          (Some h, Some m) ->
+            if good && (m < +60) then Some ((if charAt 0 zone == "-" then -1 else +1) Int.* (h Int.* +60 Int.+ m)) else None
+          _ -> None
+    marks = (charAt 10 show == "T") && (charAt 13 show == ":") && (charAt 16 show == ":")
+    match (parseDay (Text.take 10 show), digits show 11 13, digits show 14 16, digits show 17 19, millis, offset) with
+      (Some days, Some h, Some m, Some s, Some ms, Some off) ->
+        if marks && (h < +24) && (m < +60) && (s < +60) then
+          local = days Int.* day Int.+ ((h Int.* +60 Int.+ m) Int.* +60 Int.+ s) Int.* +1000 Int.+ ms
+          moment (local Int.- off Int.* +60000) off
+        else None
+      _ -> None
+
+parseDuration : Text -> Optional V
+parseDuration show =
+  if Text.take 1 (Text.reverse show) Text.!= "s" then None
+  else
+    match parseDec (Text.take (Nat.drop (Text.size show) 1) show) with
+      Some seconds ->
+        match raised seconds 3 with
+          Some millis -> if fits 63 millis then Some (Du (Integer.toInt millis)) else None
+          None -> None
+      None -> None
+
+-- The show form of a value, the same as in the interpreter.
+show : V -> Text
+show = cases
+  I n -> Int.toText n
+  B b -> if b then "true" else "false"
+  T t -> t
+  D d -> decText d
+  M d c -> decText d Text.++ " " Text.++ c
+  Dy d -> dayText d
+  Tm m o -> momentText m o
+  Du m -> decText (normal (big m) 3) Text.++ "s"
+  No -> "None"
+  Op tag v -> tag Text.++ "(" Text.++ show v Text.++ ")"
+  F shown _ _ -> shown
+  _ -> "?"
+
+-- Functions are vEqual when they are the same node.
+vEqual : V -> V -> Boolean
+vEqual a b =
+  match (a, b) with
+    (F x _ _, F y _ _) -> x == y
+    (Op x v, Op y w) -> (x == y) && vEqual v w
+    _ -> a == b
+
+vLess : V -> V -> Boolean
+vLess a b =
+  match (a, b) with
+    (I x, I y) -> x < y
+    (T x, T y) -> Text.lt x y
+    (D x, D y) -> decLess x y
+    (M x _, M y _) -> decLess x y
+    (Dy x, Dy y) -> x < y
+    (Tm x _, Tm y _) -> x < y
+    (Du x, Du y) -> x < y
+    _ -> false
+
+-- The result, or None if it does not fit in its type.
+vAdd : V -> V -> Optional V
+vAdd a b =
+  match (a, b) with
+    (I x, I y) -> Optional.map I (checked (Integer.add (big x) (big y)))
+    (T x, T y) -> Some (T (x Text.++ y))
+    (D x, D y) -> Optional.map D (decAdd x y)
+    (M x c, M y _) -> Optional.map (d -> M d c) (decAdd x y)
+    (Tm m o, Du d) ->
+      match checked (Integer.add (big m) (big d)) with
+        Some sum -> moment sum o
+        None -> None
+    (Du x, Du y) -> Optional.map Du (checked (Integer.add (big x) (big y)))
+    _ -> None
+
+vMul : V -> V -> Optional V
+vMul a b =
+  match (a, b) with
+    (I x, I y) -> Optional.map I (checked (Integer.mul (big x) (big y)))
+    (D x, D y) -> Optional.map D (decMul x y)
+    (M x c, D y) -> Optional.map (d -> M d c) (decMul x y)
+    _ -> None
+
+Optional.map : (a -> b) -> Optional a -> Optional b
+Optional.map f = cases
+  Some x -> Some (f x)
+  None -> None
+
+-- A value of a type from its show form.
+parse : Ty -> Text ->{Fail} V
+parse ty value =
+  bad = do fail ("argument \"" Text.++ value Text.++ "\" is not a value of type " Text.++ tyText ty)
+  got =
+    match ty with
+      Ty "Text" _ -> Some (T value)
+      Ty "Bool" _ ->
+        if value == "true" then Some (B true) else if value == "false" then Some (B false) else None
+      Ty "Int" _ ->
+        sign = charAt 0 value
+        number = if (sign == "+") || (sign == "-") then Text.drop 1 value else value
+        if (Text.size number > 0) && isDigits number then
+          n = Integer.unsafeFromText number
+          Optional.map I (checked (if sign == "-" then Integer.neg n else n))
+        else None
+      Ty "Money" _ ->
+        match Text.indexOf " " value with
+          Some space ->
+            currency = Text.drop (space Nat.+ 1) value
+            code = (Text.size currency == 3) && isLetters currency
+            match parseDec (Text.take space value) with
+              Some amount -> if code then Some (M amount currency) else None
+              None -> None
+          None -> None
+      Ty "Decimal" _ -> if ascii value then Optional.map D (parseDec value) else None
+      Ty "Date" _ -> if ascii value then Optional.map Dy (parseDay value) else None
+      Ty "DateTime" _ -> if ascii value then parseMoment value else None
+      Ty "Duration" _ -> if ascii value then parseDuration value else None
+      _ -> None
+  match got with
+    Some v -> v
+    None -> !bad
+
+isLetters : Text -> Boolean
+isLetters show =
+  go = cases
+    [] -> true
+    c +: rest -> (Char.toNat c >= 65) && (Char.toNat c <= 90) && go rest
+  go (Text.toCharList show)
+
+tyText : Ty -> Text
+tyText = cases
+  Ty name [] -> name
+  Ty "Option" [inner] -> "Option<" Text.++ tyText inner Text.++ ">"
+  Ty name inner -> name
+
+-- The rules of the strict nodes.
+strict : Text -> Text -> V -> [V] ->{Fail} V
+strict kind hash data inputs =
+  failed message = fail (kind Text.++ " " Text.++ hash Text.++ ": " Text.++ message)
+  match (kind, inputs) with
+    ("None", _) -> No
+    ("Some", [v]) -> Op "Some" v
+    ("Ok", [v]) -> Op "Ok" v
+    ("Err", [v]) -> Op "Err" v
+    ("Money", [D d]) ->
+      match data with
+        T currency -> M d currency
+        _ -> failed "bad money node"
+    ("Round", [v]) ->
+      match (data, v) with
+        (R places mode, D d) -> D (decRound places mode d)
+        (R places mode, M d c) -> M (decRound places mode d) c
+        _ -> failed "bad decRound node"
+    ("Equal", [a, b]) -> B (vEqual a b)
+    (_, [M _ x, M _ y]) | (x Text.!= y) ->
+      failed "the two amounts have different currencies"
+    ("Less", [a, b]) -> B (vLess a b)
+    ("Add", [a, b]) ->
+      match vAdd a b with
+        Some v -> v
+        None -> failed "the result does not fit in its type"
+    ("Mul", [a, b]) ->
+      match vMul a b with
+        Some v -> v
+        None -> failed "the result does not fit in its type"
+    _ -> data
+
+truth : V -> Boolean
+truth = cases
+  B b -> b
+  _ -> false
+
+frame : Nat -> Optional Frame -> [V]
+frame depth env =
+  match env with
+    Some (Frame argv outer) -> if depth == 0 then argv else frame (Nat.drop depth 1) outer
+    None -> []
+
+param : V -> Optional Frame ->{Fail} V
+param data env =
+  match data with
+    P depth index ->
+      match List.at index (frame depth env) with
+        Some v -> v
+        None -> fail "a parameter is missing"
+    _ -> fail "bad parameter node"
+
+apply : V -> [V] ->{Fail} V
+apply function argv =
+  match function with
+    F _ code env -> code (Some (Frame argv env))
+    _ -> fail "this value is not a function"
+
+-- Match: only the branch of the case that happened runs.
+pick : V -> '{Fail} V -> '{Fail} V ->{Fail} V
+pick value first second =
+  match value with
+    No -> !second
+    Op tag v -> if (tag == "Some") || (tag == "Ok") then apply !first [v] else apply !second [v]
+    _ -> fail "Match needs an Option or a Result"
+
+-- Loop: the body gets the value so far and the step, from 0.
+loop : V -> V -> V ->{Fail} V
+loop count value body =
+  go step value =
+    match count with
+      I n -> if step < n then go (step Int.+ +1) (apply body [value, I step]) else value
+      _ -> value
+  go +0 value
+
+-- Read the arguments by the types of the parameters, run, give the text.
+run : [Ty] -> (Optional Frame ->{Fail} V) -> [Text] -> Either Text Text
+run params program given =
+  attempt = do
+    values = parseAll params given
+    match program None with
+      F _ code env -> show (code (Some (Frame values env)))
+      value -> show value
+  handle !attempt with cases
+    { t } -> Right t
+    { fail message -> _ } -> Left message
+
+parseAll : [Ty] -> [Text] ->{Fail} [V]
+parseAll params argv =
+  match (params, argv) with
+    (ty +: types, arg +: rest) -> parse ty arg +: parseAll types rest
+    _ -> []
+
+put : StdHandle -> Text ->{IO} ()
+put to t =
+  match putBytes.impl (stdHandle to) (Text.toUtf8 t) with
+    _ -> ()
+
+argv : '{IO} [Text]
+argv = do
+  match getArgs.impl () with
+    Right list -> list
+    Left _ -> []
+
+runMain : [Ty] -> (Optional Frame ->{Fail} V) ->{IO} ()
+runMain params program =
+  match run params program !argv with
+    Right t -> put StdOut (t Text.++ "\n")
+    Left message ->
+      put StdErr (message Text.++ "\n")
+      bug "failed"
+
+-- The test kit: one line for each case, a result or an error, with a
+-- back slash and a new line written as two characters.
+kit : [Case] ->{IO} ()
+kit list =
+  escape t =
+    go = cases
+      [] -> ""
+      c +: rest ->
+        here = if c == ?\\ then "\\\\" else if c == ?\n then "\\n" else Char.toText c
+        here Text.++ go rest
+    go (Text.toCharList t)
+  each = cases
+    [] -> ()
+    Case params program given +: rest ->
+      line =
+        match run params program given with
+          Right t -> t
+          Left message -> "error: " Text.++ message
+      put StdOut (escape line Text.++ "\n")
+      each rest
+  each list
+
+h : Text -> Text
+h hex =
+  match Bytes.fromBase16 (Text.toUtf8 hex) with
+    Right bytes ->
+      match Text.fromUtf8.impl bytes with
+        Right t -> t
+        Left _ -> ""
+    Left _ -> ""
