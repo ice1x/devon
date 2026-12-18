@@ -41,8 +41,8 @@ pub enum Problem {
     Conflict { depth: u32, index: u32 },
     /// A parameter points outside every `Fn` around it.
     Unbound { depth: u32, index: u32 },
-    /// This kind has no typing rule yet.
-    Unsupported,
+    /// Input 0 of a `Call` is not a function.
+    NotFunction { got: Type },
 }
 
 /// The parameters that a node reads from functions around it:
@@ -103,7 +103,7 @@ impl fmt::Display for Problem {
             Self::Unbound { depth, index } => {
                 write!(f, "parameter ({depth}, {index}) is outside every Fn")
             }
-            Self::Unsupported => f.write_str("this kind has no typing rule yet"),
+            Self::NotFunction { got } => write!(f, "input 0 must be a function, but it is {got}"),
         }
     }
 }
@@ -149,7 +149,6 @@ impl<'a> Checker<'a> {
             problem,
         };
         let checked = match &node.kind {
-            Kind::Signature(_) => return Err(fail(Problem::NotValue)),
             Kind::Fn => self.function(hash, &node.inputs)?,
             kind => {
                 let mut free = Free::new();
@@ -228,7 +227,23 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
             let branch = inputs.get(1).unwrap_or(&Int).clone();
             expect(inputs, &[Bool, branch.clone(), branch.clone()]).and(Ok(branch))
         }
-        _ => Err(Problem::Unsupported),
+        Kind::Call => match inputs.first() {
+            // A call needs the function, then one input for each parameter.
+            Some(function @ Type::Fn(signature)) => {
+                let want = [std::slice::from_ref(function), &signature.params].concat();
+                expect(inputs, &want).and(Ok(signature.result.clone()))
+            }
+            Some(got) => Err(Problem::NotFunction { got: got.clone() }),
+            None => Err(Problem::Inputs { want: 1, got: 0 }),
+        },
+        Kind::Loop => {
+            // count, start value, body(value so far, step number) -> next value
+            let value = inputs.get(1).unwrap_or(&Int).clone();
+            let body = Type::function([value.clone(), Int], value.clone());
+            expect(inputs, &[Int, value.clone(), body]).and(Ok(value))
+        }
+        Kind::Signature(_) => Err(Problem::NotValue),
+        Kind::Fn => unreachable!("Fn has its own rule in the checker"),
     }
 }
 
@@ -520,6 +535,104 @@ mod tests {
         let inputs = [g.param(0, 0, Bool), g.param(0, 0, Int), g.int(1)];
         let both = g.add(Kind::If, &inputs);
         assert_eq!(g.problem(both), Problem::Conflict { depth: 0, index: 0 });
+    }
+
+    #[test]
+    fn a_call_has_the_result_type_of_the_function() {
+        let g = Graph::default();
+        let less = g.add(Kind::Less, &[g.param(0, 0, Int), g.param(0, 1, Int)]);
+        let function = g.function(&[Int, Int], Bool, less);
+        let (a, b) = (g.int(2), g.int(3));
+        assert_eq!(g.check(g.add(Kind::Call, &[function, a, b])), Ok(Bool));
+        let constant = g.function(&[], Int, a);
+        assert_eq!(g.check(g.add(Kind::Call, &[constant])), Ok(Int));
+    }
+
+    #[test]
+    fn a_call_must_match_the_signature() {
+        let g = Graph::default();
+        let less = g.add(Kind::Less, &[g.param(0, 0, Int), g.param(0, 1, Int)]);
+        let function = g.function(&[Int, Int], Bool, less);
+        let a = g.int(2);
+        let flag = g.add(Kind::Less, &[a, a]);
+
+        let problem = Problem::Input {
+            index: 2,
+            want: Int,
+            got: Bool,
+        };
+        assert_eq!(g.problem(g.add(Kind::Call, &[function, a, flag])), problem);
+        let problem = Problem::Inputs { want: 3, got: 2 };
+        assert_eq!(g.problem(g.add(Kind::Call, &[function, a])), problem);
+        let problem = Problem::NotFunction { got: Int };
+        assert_eq!(g.problem(g.add(Kind::Call, &[a, a])), problem);
+        let problem = Problem::Inputs { want: 1, got: 0 };
+        assert_eq!(g.problem(g.add(Kind::Call, &[])), problem);
+    }
+
+    #[test]
+    fn a_loop_has_the_type_of_its_start_value() {
+        let g = Graph::default();
+        // factorial(n) = loop n times from 1: value * (step + 1)
+        let next = g.add(Kind::Add, &[g.param(0, 1, Int), g.int(1)]);
+        let body = g.function(
+            &[Int, Int],
+            Int,
+            g.add(Kind::Mul, &[g.param(0, 0, Int), next]),
+        );
+        let run = g.add(Kind::Loop, &[g.param(0, 0, Int), g.int(1), body]);
+        let factorial = g.function(&[Int], Int, run);
+        assert_eq!(g.check(factorial), Ok(Type::function([Int], Int)));
+
+        // A Bool value works too.
+        let flag = g.add(Kind::Less, &[g.int(1), g.int(2)]);
+        let keep = g.function(&[Bool, Int], Bool, g.param(0, 0, Bool));
+        assert_eq!(
+            g.check(g.add(Kind::Loop, &[g.int(3), flag, keep])),
+            Ok(Bool)
+        );
+    }
+
+    #[test]
+    fn a_loop_body_can_read_a_parameter_of_the_outer_function() {
+        let g = Graph::default();
+        // power(base, n) = loop n times from 1: value * base
+        let times = g.add(Kind::Mul, &[g.param(0, 0, Int), g.param(1, 0, Int)]);
+        let body = g.function(&[Int, Int], Int, times);
+        let run = g.add(Kind::Loop, &[g.param(0, 1, Int), g.int(1), body]);
+        let power = g.function(&[Int, Int], Int, run);
+        assert_eq!(g.check(power), Ok(Type::function([Int, Int], Int)));
+    }
+
+    #[test]
+    fn a_loop_must_have_a_count_a_value_and_a_matching_body() {
+        let g = Graph::default();
+        let one = g.int(1);
+        let flag = g.add(Kind::Less, &[one, one]);
+        let body = g.function(&[Int, Int], Int, g.param(0, 0, Int));
+        let shape = Type::function([Int, Int], Int);
+
+        let problem = Problem::Inputs { want: 3, got: 2 };
+        assert_eq!(g.problem(g.add(Kind::Loop, &[one, one])), problem);
+        let problem = Problem::Input {
+            index: 0,
+            want: Int,
+            got: Bool,
+        };
+        assert_eq!(g.problem(g.add(Kind::Loop, &[flag, one, body])), problem);
+        let want = Type::function([Bool, Int], Bool);
+        let problem = Problem::Input {
+            index: 2,
+            want,
+            got: shape.clone(),
+        };
+        assert_eq!(g.problem(g.add(Kind::Loop, &[one, flag, body])), problem);
+        let problem = Problem::Input {
+            index: 2,
+            want: shape,
+            got: Int,
+        };
+        assert_eq!(g.problem(g.add(Kind::Loop, &[one, one, one])), problem);
     }
 
     #[test]
