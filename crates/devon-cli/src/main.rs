@@ -2,14 +2,19 @@
 
 mod build;
 mod json;
+mod records;
 mod short;
 mod web;
 
 use clap::{Parser, Subcommand, ValueEnum};
+use devon_core::DateTime;
 use devon_core::{Checker, Hash, Kind, Node, Route, Type};
 use devon_eval::compiled::generate;
 use devon_eval::{FUNCTIONS, Interpreter, PYTHON, TARGET, Value, host, python_app, python_program};
-use devon_store::{Drevo, GraphIndex, Name, NameStore, NodeStore, Result, reindex, save};
+use devon_store::{
+    Drevo, GraphIndex, Name, NameStore, NodeStore, RecordStore, Result, reindex, save,
+};
+use records::Example;
 use serde_json::json;
 use short::Hashes;
 use std::collections::{BTreeSet, HashSet};
@@ -24,6 +29,13 @@ struct Cli {
     store: PathBuf,
     #[command(subcommand)]
     command: Command,
+}
+
+/// The review status of a hash. A hash with no review is open.
+#[derive(Clone, Copy, ValueEnum)]
+enum Status {
+    Approved,
+    Rejected,
 }
 
 /// A language that Devon makes code in.
@@ -63,6 +75,27 @@ enum Command {
     Serve {
         #[arg(long, default_value_t = 8080)]
         port: u16,
+    },
+    /// Print every place a name had, oldest first
+    History { name: String },
+    /// Say what a function gives for these arguments. Prints if it passes
+    Example {
+        node: String,
+        #[arg(allow_hyphen_values = true)]
+        args: Vec<String>,
+        /// The result, in the text form of its type. Put it before the node
+        #[arg(long, allow_hyphen_values = true)]
+        gives: String,
+    },
+    /// Run the examples of a node. For a name, also the examples of its
+    /// earlier hashes
+    Examples { node: String },
+    /// Set the review status of a node, or print what a review needs
+    Review {
+        node: String,
+        status: Option<Status>,
+        #[arg(long, default_value = "")]
+        note: String,
     },
     /// Type-check a node and everything under it, print its type
     Check { node: String },
@@ -192,7 +225,7 @@ fn binding_name(target: &str, external: Hash) -> String {
 
 /// A binding for the interpreter must name a real host function with
 /// the signature of the external node.
-fn check_binding(store: &impl NodeStore, node: &Node) -> Result<()> {
+fn check_binding(store: &(impl NodeStore + RecordStore), node: &Node) -> Result<()> {
     let (Kind::Binding { target, function }, [external]) = (&node.kind, &node.inputs[..]) else {
         return Ok(());
     };
@@ -204,7 +237,19 @@ fn check_binding(store: &impl NodeStore, node: &Node) -> Result<()> {
     };
     match host(function) {
         _ if target != TARGET => Ok(()),
-        Some((signature, _)) if signature == want => Ok(()),
+        // The signature fits; now the examples of the node must pass.
+        Some((signature, call)) if signature == want => {
+            for example in records::examples(store, *external)? {
+                let args = records::arguments(store, *external, &example.args)?;
+                let got = call(&args).map(|value| value.to_string());
+                if let (false, line) = records::line(&example, got.map_err(Into::into)) {
+                    return Err(
+                        format!("the binding to {function} breaks an example: {line}").into(),
+                    );
+                }
+            }
+            Ok(())
+        }
         Some((signature, _)) => {
             Err(format!("the function {function} is {signature}, but the node is {want}").into())
         }
@@ -244,7 +289,7 @@ fn execute<S: NodeStore + NameStore>(store: &S, hash: Hash, args: Vec<Value>) ->
 }
 
 /// `build` is the folder for compiled programs.
-fn run<S: NodeStore + GraphIndex + NameStore>(
+fn run<S: NodeStore + GraphIndex + RecordStore>(
     store: &mut S,
     command: Command,
     build: &Path,
@@ -273,6 +318,85 @@ fn run<S: NodeStore + GraphIndex + NameStore>(
             let (hash, params) = (save(store, &node)?, vec![]);
             store.set(Name { name, hash, params })?;
             Ok(text)
+        }
+        Command::History { name } => {
+            let history = store.history(&name)?;
+            if history.is_empty() {
+                return Err(format!("no name \"{name}\"").into());
+            }
+            let line = |(time, name): (i64, Name)| {
+                let time = DateTime::new(time, 0).map_or(time.to_string(), |time| time.to_string());
+                format!("{time} {}", known.short(name.hash))
+            };
+            Ok(history.into_iter().map(line).collect::<Vec<_>>().join("\n"))
+        }
+        Command::Example { node, args, gives } => {
+            let function = resolve(store, &known, &node)?;
+            let values = records::arguments(store, function, &args)?;
+            let example = Example {
+                function,
+                args,
+                gives,
+            };
+            records::save_example(store, &example)?;
+            let got = execute(store, function, values).map(|value| value.to_string());
+            Ok(records::line(&example, got).1)
+        }
+        Command::Examples { node } => {
+            let function = resolve(store, &known, &node)?;
+            // A changed function must still give what the old one gave.
+            let mut hashes: Vec<_> = store
+                .history(&node)?
+                .into_iter()
+                .map(|(_, name)| name.hash)
+                .collect();
+            hashes.push(function);
+            let mut seen = HashSet::new();
+            let (mut lines, mut failed) = (vec![], 0);
+            for hash in hashes.into_iter().filter(|hash| seen.insert(*hash)) {
+                for example in records::examples(store, hash)? {
+                    let got = records::arguments(store, function, &example.args)
+                        .and_then(|args| Ok(execute(store, function, args)?.to_string()));
+                    let (passed, line) = records::line(&example, got);
+                    failed += usize::from(!passed);
+                    lines.push(line);
+                }
+            }
+            lines.push(format!("{} pass, {failed} fail", lines.len() - failed));
+            Ok(lines.join("\n"))
+        }
+        Command::Review { node, status, note } => {
+            let hash = resolve(store, &known, &node)?;
+            if let Some(status) = status {
+                let status = status.to_possible_value().unwrap();
+                records::set_review(store, hash, status.get_name(), &note)?;
+            }
+            // What a review looks at: the hash, did the signature change,
+            // do the examples pass, and the status.
+            let ty = |hash| params(store, hash).map(|(program, _)| program.to_string());
+            let mut lines = vec![format!("node {} {}", known.short(hash), ty(hash)?)];
+            let before = store
+                .history(&node)?
+                .into_iter()
+                .rev()
+                .map(|(_, name)| name.hash);
+            if let Some(before) = before.into_iter().find(|old| *old != hash) {
+                let (old, new) = (ty(before)?, ty(hash)?);
+                let change = if old == new {
+                    "same signature".into()
+                } else {
+                    format!("signature was {old}")
+                };
+                lines.push(format!("before {} {change}", known.short(before)));
+            }
+            let examples = run(store, Command::Examples { node }, build)?;
+            lines.push(format!(
+                "examples: {}",
+                examples.lines().last().unwrap_or_default()
+            ));
+            let (status, note) = records::review(store, hash)?;
+            lines.push(format!("status: {status} {note}").trim_end().into());
+            Ok(lines.join("\n"))
         }
         Command::Check { node } => {
             let hash = resolve(store, &known, &node)?;
@@ -1439,6 +1563,163 @@ mod tests {
                 .filter(|name| name.name.starts_with("route/"))
                 .count(),
             1
+        );
+    }
+
+    #[test]
+    fn examples_say_what_a_function_gives() {
+        let mut store = Memory::default();
+        let (max, _) = max(&mut store);
+        devon(&mut store, &["name", "max", &max]).unwrap();
+        let example = |store: &mut Memory, args: &[&str]| {
+            let (args, gives) = args.split_at(args.len() - 2);
+            devon(
+                store,
+                &[&["example", gives[0], gives[1], "max"][..], args].concat(),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            example(&mut store, &["7", "-4", "--gives", "7"]),
+            r#"pass ["7", "-4"] -> 7"#
+        );
+        assert_eq!(
+            example(&mut store, &["1", "2", "--gives", "1"]),
+            r#"fail ["1", "2"] -> 1, got 2"#
+        );
+        let text = error(&mut store, &["example", "--gives", "1", "max", "1"]);
+        assert_eq!(
+            text,
+            "the arguments do not match the program type Fn(Int, Int) -> Int"
+        );
+        let text = error(&mut store, &["example", "--gives", "1", "max", "1", "x"]);
+        assert_eq!(text, r#"argument "x" is not a value of type Int"#);
+        let all = devon(&mut store, &["examples", "max"]).unwrap();
+        assert_eq!(
+            all,
+            "fail [\"1\", \"2\"] -> 1, got 2\npass [\"7\", \"-4\"] -> 7\n1 pass, 1 fail"
+        );
+        // The same arguments again replace the result.
+        example(&mut store, &["1", "2", "--gives", "2"]);
+        assert!(
+            devon(&mut store, &["examples", "max"])
+                .unwrap()
+                .ends_with("\n2 pass, 0 fail")
+        );
+
+        // A new body for the name: the examples of the old hash still run.
+        let (a, b) = (
+            r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Int"}"#,
+            r#"{"kind": "Param", "depth": 0, "index": 1, "type": "Int"}"#,
+        );
+        let (a, b) = (
+            devon(&mut store, &["add-node", a]).unwrap(),
+            devon(&mut store, &["add-node", b]).unwrap(),
+        );
+        let less = devon(
+            &mut store,
+            &[
+                "add-node",
+                &format!(r#"{{"kind": "Less", "inputs": ["{a}", "{b}"]}}"#),
+            ],
+        )
+        .unwrap();
+        let pick = devon(
+            &mut store,
+            &[
+                "add-node",
+                &format!(r#"{{"kind": "If", "inputs": ["{less}", "{a}", "{b}"]}}"#),
+            ],
+        )
+        .unwrap();
+        let signature = r#"{"kind": "Signature", "params": ["Int", "Int"], "result": "Int"}"#;
+        let signature = devon(&mut store, &["add-node", signature]).unwrap();
+        let min = devon(
+            &mut store,
+            &[
+                "add-node",
+                &format!(r#"{{"kind": "Fn", "inputs": ["{signature}", "{pick}"]}}"#),
+            ],
+        )
+        .unwrap();
+        devon(&mut store, &["name", "max", &min]).unwrap();
+        let all = devon(&mut store, &["examples", "max"]).unwrap();
+        assert_eq!(
+            all,
+            "fail [\"1\", \"2\"] -> 2, got 1\nfail [\"7\", \"-4\"] -> 7, got -4\n0 pass, 2 fail"
+        );
+        let old = "pass [\"1\", \"2\"] -> 2\npass [\"7\", \"-4\"] -> 7\n2 pass, 0 fail";
+        assert_eq!(devon(&mut store, &["examples", &max]).unwrap(), old);
+
+        // The name keeps its history.
+        let history = devon(&mut store, &["history", "max"]).unwrap();
+        let hashes: Vec<_> = history
+            .lines()
+            .map(|line| line.split(' ').nth(1).unwrap())
+            .collect();
+        assert_eq!(hashes, [&max, &min]);
+        assert!(history.starts_with("20"), "{history}");
+        assert_eq!(error(&mut store, &["history", "min"]), r#"no name "min""#);
+
+        // A review: the hash, the signature, the examples, the status.
+        let report = devon(&mut store, &["review", "max"]).unwrap();
+        let want = format!(
+            "node {min} Fn(Int, Int) -> Int\nbefore {max} same signature\nexamples: 0 pass, 2 fail\nstatus: open"
+        );
+        assert_eq!(report, want);
+        let report = devon(
+            &mut store,
+            &["review", "max", "rejected", "--note", "this is min"],
+        )
+        .unwrap();
+        assert!(
+            report.ends_with("\nstatus: rejected this is min"),
+            "{report}"
+        );
+        // A status belongs to one hash: the old body is still open.
+        let report = devon(&mut store, &["review", &max, "approved"]).unwrap();
+        assert_eq!(
+            report,
+            format!("node {max} Fn(Int, Int) -> Int\nexamples: 2 pass, 0 fail\nstatus: approved")
+        );
+        devon(&mut store, &["name", "max", &max]).unwrap();
+        assert!(
+            devon(&mut store, &["review", "max"])
+                .unwrap()
+                .ends_with("\nstatus: approved")
+        );
+    }
+
+    #[test]
+    fn a_binding_must_pass_the_examples_of_its_node() {
+        let mut store = Memory::default();
+        let upper = external(&mut store, "to_uppercase", r#""Text""#);
+        let said = devon(&mut store, &["example", "--gives", "ab", &upper, "ab"]).unwrap();
+        let (start, end) = (
+            r#"fail ["ab"] -> ab, got an error: External "#,
+            "needs a binding to run",
+        );
+        assert!(said.starts_with(start) && said.ends_with(end), "{said}");
+        let text = error(&mut store, &["bind", &upper, "text.upper"]);
+        assert_eq!(
+            text,
+            r#"the binding to text.upper breaks an example: fail ["ab"] -> ab, got AB"#
+        );
+        assert_eq!(store.names().unwrap(), [], "a broken binding is not saved");
+
+        devon(&mut store, &["example", "--gives", "AB", &upper, "ab"]).unwrap();
+        devon(
+            &mut store,
+            &["example", "--gives", "STRASSE", &upper, "straße"],
+        )
+        .unwrap();
+        devon(&mut store, &["bind", &upper, "text.upper"]).unwrap();
+        assert_eq!(
+            devon(&mut store, &["examples", &upper])
+                .unwrap()
+                .lines()
+                .last(),
+            Some("2 pass, 0 fail")
         );
     }
 

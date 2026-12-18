@@ -4,10 +4,11 @@
 //! its canonical `bytes` are hex text, because drevo has no byte type.
 //! The graph index is `READS` edges from a node to its inputs. The
 //! property `at` is the place of the input. A node with no `bytes` is
-//! known to the index only. A name is a drevo node with the label
-//! `Name` and the properties `name`, `hash` and `params`.
+//! known to the index only. One version of a record is a drevo node
+//! with the label `Record` and the properties `kind`, `key`, `time` and
+//! `fields`. A name is a record of the kind `name`.
 
-use crate::{GraphIndex, Name, NameStore, NodeStore, Result};
+use crate::{GraphIndex, NodeStore, Record, RecordStore, Result};
 use devon_core::{Hash, Node};
 use drevo::cypher::{executor::Value, parser::parse};
 use drevo::native_service::NativeService;
@@ -140,47 +141,60 @@ impl GraphIndex for Drevo {
     }
 }
 
-const NAME: &str = "MATCH (n:Name {name: $name}) RETURN n.name, n.hash, n.params";
-const NAMES: &str = "MATCH (n:Name) RETURN n.name, n.hash, n.params ORDER BY n.name";
-
-fn name(row: &[Value]) -> Result<Name> {
-    let Some(Value::List(params)) = row.get(2) else {
-        return Err("drevo gave a name without a parameter list".into());
+fn record(kind: &str, row: &[Value]) -> Result<Record> {
+    let [_, Value::Integer(time), Value::List(fields)] = row else {
+        return Err(format!("drevo gave {row:?}, not a record").into());
     };
-    let params = (0..params.len()).map(|i| Ok(column(params, i)?.to_owned()));
-    Ok(Name {
-        name: column(row, 0)?.to_owned(),
-        hash: column(row, 1)?.parse()?,
-        params: params.collect::<Result<_>>()?,
+    let fields = (0..fields.len()).map(|i| Ok(column(fields, i)?.to_owned()));
+    Ok(Record {
+        kind: kind.to_owned(),
+        key: column(row, 0)?.to_owned(),
+        time: *time,
+        fields: fields.collect::<Result<_>>()?,
     })
 }
 
-impl NameStore for Drevo {
-    fn set(&mut self, name: Name) -> Result<()> {
-        let names = Value::List(name.params.iter().map(text).collect());
+impl RecordStore for Drevo {
+    fn append(&mut self, record: &Record) -> Result<()> {
         let params = [
-            ("name", text(name.name)),
-            ("hash", text(name.hash)),
-            ("params", names),
+            ("kind", text(&record.kind)),
+            ("key", text(&record.key)),
+            ("time", Value::Integer(record.time)),
+            (
+                "fields",
+                Value::List(record.fields.iter().map(text).collect()),
+            ),
         ];
-        let query = "MERGE (n:Name {name: $name}) SET n.hash = $hash, n.params = $params";
+        let query = "CREATE (:Record {kind: $kind, key: $key, time: $time, fields: $fields})";
         self.run(query, params).map(drop)
     }
 
-    fn name(&self, label: &str) -> Result<Option<Name>> {
-        let rows = self.run(NAME, [("name", text(label))])?;
-        rows.first().map(|row| name(row)).transpose()
+    fn versions(&self, kind: &str, key: &str) -> Result<Vec<Record>> {
+        let query = "MATCH (r:Record {kind: $kind, key: $key}) \
+                     RETURN r.key, r.time, r.fields ORDER BY r.time";
+        let rows = self.run(query, [("kind", text(kind)), ("key", text(key))])?;
+        rows.iter().map(|row| record(kind, row)).collect()
     }
 
-    fn names(&self) -> Result<Vec<Name>> {
-        self.run(NAMES, [])?.iter().map(|row| name(row)).collect()
+    fn current(&self, kind: &str) -> Result<Vec<Record>> {
+        let query = "MATCH (r:Record {kind: $kind}) \
+                     RETURN r.key, r.time, r.fields ORDER BY r.key, r.time";
+        let mut current: Vec<Record> = vec![];
+        for row in self.run(query, [("kind", text(kind))])? {
+            let record = record(kind, &row)?;
+            // A later version of the same key takes its place.
+            current.pop_if(|last| last.key == record.key);
+            current.push(record);
+        }
+        current.retain(|record| !record.fields.is_empty());
+        Ok(current)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{contract, save};
+    use crate::{Name, NameStore, contract, save};
     use devon_core::Kind;
     use std::path::PathBuf;
 
@@ -237,6 +251,11 @@ mod tests {
     }
 
     #[test]
+    fn drevo_is_a_record_store() {
+        contract::record_store(Drevo::open(folder("record-store").join("db")).unwrap());
+    }
+
+    #[test]
     fn drevo_is_a_name_store() {
         contract::name_store(Drevo::open(folder("name-store").join("db")).unwrap());
     }
@@ -259,6 +278,7 @@ mod tests {
         }
         let store = Drevo::open(&path).unwrap();
         assert_eq!(store.name("ten").unwrap(), Some(name(sum.hash())));
+        assert_eq!(store.history("ten").unwrap().len(), 1);
         assert_eq!(store.inputs(sum.hash()).unwrap(), [five.hash(); 2]);
         assert_eq!(store.node(sum.hash()).unwrap(), Some(sum));
         assert_eq!(store.hashes().unwrap().len(), 2);
