@@ -76,7 +76,7 @@ Three roles. Each is a Rust trait with an in-memory version (for tests) and a dr
 
 ### CLI
 
-Text in and out, for people and for AI agents. Hashes are printed as a short unique prefix. Any unique prefix works as input.
+Text in and out, for people and for AI agents. Hashes are printed as a short unique prefix, 8 characters or more. Any unique prefix works as input. A name wins over a prefix.
 
 | Command | What it does |
 |---|---|
@@ -157,7 +157,7 @@ CLI
 - [x] 00024 - `deps`, `dependents`
 - [x] 00025 - `check`, `run`
 - [x] 00026 - `replace` (preview only)
-- [ ] 00027 - Short hash prefixes in input and output
+- [x] 00027 - Short hash prefixes in input and output
 
 Done
 
