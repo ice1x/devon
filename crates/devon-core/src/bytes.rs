@@ -2,8 +2,11 @@
 //!
 //! Layout: version, kind tag, input count (u32), inputs (32 bytes each),
 //! then the data of the kind. All numbers are little-endian.
+//!
+//! A type is one tag byte: 0 `Int`, 1 `Bool`, 2 `Fn`. After `Fn` comes its
+//! signature: parameter count (u32), parameter types, result type.
 
-use crate::{Hash, Kind, Node};
+use crate::{Hash, Kind, Node, Signature, Type};
 use std::fmt;
 
 /// The version of the byte format. It is part of every hash.
@@ -14,6 +17,7 @@ pub const VERSION: u8 = 1;
 pub enum DecodeError {
     Version(u8),
     Kind(u8),
+    Type(u8),
     /// Too few or too many bytes.
     Length,
 }
@@ -23,6 +27,7 @@ impl fmt::Display for DecodeError {
         match self {
             Self::Version(v) => write!(f, "unknown format version {v}"),
             Self::Kind(k) => write!(f, "unknown kind tag {k}"),
+            Self::Type(t) => write!(f, "unknown type tag {t}"),
             Self::Length => write!(f, "wrong number of bytes"),
         }
     }
@@ -36,12 +41,13 @@ impl Node {
         out.extend([VERSION, tag(&self.kind)]);
         out.extend((self.inputs.len() as u32).to_le_bytes());
         self.inputs.iter().for_each(|h| out.extend(h.0));
-        match self.kind {
+        match &self.kind {
             Kind::Int(n) => out.extend(n.to_le_bytes()),
             Kind::Param { depth, index } => {
                 out.extend(depth.to_le_bytes());
                 out.extend(index.to_le_bytes());
             }
+            Kind::Signature(signature) => write_signature(&mut out, signature),
             _ => {}
         }
         out
@@ -69,6 +75,7 @@ impl Node {
                 depth: u32::from_le_bytes(take(b)?),
                 index: u32::from_le_bytes(take(b)?),
             },
+            9 => Kind::Signature(read_signature(b)?),
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -90,7 +97,39 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Call => 6,
         Kind::Fn => 7,
         Kind::Param { .. } => 8,
+        Kind::Signature(_) => 9,
     }
+}
+
+fn write_signature(out: &mut Vec<u8>, signature: &Signature) {
+    out.extend((signature.params.len() as u32).to_le_bytes());
+    for ty in signature.params.iter().chain([&signature.result]) {
+        match ty {
+            Type::Int => out.push(0),
+            Type::Bool => out.push(1),
+            Type::Fn(inner) => {
+                out.push(2);
+                write_signature(out, inner);
+            }
+        }
+    }
+}
+
+fn read_signature(b: &mut &[u8]) -> Result<Signature, DecodeError> {
+    let params = (0..u32::from_le_bytes(take(b)?))
+        .map(|_| read_type(b))
+        .collect::<Result<_, _>>()?;
+    let result = read_type(b)?;
+    Ok(Signature { params, result })
+}
+
+fn read_type(b: &mut &[u8]) -> Result<Type, DecodeError> {
+    Ok(match take(b)? {
+        [0] => Type::Int,
+        [1] => Type::Bool,
+        [2] => Type::Fn(Box::new(read_signature(b)?)),
+        [other] => return Err(DecodeError::Type(other)),
+    })
 }
 
 /// Cut the next `N` bytes off the front.
@@ -105,9 +144,20 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
+    fn signature() -> impl Strategy<Value = Signature> {
+        let leaf = prop_oneof![Just(Type::Int), Just(Type::Bool)];
+        let ty = leaf.prop_recursive(3, 12, 3, |inner| {
+            (proptest::collection::vec(inner.clone(), 0..3), inner)
+                .prop_map(|(params, result)| Type::function(params, result))
+        });
+        (proptest::collection::vec(ty.clone(), 0..3), ty)
+            .prop_map(|(params, result)| Signature { params, result })
+    }
+
     fn kind() -> impl Strategy<Value = Kind> {
         prop_oneof![
             any::<i64>().prop_map(Kind::Int),
+            signature().prop_map(Kind::Signature),
             any::<(u32, u32)>().prop_map(|(depth, index)| Kind::Param { depth, index }),
             proptest::sample::select(vec![
                 Kind::Add,
@@ -153,6 +203,15 @@ mod tests {
 
         let param = Node::new(Kind::Param { depth: 1, index: 2 }, []);
         assert_eq!(param.to_bytes(), [1, 8, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0]);
+
+        // Fn(Int, Fn() -> Bool) -> Int
+        let signature = Signature {
+            params: vec![Type::Int, Type::function([], Type::Bool)],
+            result: Type::Int,
+        };
+        let node = Node::new(Kind::Signature(signature), []);
+        let want = [1, 9, 0, 0, 0, 0, 2, 0, 0, 0, 0, 2, 0, 0, 0, 0, 1, 0];
+        assert_eq!(node.to_bytes(), want);
     }
 
     #[test]
@@ -172,5 +231,7 @@ mod tests {
             Err(DecodeError::Length)
         );
         assert_eq!(Node::from_bytes(&[]), Err(DecodeError::Length));
+        let bad_type = [1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 3];
+        assert_eq!(Node::from_bytes(&bad_type), Err(DecodeError::Type(3)));
     }
 }
