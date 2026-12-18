@@ -43,9 +43,10 @@ impl Node {
         self.inputs.iter().for_each(|h| out.extend(h.0));
         match &self.kind {
             Kind::Int(n) => out.extend(n.to_le_bytes()),
-            Kind::Param { depth, index } => {
+            Kind::Param { depth, index, ty } => {
                 out.extend(depth.to_le_bytes());
                 out.extend(index.to_le_bytes());
+                write_type(&mut out, ty);
             }
             Kind::Signature(signature) => write_signature(&mut out, signature),
             _ => {}
@@ -74,6 +75,7 @@ impl Node {
             8 => Kind::Param {
                 depth: u32::from_le_bytes(take(b)?),
                 index: u32::from_le_bytes(take(b)?),
+                ty: read_type(b)?,
             },
             9 => Kind::Signature(read_signature(b)?),
             other => return Err(DecodeError::Kind(other)),
@@ -103,14 +105,17 @@ fn tag(kind: &Kind) -> u8 {
 
 fn write_signature(out: &mut Vec<u8>, signature: &Signature) {
     out.extend((signature.params.len() as u32).to_le_bytes());
-    for ty in signature.params.iter().chain([&signature.result]) {
-        match ty {
-            Type::Int => out.push(0),
-            Type::Bool => out.push(1),
-            Type::Fn(inner) => {
-                out.push(2);
-                write_signature(out, inner);
-            }
+    let types = signature.params.iter().chain([&signature.result]);
+    types.for_each(|ty| write_type(out, ty));
+}
+
+fn write_type(out: &mut Vec<u8>, ty: &Type) {
+    match ty {
+        Type::Int => out.push(0),
+        Type::Bool => out.push(1),
+        Type::Fn(signature) => {
+            out.push(2);
+            write_signature(out, signature);
         }
     }
 }
@@ -144,13 +149,16 @@ mod tests {
     use super::*;
     use proptest::prelude::*;
 
-    fn signature() -> impl Strategy<Value = Signature> {
+    fn ty() -> impl Strategy<Value = Type> {
         let leaf = prop_oneof![Just(Type::Int), Just(Type::Bool)];
-        let ty = leaf.prop_recursive(3, 12, 3, |inner| {
+        leaf.prop_recursive(3, 12, 3, |inner| {
             (proptest::collection::vec(inner.clone(), 0..3), inner)
                 .prop_map(|(params, result)| Type::function(params, result))
-        });
-        (proptest::collection::vec(ty.clone(), 0..3), ty)
+        })
+    }
+
+    fn signature() -> impl Strategy<Value = Signature> {
+        (proptest::collection::vec(ty(), 0..3), ty())
             .prop_map(|(params, result)| Signature { params, result })
     }
 
@@ -158,7 +166,11 @@ mod tests {
         prop_oneof![
             any::<i64>().prop_map(Kind::Int),
             signature().prop_map(Kind::Signature),
-            any::<(u32, u32)>().prop_map(|(depth, index)| Kind::Param { depth, index }),
+            (any::<(u32, u32)>(), ty()).prop_map(|((depth, index), ty)| Kind::Param {
+                depth,
+                index,
+                ty
+            }),
             proptest::sample::select(vec![
                 Kind::Add,
                 Kind::Mul,
@@ -201,8 +213,19 @@ mod tests {
         want.extend([9; 32]);
         assert_eq!(add.to_bytes(), want);
 
-        let param = Node::new(Kind::Param { depth: 1, index: 2 }, []);
-        assert_eq!(param.to_bytes(), [1, 8, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0]);
+        let ty = Type::Bool;
+        let param = Node::new(
+            Kind::Param {
+                depth: 1,
+                index: 2,
+                ty,
+            },
+            [],
+        );
+        assert_eq!(
+            param.to_bytes(),
+            [1, 8, 0, 0, 0, 0, 1, 0, 0, 0, 2, 0, 0, 0, 1]
+        );
 
         // Fn(Int, Fn() -> Bool) -> Int
         let signature = Signature {

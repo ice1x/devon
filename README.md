@@ -43,10 +43,12 @@ Name: the first trees appeared in the Devonian period, and drevo means "tree". I
 | `Call` | `fn`, `args...` | result type of `fn` |
 | `Signature` | data: parameter types, result type | |
 | `Fn` | signature, body | `Fn(...)` |
-| `Param` | data: `depth`, `index` | type from the signature |
+| `Param` | data: `depth`, `index`, type | that type |
 
 - Types: `Int` (64-bit signed), `Bool`, `Fn(T1, ..., Tn) -> T`.
 - `Param` is a position, not a name. `depth` 0 is the nearest `Fn` around it, 1 is the next one out. A `Loop` body reads a value of the outer function with `depth = 1`.
+- `Param` also holds its type, so every node has a type on its own. An `Fn` checks that the parameters in its body match its signature.
+- A node can be saved before the `Fn` around it exists. `check` and `run` need a whole program: no parameter may point outside every `Fn`.
 - All nodes are pure: no I/O, no shared state. No recursion; use `Loop`.
 
 ### Storage
@@ -106,7 +108,7 @@ Types
 - [x] 00007 - Types: `Int`, `Bool`, `Fn`
 - [x] 00008 - `Signature` node
 - [x] 00009 - Typing rules: `Int`, `Add`, `Mul`, `Less`, `If`
-- [ ] 00010 - `Fn` and `Param` (depth, index); check the body against the signature
+- [x] 00010 - `Fn` and `Param` (depth, index); check the body against the signature
 - [ ] 00011 - Typing rules: `Call`, `Loop`
 - [ ] 00012 - Check a node on save; reject bad nodes; cache check results by hash
 

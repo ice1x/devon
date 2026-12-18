@@ -1,7 +1,8 @@
 //! Type checks. The type of a node comes from its kind and its inputs.
 
 use crate::{Hash, Kind, Node, Type};
-use std::{collections::HashMap, error::Error, fmt};
+use std::collections::{BTreeMap, HashMap};
+use std::{error::Error, fmt};
 
 /// How the checker reads a node. `None` means the node is not stored.
 pub type Lookup<'a> = &'a dyn Fn(Hash) -> Result<Option<Node>, Box<dyn Error + Send + Sync>>;
@@ -25,8 +26,34 @@ pub enum Problem {
     Inputs { want: usize, got: usize },
     /// Input `index` has the wrong type.
     Input { index: usize, want: Type, got: Type },
+    /// Input 0 of an `Fn` is not a signature node.
+    NotSignature,
+    /// A signature node is used as a value.
+    NotValue,
+    /// A parameter does not match the signature. `want` is `None` if the
+    /// signature has no parameter at this index.
+    Param {
+        index: u32,
+        want: Option<Type>,
+        got: Type,
+    },
+    /// One parameter is used with two different types.
+    Conflict { depth: u32, index: u32 },
+    /// A parameter points outside every `Fn` around it.
+    Unbound { depth: u32, index: u32 },
     /// This kind has no typing rule yet.
     Unsupported,
+}
+
+/// The parameters that a node reads from functions around it:
+/// (depth, index) and the type it expects there.
+pub type Free = BTreeMap<(u32, u32), Type>;
+
+/// The result of checking one node.
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Checked {
+    pub ty: Type,
+    pub free: Free,
 }
 
 impl fmt::Display for TypeError {
@@ -50,6 +77,32 @@ impl fmt::Display for Problem {
             Self::Input { index, want, got } => {
                 write!(f, "input {index} must be {want}, but it is {got}")
             }
+            Self::NotSignature => f.write_str("input 0 must be a signature node"),
+            Self::NotValue => f.write_str("a signature is not a value"),
+            Self::Param {
+                index,
+                want: Some(want),
+                got,
+            } => {
+                write!(
+                    f,
+                    "parameter {index} is used as {got}, but the signature says {want}"
+                )
+            }
+            Self::Param {
+                index, want: None, ..
+            } => {
+                write!(f, "the signature has no parameter {index}")
+            }
+            Self::Conflict { depth, index } => {
+                write!(
+                    f,
+                    "parameter ({depth}, {index}) is used with two different types"
+                )
+            }
+            Self::Unbound { depth, index } => {
+                write!(f, "parameter ({depth}, {index}) is outside every Fn")
+            }
             Self::Unsupported => f.write_str("this kind has no typing rule yet"),
         }
     }
@@ -57,10 +110,10 @@ impl fmt::Display for Problem {
 
 impl Error for TypeError {}
 
-/// Checks nodes and remembers the type of each hash it has seen.
+/// Checks nodes and remembers the result for each hash it has seen.
 pub struct Checker<'a> {
     get: Lookup<'a>,
-    seen: HashMap<Hash, Type>,
+    seen: HashMap<Hash, Checked>,
 }
 
 impl<'a> Checker<'a> {
@@ -69,26 +122,96 @@ impl<'a> Checker<'a> {
         Self { get, seen }
     }
 
-    /// The type of a node, after checking it and everything under it.
+    /// The type of a whole program: a node that reads no parameters
+    /// from outside.
     pub fn check(&mut self, hash: Hash) -> Result<Type, TypeError> {
-        if let Some(ty) = self.seen.get(&hash) {
-            return Ok(ty.clone());
+        let Checked { ty, free } = self.check_part(hash)?;
+        match free.keys().next() {
+            None => Ok(ty),
+            Some(&(depth, index)) => Err(TypeError::Node {
+                hash,
+                kind: self.node(hash)?.kind.name(),
+                problem: Problem::Unbound { depth, index },
+            }),
         }
-        let node = (self.get)(hash)
-            .map_err(|e| TypeError::Store(e.to_string()))?
-            .ok_or(TypeError::Missing(hash))?;
-        let inputs = node
-            .inputs
-            .iter()
-            .map(|input| self.check(*input))
-            .collect::<Result<Vec<_>, _>>()?;
-        let ty = rule(&node.kind, &inputs).map_err(|problem| TypeError::Node {
+    }
+
+    /// Check a node and everything under it. The node may read
+    /// parameters of functions that are not around it yet.
+    pub fn check_part(&mut self, hash: Hash) -> Result<Checked, TypeError> {
+        if let Some(checked) = self.seen.get(&hash) {
+            return Ok(checked.clone());
+        }
+        let node = self.node(hash)?;
+        let fail = |problem| TypeError::Node {
             hash,
             kind: node.kind.name(),
             problem,
-        })?;
-        self.seen.insert(hash, ty.clone());
-        Ok(ty)
+        };
+        let checked = match &node.kind {
+            Kind::Signature(_) => return Err(fail(Problem::NotValue)),
+            Kind::Fn => self.function(hash, &node.inputs)?,
+            kind => {
+                let mut free = Free::new();
+                if let Kind::Param { depth, index, ty } = kind {
+                    free.insert((*depth, *index), ty.clone());
+                }
+                let mut types = Vec::with_capacity(node.inputs.len());
+                for input in &node.inputs {
+                    let input = self.check_part(*input)?;
+                    for (key, ty) in input.free {
+                        if free.insert(key, ty.clone()).is_some_and(|old| old != ty) {
+                            let (depth, index) = key;
+                            return Err(fail(Problem::Conflict { depth, index }));
+                        }
+                    }
+                    types.push(input.ty);
+                }
+                let ty = rule(kind, &types).map_err(fail)?;
+                Checked { ty, free }
+            }
+        };
+        self.seen.insert(hash, checked.clone());
+        Ok(checked)
+    }
+
+    /// The rule of `Fn`: the body must match the signature.
+    fn function(&mut self, hash: Hash, inputs: &[Hash]) -> Result<Checked, TypeError> {
+        let kind = "Fn";
+        let fail = |problem| TypeError::Node {
+            hash,
+            kind,
+            problem,
+        };
+        let &[signature, body] = inputs else {
+            let (want, got) = (2, inputs.len());
+            return Err(fail(Problem::Inputs { want, got }));
+        };
+        let Kind::Signature(signature) = self.node(signature)?.kind else {
+            return Err(fail(Problem::NotSignature));
+        };
+        let body = self.check_part(body)?;
+        if body.ty != signature.result {
+            let (index, want, got) = (1, signature.result, body.ty);
+            return Err(fail(Problem::Input { index, want, got }));
+        }
+        let mut free = Free::new();
+        for ((depth, index), got) in body.free {
+            if depth > 0 {
+                free.insert((depth - 1, index), got);
+            } else if signature.params.get(index as usize) != Some(&got) {
+                let want = signature.params.get(index as usize).cloned();
+                return Err(fail(Problem::Param { index, want, got }));
+            }
+        }
+        let ty = Type::Fn(Box::new(signature));
+        Ok(Checked { ty, free })
+    }
+
+    fn node(&self, hash: Hash) -> Result<Node, TypeError> {
+        (self.get)(hash)
+            .map_err(|e| TypeError::Store(e.to_string()))?
+            .ok_or(TypeError::Missing(hash))
     }
 }
 
@@ -99,6 +222,7 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         Kind::Int(_) => expect(inputs, &[]).and(Ok(Int)),
         Kind::Add | Kind::Mul => expect(inputs, &[Int, Int]).and(Ok(Int)),
         Kind::Less => expect(inputs, &[Int, Int]).and(Ok(Bool)),
+        Kind::Param { ty, .. } => expect(inputs, &[]).and(Ok(ty.clone())),
         Kind::If => {
             // Both branches must have the type of the first one.
             let branch = inputs.get(1).unwrap_or(&Int).clone();
@@ -127,6 +251,7 @@ fn expect(inputs: &[Type], want: &[Type]) -> Result<(), Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::Signature;
     use std::cell::RefCell;
 
     /// A small node store for tests.
@@ -147,6 +272,21 @@ mod tests {
 
         fn check(&self, hash: Hash) -> Result<Type, TypeError> {
             Checker::new(&|h| Ok(self.0.borrow().get(&h).cloned())).check(hash)
+        }
+
+        fn check_part(&self, hash: Hash) -> Result<Checked, TypeError> {
+            Checker::new(&|h| Ok(self.0.borrow().get(&h).cloned())).check_part(hash)
+        }
+
+        fn param(&self, depth: u32, index: u32, ty: Type) -> Hash {
+            self.add(Kind::Param { depth, index, ty }, &[])
+        }
+
+        /// A function with this signature and body.
+        fn function(&self, params: &[Type], result: Type, body: Hash) -> Hash {
+            let params = params.to_vec();
+            let signature = self.add(Kind::Signature(Signature { params, result }), &[]);
+            self.add(Kind::Fn, &[signature, body])
         }
 
         fn problem(&self, hash: Hash) -> Problem {
@@ -254,6 +394,132 @@ mod tests {
             error.to_string(),
             format!("Add {bad:?}: input 1 must be Int, but it is Bool")
         );
+    }
+
+    #[test]
+    fn a_function_has_the_type_of_its_signature() {
+        let g = Graph::default();
+        let body = g.add(Kind::Add, &[g.param(0, 0, Int), g.param(0, 1, Int)]);
+        let add = g.function(&[Int, Int], Int, body);
+        assert_eq!(g.check(add), Ok(Type::function([Int, Int], Int)));
+        // A parameter that is not used is fine.
+        let unused = g.function(&[Bool], Int, g.int(1));
+        assert_eq!(g.check(unused), Ok(Type::function([Bool], Int)));
+    }
+
+    #[test]
+    fn a_body_that_does_not_match_the_signature_is_rejected() {
+        let g = Graph::default();
+        let (p0, p1) = (g.param(0, 0, Int), g.param(0, 1, Int));
+        let body = g.add(Kind::Add, &[p0, p1]);
+
+        let wrong_result = g.function(&[Int, Int], Bool, body);
+        let problem = Problem::Input {
+            index: 1,
+            want: Bool,
+            got: Int,
+        };
+        assert_eq!(g.problem(wrong_result), problem);
+
+        let wrong_param = g.function(&[Int, Bool], Int, body);
+        let problem = Problem::Param {
+            index: 1,
+            want: Some(Bool),
+            got: Int,
+        };
+        assert_eq!(g.problem(wrong_param), problem);
+
+        let no_param = g.function(&[Int], Int, body);
+        let problem = Problem::Param {
+            index: 1,
+            want: None,
+            got: Int,
+        };
+        assert_eq!(g.problem(no_param), problem);
+    }
+
+    #[test]
+    fn a_function_needs_a_signature_and_a_body() {
+        let g = Graph::default();
+        let one = g.int(1);
+        assert_eq!(
+            g.problem(g.add(Kind::Fn, &[one])),
+            Problem::Inputs { want: 2, got: 1 }
+        );
+        assert_eq!(
+            g.problem(g.add(Kind::Fn, &[one, one])),
+            Problem::NotSignature
+        );
+    }
+
+    #[test]
+    fn a_signature_is_not_a_value() {
+        let g = Graph::default();
+        let params = vec![];
+        let signature = g.add(
+            Kind::Signature(Signature {
+                params,
+                result: Int,
+            }),
+            &[],
+        );
+        assert_eq!(g.problem(signature), Problem::NotValue);
+        let error = g
+            .check(g.add(Kind::Add, &[signature, g.int(1)]))
+            .unwrap_err();
+        let (hash, kind, problem) = (signature, "Signature", Problem::NotValue);
+        assert_eq!(
+            error,
+            TypeError::Node {
+                hash,
+                kind,
+                problem
+            }
+        );
+    }
+
+    #[test]
+    fn an_inner_function_can_read_a_parameter_of_the_outer_one() {
+        let g = Graph::default();
+        // outer(x) = inner, where inner(y) = y + x
+        let sum = g.add(Kind::Add, &[g.param(0, 0, Int), g.param(1, 0, Int)]);
+        let inner = g.function(&[Int], Int, sum);
+        let outer = g.function(&[Int], Type::function([Int], Int), inner);
+        let want = Type::function([Int], Type::function([Int], Int));
+        assert_eq!(g.check(outer), Ok(want));
+
+        // The inner function alone is only a part: it still needs `x`.
+        let part = g.check_part(inner).unwrap();
+        assert_eq!(part.ty, Type::function([Int], Int));
+        assert_eq!(part.free, Free::from([((0, 0), Int)]));
+        assert_eq!(g.problem(inner), Problem::Unbound { depth: 0, index: 0 });
+
+        // The outer signature must match what the inner function reads.
+        let wrong = g.function(&[Bool], Type::function([Int], Int), inner);
+        let problem = Problem::Param {
+            index: 0,
+            want: Some(Bool),
+            got: Int,
+        };
+        assert_eq!(g.problem(wrong), problem);
+    }
+
+    #[test]
+    fn a_parameter_outside_every_function_is_rejected() {
+        let g = Graph::default();
+        let param = g.param(0, 2, Bool);
+        assert_eq!(g.check_part(param).unwrap().ty, Bool);
+        assert_eq!(g.problem(param), Problem::Unbound { depth: 0, index: 2 });
+        let deep = g.function(&[Int], Int, g.param(1, 0, Int));
+        assert_eq!(g.problem(deep), Problem::Unbound { depth: 0, index: 0 });
+    }
+
+    #[test]
+    fn one_parameter_cannot_have_two_types() {
+        let g = Graph::default();
+        let inputs = [g.param(0, 0, Bool), g.param(0, 0, Int), g.int(1)];
+        let both = g.add(Kind::If, &inputs);
+        assert_eq!(g.problem(both), Problem::Conflict { depth: 0, index: 0 });
     }
 
     #[test]
