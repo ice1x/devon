@@ -466,18 +466,11 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
 
     // Money, a decimal and rounding.
     with_tax(&store);
-    assert_eq!(
-        same(&store, &["rust"], &["with_tax", "59.97 USD"]),
-        "64.47 USD"
-    );
-    let text = fail(
-        &store,
-        &["run", "--target", "python", "with_tax", "59.97 USD"],
-    );
-    assert!(
-        text.ends_with(": the python target does not have this node yet"),
-        "{text}"
-    );
+    assert_eq!(both(&store, &["with_tax", "59.97 USD"]), "64.47 USD");
+    assert_eq!(both(&store, &["with_tax", "-0.005 JPY"]), "-0.01 JPY");
+    assert_eq!(both(&store, &["with_tax", "0.465 EUR"]), "0.5 EUR");
+    let text = both(&store, &["with_tax", "x USD"]);
+    assert!(text.starts_with("error: argument \"x USD\""), "{text}");
 
     // An external node, Match and Result: twice(text) is the number
     // in the text two times, or 0 if the text is not a number.

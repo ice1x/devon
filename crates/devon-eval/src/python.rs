@@ -26,11 +26,22 @@ fn text(text: &str) -> String {
 /// A type as a Python value, if this target has it.
 fn ty(ty: &Type) -> Option<String> {
     Some(match ty {
-        Type::Int | Type::Bool | Type::Text => format!("\"{ty}\""),
+        Type::Fn(_) => return None,
         Type::Option(inner) => format!("(\"Option\", {})", self::ty(inner)?),
         Type::Result(ok, error) => format!("(\"Result\", {}, {})", self::ty(ok)?, self::ty(error)?),
-        _ => return None,
+        _ => format!("\"{ty}\""),
     })
+}
+
+/// A type that Python code gives and takes as it is, without a Devon
+/// class around it. Only such types cross a Python binding.
+fn plain(ty: &Type) -> bool {
+    match ty {
+        Type::Int | Type::Bool | Type::Text => true,
+        Type::Option(inner) => plain(inner),
+        Type::Result(ok, error) => plain(ok) && plain(error),
+        _ => false,
+    }
 }
 
 fn list(items: impl Iterator<Item = String>) -> String {
@@ -79,6 +90,12 @@ fn code(
         let data = match &node.kind {
             Kind::Int(number) => number.to_string(),
             Kind::Text(value) => text(value),
+            Kind::Decimal(number) => format!("Dec({}, {})", number.units(), number.scale()),
+            Kind::Date(date) => format!("Date({})", date.days()),
+            Kind::DateTime(moment) => format!("DateTime({}, {})", moment.millis(), moment.offset()),
+            Kind::Duration(duration) => format!("Duration({})", duration.0),
+            Kind::Money(currency) => format!("\"{currency}\""),
+            Kind::Round { places, mode } => format!("({places}, \"{mode}\")"),
             Kind::Param { depth, index, ty } => {
                 self::ty(ty).ok_or_else(missing)?;
                 format!("({depth}, {index})")
@@ -95,6 +112,12 @@ fn code(
         let body = match &node.kind {
             Kind::Int(_)
             | Kind::Text(_)
+            | Kind::Decimal(_)
+            | Kind::Date(_)
+            | Kind::DateTime(_)
+            | Kind::Duration(_)
+            | Kind::Money(_)
+            | Kind::Round { .. }
             | Kind::Add
             | Kind::Mul
             | Kind::Less
@@ -103,12 +126,6 @@ fn code(
             | Kind::None(_)
             | Kind::Ok(_)
             | Kind::Err(_) => format!("T[{i}].strict({})", run(0)),
-            Kind::Decimal(_)
-            | Kind::Date(_)
-            | Kind::DateTime(_)
-            | Kind::Duration(_)
-            | Kind::Money(_)
-            | Kind::Round { .. } => return Err(missing()),
             Kind::If => {
                 let (truth, yes, no) = (inputs[0], inputs[1], inputs[2]);
                 format!("n{yes}(e) if T[{i}].truth(n{truth}(e)) else n{no}(e)")
@@ -131,7 +148,10 @@ fn code(
                 else {
                     return Err(fail(*hash, node, Fault::Unchecked));
                 };
-                params(&Type::Fn(signature.clone().into())).ok_or_else(missing)?;
+                let types = signature.params.iter().chain([&signature.result]);
+                if !types.clone().all(plain) {
+                    return Err(missing());
+                }
                 let result = ty(&signature.result).ok_or_else(missing)?;
                 match bound(*hash) {
                     Some(function) => format!("T[{i}].bound({}, {result})", text(&function)),
@@ -307,38 +327,207 @@ mod tests {
     }
 
     #[test]
-    fn what_python_does_not_have_yet_is_a_clear_error() {
+    fn a_python_binding_takes_only_plain_types() {
         let mut g = Graph::default();
-        let error = |g: &Graph, hash| {
-            python_program(&|hash| g.0.node(hash), hash, &|_| None)
-                .unwrap_err()
-                .to_string()
-        };
-        let end = ": the python target does not have this node yet";
-        let rate = g.add(Kind::Decimal(Decimal::new(15, 1).unwrap()), &[]);
-        assert_eq!(error(&g, rate), format!("Decimal {rate:?}{end}"));
-        let (depth, index, ty) = (0, 0, Type::Money);
-        let price = g.add(Kind::Param { depth, index, ty }, &[]);
         let signature = Signature {
-            params: vec![Type::Money],
-            result: Type::Money,
-        };
-        let signature = g.add(Kind::Signature(signature), &[]);
-        let same = g.add(Kind::Fn, &[signature, price]);
-        assert_eq!(error(&g, same), format!("Param {price:?}{end}"));
-        // The parameter is not read, but the program still takes it.
-        let one = g.int(1);
-        let signature = Signature {
-            params: vec![Type::Date],
+            params: vec![Type::Decimal],
             result: Type::Int,
         };
         let signature = g.add(Kind::Signature(signature), &[]);
-        let unused = g.add(Kind::Fn, &[signature, one]);
-        assert_eq!(error(&g, unused), format!("Fn {unused:?}{end}"));
-        assert!(
-            error(&g, price).contains("parameter"),
-            "only a checked program gets code"
-        );
+        let (package, version, symbol) = ("pypi".into(), "1".into(), "f".into());
+        let external = External {
+            package,
+            version,
+            symbol,
+            lock: [0; 32],
+        };
+        let external = g.add(Kind::External(Box::new(external)), &[signature]);
+        let error = python_program(&|hash| g.0.node(hash), external, &|_| None).unwrap_err();
+        let end = ": the python target does not have this node yet";
+        assert_eq!(error.to_string(), format!("External {external:?}{end}"));
+    }
+
+    /// Run the Python runtime on cases and give one line for each.
+    fn python(cases: &[Vec<String>]) -> Vec<String> {
+        use std::io::Write;
+        let harness = r#"
+import json
+for op, *args in json.loads(sys.stdin.read()):
+    if op == "add":
+        a, b = Dec.parse(args[0]), Dec.parse(args[1])
+        out = a.add(b)
+    elif op == "mul":
+        a, b = Dec.parse(args[0]), Dec.parse(args[1])
+        out = a.mul(b)
+    elif op == "less":
+        out = "true" if less(Dec.parse(args[0]), Dec.parse(args[1])) else "false"
+    elif op == "round":
+        out = Dec.parse(args[0]).round(int(args[1]), args[2])
+    elif op == "plus":
+        out = DateTime.parse(args[0]).plus(Duration.parse(args[1]))
+    else:
+        kind = {"decimal": Dec, "date": Date, "datetime": DateTime, "duration": Duration}[op]
+        out = kind.parse(args[0]) if args[0].isascii() else None
+    print("none" if out is None else out)
+"#;
+        let mut child = std::process::Command::new("python3")
+            .args(["-c", &format!("{RUNTIME}\n{harness}")])
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .expect("python3 is needed for this test");
+        let input = format!("{:?}", cases).replace("], [", "],[");
+        child
+            .stdin
+            .take()
+            .unwrap()
+            .write_all(input.as_bytes())
+            .unwrap();
+        let output = child.wait_with_output().unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .map(str::to_owned)
+            .collect()
+    }
+
+    #[test]
+    fn python_gives_the_same_business_values_as_rust() {
+        use devon_core::{DateTime, Duration, Rounding};
+        use std::str::FromStr;
+        let show = |value: Option<String>| value.unwrap_or("none".into());
+        let case = |parts: &[&str]| {
+            parts
+                .iter()
+                .map(|part| part.to_string())
+                .collect::<Vec<_>>()
+        };
+        let (mut cases, mut want) = (vec![], vec![]);
+
+        let numbers = [
+            "0",
+            "1",
+            "-1",
+            "0.5",
+            "-0.5",
+            "2.5",
+            "-2.5",
+            "1.005",
+            "-1.005",
+            "12.3400",
+            "0.0001",
+            "99999999999999999999999999999999999999",
+            "170141183460469231731687303715884105727",
+            "-170141183460469231731687303715884105728",
+            "0.00000000000000000000000000000000000001",
+            "1e3",
+            ".5",
+            "5.",
+            "-",
+            "",
+            "+1",
+            "1٣",
+        ];
+        let good: Vec<_> = numbers
+            .iter()
+            .filter(|text| Decimal::from_str(text).is_ok())
+            .collect();
+        for text in numbers {
+            cases.push(case(&["decimal", text]));
+            want.push(show(Decimal::from_str(text).ok().map(|n| n.to_string())));
+        }
+        for (a, b) in good.iter().flat_map(|a| good.iter().map(move |b| (a, b))) {
+            let (x, y) = (Decimal::from_str(a).unwrap(), Decimal::from_str(b).unwrap());
+            cases.push(case(&["add", a, b]));
+            want.push(show(x.checked_add(y).map(|n| n.to_string())));
+            cases.push(case(&["mul", a, b]));
+            want.push(show(x.checked_mul(y).map(|n| n.to_string())));
+            cases.push(case(&["less", a, b]));
+            want.push((x < y).to_string());
+        }
+        for text in &good {
+            for (mode, name) in Rounding::ALL {
+                for places in 0..4u8 {
+                    cases.push(case(&["round", text, &places.to_string(), name]));
+                    want.push(
+                        Decimal::from_str(text)
+                            .unwrap()
+                            .round(places, mode)
+                            .to_string(),
+                    );
+                }
+            }
+        }
+
+        let dates = [
+            "2026-12-18",
+            "0001-01-01",
+            "9999-12-31",
+            "2024-02-29",
+            "2023-02-29",
+            "10000-01-01",
+            "2026-1-18",
+            "2026-12-18x",
+            "0000-12-31",
+        ];
+        for text in dates {
+            cases.push(case(&["date", text]));
+            want.push(show(
+                devon_core::Date::from_str(text).ok().map(|d| d.to_string()),
+            ));
+        }
+        let moments = [
+            "2026-12-18T09:30:00+03:00",
+            "2026-12-18T09:30:00Z",
+            "2026-12-18T09:30:00.250-05:30",
+            "2026-12-18T09:30:00+24:00",
+            "2026-12-18T09:30:00+23:59",
+            "0001-01-01T00:00:00+00:01",
+            "0001-01-01T00:00:00-00:01",
+            "9999-12-31T23:59:59.999-23:59",
+            "2026-12-18T24:00:00Z",
+            "2026-12-18T09:30:00",
+            "2026-12-18T09:30:00+0300",
+            "2026-12-18T09:30:00.5Z",
+        ];
+        let durations = [
+            "90s",
+            "0.25s",
+            "-3600s",
+            "0.0005s",
+            "1s5",
+            "9223372036854775.807s",
+            "9223372036854775.808s",
+            "-86400000000s",
+        ];
+        for text in moments {
+            cases.push(case(&["datetime", text]));
+            want.push(show(DateTime::from_str(text).ok().map(|d| d.to_string())));
+        }
+        for text in durations {
+            cases.push(case(&["duration", text]));
+            want.push(show(Duration::from_str(text).ok().map(|d| d.to_string())));
+        }
+        for moment in moments
+            .iter()
+            .filter_map(|text| DateTime::from_str(text).ok())
+        {
+            for duration in durations
+                .iter()
+                .filter_map(|text| Duration::from_str(text).ok())
+            {
+                cases.push(case(&["plus", &moment.to_string(), &duration.to_string()]));
+                want.push(show(moment.plus(duration).map(|d| d.to_string())));
+            }
+        }
+
+        let got = python(&cases);
+        assert_eq!(got.len(), cases.len());
+        for ((case, want), got) in cases.iter().zip(&want).zip(&got) {
+            assert_eq!(got, want, "{case:?}");
+        }
+        assert!(cases.len() > 800, "{}", cases.len());
     }
 
     #[test]

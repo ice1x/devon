@@ -219,7 +219,8 @@ Python is the second target language, and WSGI is the second web framework. Both
 - `devon export app.py` writes the route table and the handlers as one Python file. It does not need Devon to run. `app` in it is a WSGI app for any WSGI server; `python3 app.py 8080` serves it with the standard library.
 - The file has the runtime (`crates/devon-eval/src/runtime.py`) at the top, so it needs only Python.
 - A Python binding names a function as `module:name`: `devon bind length builtins:len --target python`. Python has no types to check on save, so the runtime checks the result of a bound function on every call. An `Option` is `None` or the value. For a result type `Result<T, Text>`, a raised error becomes `Err(text)`.
-- It has `Int`, `Bool`, `Text`, `Option`, `Result`, functions, loops and external nodes. Decimal, money and time values are not in it yet (task 00040): such a program gets a clear error, not a wrong result.
+- It has every kind and type of the interpreter. Decimal, money and time values are small classes in the runtime with the same integer rules as devon-core. A test runs more than 800 edge cases (overflow, rounding modes, bad text, calendar days, offsets) in Rust and in Python and wants the same text.
+- A Python binding gives and takes only `Int`, `Bool`, `Text`, `Option` and `Result`; Python has no exact Devon types to give.
 
 Code: `crates/devon-eval/src/python.rs` (generator), `runtime.py` (runtime and web app).
 
@@ -382,7 +383,11 @@ Do not start before the PoC is done.
 - [x] 00037 - Records on rhizodat: names with history, examples, review status
 - [x] 00038 - Knowledge links (`IMPLEMENTS`, `DOCUMENTED_BY`, `DECIDED_IN`) to a node hash; a link becomes stale when the node changes
 - [x] 00039 - AI context: one node with its signature, neighbours, examples and linked requirements, inside a token budget; also through drevo-mcp
-- [ ] 00040 - Python target: decimal, money and time values, with the same results as the interpreter
+- [x] 00040 - Python target: decimal, money and time values, with the same results as the interpreter
+- [ ] 00041 - Targets as data: a target is a folder with a runtime file and one code template for each kind of node; anyone can add or change a target without changing Devon; one shared test kit every target must pass
+- [ ] 00042 - Go target, made with 00041
+- [ ] 00043 - TypeScript target, made with 00041
+- [ ] 00044 - Unison target, made with 00041
 
 Rules for this stage:
 
