@@ -743,3 +743,43 @@ fn a_changed_function_gets_a_new_hash_and_the_old_one_still_runs() {
     let line = devon(&store, &["deps", &old_fn, "--depth", "0"]);
     assert_eq!(line, format!("{old_fn} Fn\n"));
 }
+
+#[test]
+fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
+    let store = store("targets");
+    demo(&store);
+    let folder = std::path::Path::new(&store).with_file_name("targets");
+    assert!(devon(&store, &["targets"]).starts_with("rust, python\n"));
+    let said = devon(&store, &["new-target", "loud"]);
+    assert_eq!(
+        said.trim(),
+        format!("python -> {}", folder.join("loud").display())
+    );
+    assert!(devon(&store, &["targets"]).starts_with("rust, loud, python\n"));
+    let text = fail(&store, &["new-target", "loud"]);
+    assert!(text.ends_with("loud is there already"), "{text}");
+
+    // The new target prints "result: " before each result.
+    let file = folder.join("loud/target.txt");
+    let templates = std::fs::read_to_string(&file).unwrap();
+    let templates = templates.replace(
+        "start({params}, {root})",
+        "print(\"result:\", end=\" \")\n    start({params}, {root})",
+    );
+    std::fs::write(&file, templates).unwrap();
+    assert_eq!(
+        devon(&store, &["run", "--target", "loud", "max", "3", "5"]),
+        "result: 5\n"
+    );
+    assert_eq!(
+        devon(&store, &["run", "--target", "python", "max", "3", "5"]),
+        "5\n"
+    );
+    let said = devon(&store, &["kit", "loud"]);
+    assert!(said.starts_with("loud: 1163 cases, all the same"), "{said}");
+    let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
+    assert_eq!(
+        text,
+        "error: no target \"cobol\"; there are: rust, loud, python"
+    );
+}

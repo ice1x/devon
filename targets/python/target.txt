@@ -1,0 +1,117 @@
+Python target of Devon. A line "== key" starts a template; it goes to
+the next such line. Devon fills in each {word} it knows. This first
+part, before any key, is a comment.
+
+== runtime
+runtime.py
+== extension
+py
+== run
+python3 {file}
+== file
+{runtime}
+
+T = [
+{sites}]
+{functions}
+{main}
+== site
+    Site("{kind}", "{hash}", {data}),
+== function
+# {kind} {full}
+def {name}(e):
+    return {body}
+
+== name
+n{i}
+== call
+{name}(e)
+== list
+[{items}]
+== text
+bytes.fromhex("{hex}").decode()
+== true
+True
+== false
+False
+== data
+None
+== data Int
+{n}
+== data Text
+{text}
+== data Decimal
+Dec({units}, {scale})
+== data Date
+Date({days})
+== data DateTime
+DateTime({millis}, {offset})
+== data Duration
+Duration({millis})
+== data Money
+"{currency}"
+== data Round
+({places}, "{mode}")
+== data Param
+({depth}, {index})
+== code strict
+T[{i}].strict({inputs})
+== code If
+{1}(e) if T[{i}].truth({0}(e)) else {2}(e)
+== code Match
+T[{i}].pick({0}(e), lambda: {1}(e), lambda: {2}(e))
+== code Fn
+T[{i}].function({0}, e)
+== code Param
+T[{i}].param(e)
+== code Call
+T[{i}].call({0}(e), {inputs1})
+== code Loop
+T[{i}].repeat({0}(e), {1}(e), {2}(e))
+== code bound
+T[{i}].bound({function}, {result})
+== code unbound
+T[{i}].unbound()
+== keep run
+T[{i}].once(lambda: {body})
+== keep frame
+T[{i}].framed(e, {depth}, lambda: {body})
+== type Int
+"Int"
+== type Bool
+"Bool"
+== type Text
+"Text"
+== type Decimal
+"Decimal"
+== type Money
+"Money"
+== type Date
+"Date"
+== type DateTime
+"DateTime"
+== type Duration
+"Duration"
+== type Option
+("Option", {0})
+== type Result
+("Result", {0}, {1})
+== plain
+Int Bool Text Option Result
+== program
+if __name__ == "__main__":
+    start({params}, {root})
+== kit
+if __name__ == "__main__":
+    check([
+{cases}    ])
+== case
+        ({params}, {root}, {args}),
+== app
+ROUTES = [
+{routes}]
+
+if __name__ == "__main__":
+    serve(int(sys.argv[1]))
+== route
+    ({method}, {path}, {keys}, {body}, {root}, {params}),

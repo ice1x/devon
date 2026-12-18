@@ -1,9 +1,11 @@
-//! Run generated code: Rust through cargo, Python through `python3`.
+//! Run generated code: Rust through cargo, a data target by its own
+//! run command.
 //!
 //! All Rust programs live in one cargo project, one file each, named by the
 //! hash of the program. They share one target folder, so the runtime
 //! is built once.
 
+use crate::target::Target;
 use devon_core::Hash;
 use devon_store::Result;
 use std::{env::consts::EXE_SUFFIX, fs, path::Path, process::Command};
@@ -46,20 +48,31 @@ pub fn run(folder: &Path, program: Hash, source: &str, args: &[String]) -> Resul
             return Err(format!("cargo did not build the program:\n{error}").into());
         }
     }
-    output(Command::new(built).args(args))
+    output(Command::new(built).args(args).output()?)
 }
 
-/// Write the Python source of a program, then run it.
-pub fn python(folder: &Path, program: Hash, source: &str, args: &[String]) -> Result<String> {
-    let file = folder.join(format!("python/p{program}.py"));
-    fs::create_dir_all(folder.join("python"))?;
+/// Write the source of a program in a data target, then run it.
+pub fn script(
+    folder: &Path,
+    target: &Target,
+    name: &str,
+    source: &str,
+    args: &[String],
+) -> Result<String> {
+    let folder = folder.join(&target.name);
+    let file = folder.join(format!("{name}.{}", target.extension()?));
+    fs::create_dir_all(&folder)?;
     fs::write(&file, source)?;
-    output(Command::new("python3").arg(file).args(args))
+    let command = target.command(&file)?;
+    let (program, words) = command
+        .split_first()
+        .ok_or("a target needs a run command")?;
+    let run = Command::new(program).args(words).args(args).output();
+    output(run.map_err(|error| format!("{program}: {error}"))?)
 }
 
 /// What a program printed, or its error text.
-fn output(program: &mut Command) -> Result<String> {
-    let run = program.output()?;
+fn output(run: std::process::Output) -> Result<String> {
     let text = |bytes| String::from_utf8_lossy(bytes).trim_end().to_owned();
     match run.status.success() {
         true => Ok(text(&run.stdout)),

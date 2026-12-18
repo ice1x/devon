@@ -1,4 +1,4 @@
-# The Devon runtime for Python. Devon adds the code of a program below.
+# The Devon runtime for Python. Devon puts the code of a program below it.
 import http
 import importlib
 import re
@@ -439,14 +439,29 @@ class Site:
         return value
 
 
+def run(params, program, args):
+    """Read the arguments by the types of the parameters, run, give the text."""
+    values = [read(ty, value) for ty, value in zip(params, args)]
+    value = program(None)
+    return text(value(values) if isinstance(value, Fn) else value)
+
+
 def start(params, program):
-    """Read the arguments by the types of the parameters, run, print."""
     try:
-        args = [read(ty, value) for ty, value in zip(params, sys.argv[1:])]
-        value = program(None)
-        print(text(value(args) if isinstance(value, Fn) else value))
+        print(run(params, program, sys.argv[1:]))
     except (Fault, ValueError) as error:
         sys.exit(str(error))
+
+
+def check(cases):
+    """The test kit: one line for each case, a result or an error, with
+    a back slash and a new line written as two characters."""
+    for params, program, args in cases:
+        try:
+            line = run(params, program, args)
+        except (Fault, ValueError) as error:
+            line = f"error: {error}"
+        print(line.replace("\\", "\\\\").replace("\n", "\\n"))
 
 
 def respond(method, path, query, body):

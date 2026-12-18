@@ -203,7 +203,7 @@ impl Program<'_> {
 }
 
 /// Where compiled code keeps the result of a node.
-pub(crate) enum Keep {
+pub enum Keep {
     No,
     /// One result for the whole run.
     Run,
@@ -212,7 +212,7 @@ pub(crate) enum Keep {
 }
 
 /// One node of a plan: function number `i` of the generated code.
-pub(crate) struct Step {
+pub struct Step {
     pub hash: Hash,
     pub node: Node,
     /// The numbers of the inputs that are values.
@@ -222,9 +222,9 @@ pub(crate) struct Step {
 
 /// What every target language needs to write code for some programs:
 /// their nodes, inputs first, and the number and type of each program.
-pub(crate) type Plan = (Vec<Step>, Vec<(usize, Type)>);
+pub type Plan = (Vec<Step>, Vec<(usize, Type)>);
 
-pub(crate) fn plan(get: Lookup, programs: &[Hash]) -> Result<Plan, EvalError> {
+pub fn plan(get: Lookup, programs: &[Hash]) -> Result<Plan, EvalError> {
     let mut checker = Checker::new(get);
     let (nodes, index, uses) = (vec![], HashMap::new(), HashMap::new());
     let mut all = Program {
