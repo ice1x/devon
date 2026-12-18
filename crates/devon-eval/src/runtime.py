@@ -6,6 +6,258 @@ import sys
 import urllib.parse
 
 I64 = 1 << 63
+I128 = 1 << 127
+DAY = 86_400_000
+
+
+def fits(number, limit=I64):
+    return -limit <= number < limit
+
+
+def quotient(a, b):
+    """Integer division toward zero, as in Rust."""
+    q = abs(a) // abs(b)
+    return q if (a >= 0) == (b > 0) else -q
+
+
+def digits(text, start, end):
+    """A whole number written with exactly these characters, or None."""
+    part = text[start:end]
+    ok = len(part) == end - start and re.fullmatch("[0-9]+", part)
+    return int(part) if ok else None
+
+
+class Dec:
+    """The number units / 10^scale, with no zeros at the end of the
+    fraction. The same rules as `Decimal` in devon-core."""
+
+    __slots__ = ("units", "scale")
+
+    def __init__(self, units, scale):
+        while scale > 0 and units % 10 == 0:
+            units, scale = quotient(units, 10), scale - 1
+        self.units, self.scale = units, scale
+
+    @staticmethod
+    def new(units, scale):
+        number = Dec(units, scale)
+        return number if fits(units, I128) and number.scale <= 38 else None
+
+    def raised(self, scale):
+        if scale < self.scale or scale - self.scale > 38:
+            return None
+        units = self.units * 10 ** (scale - self.scale)
+        return units if fits(units, I128) else None
+
+    def add(self, other):
+        scale = max(self.scale, other.scale)
+        a, b = self.raised(scale), other.raised(scale)
+        if a is None or b is None or not fits(a + b, I128):
+            return None
+        return Dec.new(a + b, scale)
+
+    def mul(self, other):
+        units = self.units * other.units
+        return Dec.new(units, self.scale + other.scale) if fits(units, I128) else None
+
+    def cmp(self, other):
+        scale = max(self.scale, other.scale)
+        a, b = self.raised(scale), other.raised(scale)
+        if a is None:
+            # A number that does not fit is further from zero than the other.
+            a, b = self.units, 0
+        elif b is None:
+            a, b = 0, other.units
+        return (a > b) - (a < b)
+
+    def round(self, places, mode):
+        if self.scale <= places:
+            return self
+        unit = 10 ** (self.scale - places)
+        whole = quotient(self.units, unit)
+        rest = abs(self.units - whole * unit)
+        half = (rest > unit - rest) - (rest < unit - rest)
+        if mode == "down" or half < 0:
+            up = False
+        elif mode == "half_even" and half == 0:
+            up = whole % 2 != 0
+        else:
+            up = True
+        sign = (self.units > 0) - (self.units < 0)
+        return Dec(whole + (sign if up else 0), places)
+
+    def __eq__(self, other):
+        return isinstance(other, Dec) and (self.units, self.scale) == (other.units, other.scale)
+
+    def __str__(self):
+        text = str(abs(self.units)).rjust(self.scale + 1, "0")
+        whole, fraction = text[: len(text) - self.scale], text[len(text) - self.scale :]
+        return ("-" if self.units < 0 else "") + whole + ("." + fraction if self.scale else "")
+
+    @staticmethod
+    def parse(text):
+        number = text[1:] if text.startswith("-") else text
+        whole, point, fraction = number.partition(".")
+        good = re.fullmatch("[0-9]+", whole) and re.fullmatch("[0-9]*", fraction)
+        if not good or (point and not fraction) or len(fraction) > 255:
+            return None
+        units = int(whole + fraction)
+        if units >= I128:
+            return None
+        return Dec.new(-units if number != text else units, len(fraction))
+
+
+class Money:
+    def __init__(self, amount, currency):
+        self.amount, self.currency = amount, currency
+
+    def __eq__(self, other):
+        return isinstance(other, Money) and (self.amount, self.currency) == (other.amount, other.currency)
+
+    def __str__(self):
+        return f"{self.amount} {self.currency}"
+
+
+def to_days(year, month, day):
+    year = year - 1 if month <= 2 else year
+    era, in_era = year // 400, year % 400
+    in_year = (153 * (month - 3 if month > 2 else month + 9) + 2) // 5 + day - 1
+    return era * 146_097 + in_era * 365 + in_era // 4 - in_era // 100 + in_year - 719_468
+
+
+def from_days(days):
+    days += 719_468
+    era, in_era = days // 146_097, days % 146_097
+    year = (in_era - in_era // 1460 + in_era // 36_524 - in_era // 146_096) // 365
+    in_year = in_era - (365 * year + year // 4 - year // 100)
+    part = (5 * in_year + 2) // 153
+    month = part + 3 if part < 10 else part - 9
+    return year + era * 400 + (month <= 2), month, in_year - (153 * part + 2) // 5 + 1
+
+
+class Date:
+    def __init__(self, days):
+        self.days = days
+
+    @staticmethod
+    def new(days):
+        return Date(days) if to_days(1, 1, 1) <= days <= to_days(9999, 12, 31) else None
+
+    def __eq__(self, other):
+        return isinstance(other, Date) and self.days == other.days
+
+    def __str__(self):
+        return "%04d-%02d-%02d" % from_days(self.days)
+
+    @staticmethod
+    def parse(text):
+        date = digits(text, 0, 4), digits(text, 5, 7), digits(text, 8, 10)
+        if None in date:
+            return None
+        days = to_days(*date)
+        real = len(text) == 10 and text[4] == "-" and text[7] == "-" and from_days(days) == date
+        return Date.new(days) if real else None
+
+
+class DateTime:
+    """A moment in milliseconds from 1970 UTC, shown at an offset in minutes."""
+
+    def __init__(self, millis, offset):
+        self.millis, self.offset = millis, offset
+
+    @staticmethod
+    def new(millis, offset):
+        local = millis + offset * 60_000
+        good = fits(millis) and fits(local) and abs(offset) < 24 * 60
+        return DateTime(millis, offset) if good and Date.new(local // DAY) else None
+
+    def plus(self, duration):
+        return DateTime.new(self.millis + duration.millis, self.offset)
+
+    def __eq__(self, other):
+        return isinstance(other, DateTime) and (self.millis, self.offset) == (other.millis, other.offset)
+
+    def __str__(self):
+        local = self.millis + self.offset * 60_000
+        seconds, millis = divmod(local % DAY, 1000)
+        year, month, day = from_days(local // DAY)
+        text = "%04d-%02d-%02dT%02d:%02d:%02d" % (year, month, day, seconds // 3600, seconds // 60 % 60, seconds % 60)
+        text += ".%03d" % millis if millis else ""
+        sign = "-" if self.offset < 0 else "+"
+        return text + "%s%02d:%02d" % (sign, abs(self.offset) // 60, abs(self.offset) % 60)
+
+    @staticmethod
+    def parse(text):
+        date = Date.parse(text[:10])
+        clock = digits(text, 11, 13), digits(text, 14, 16), digits(text, 17, 19)
+        if date is None or None in clock or len(text) < 20:
+            return None
+        marks = (text[10], text[13], text[16]) == ("T", ":", ":")
+        millis, zone = (digits(text, 20, 23), text[23:]) if text[19] == "." else (0, text[19:])
+        if millis is None or zone == "":
+            return None
+        if zone == "Z":
+            offset = 0
+        else:
+            hours, minutes = digits(zone, 1, 3), digits(zone, 4, 6)
+            good = len(zone) == 6 and zone[3] == ":" and zone[0] in "+-"
+            if hours is None or minutes is None or not good or minutes >= 60:
+                return None
+            offset = (-1 if zone[0] == "-" else 1) * (hours * 60 + minutes)
+        hour, minute, second = clock
+        if not (marks and hour < 24 and minute < 60 and second < 60):
+            return None
+        local = date.days * DAY + ((hour * 60 + minute) * 60 + second) * 1000 + millis
+        return DateTime.new(local - offset * 60_000, offset)
+
+
+class Duration:
+    def __init__(self, millis):
+        self.millis = millis
+
+    def __eq__(self, other):
+        return isinstance(other, Duration) and self.millis == other.millis
+
+    def __str__(self):
+        return f"{Dec(self.millis, 3)}s"
+
+    @staticmethod
+    def parse(text):
+        seconds = Dec.parse(text[:-1]) if text.endswith("s") else None
+        millis = seconds and seconds.raised(3)
+        return Duration(millis) if millis is not None and fits(millis) else None
+
+
+def less(a, b):
+    if isinstance(a, Money):
+        a, b = a.amount, b.amount
+    if isinstance(a, Dec):
+        return a.cmp(b) < 0
+    key = {Date: "days", DateTime: "millis", Duration: "millis"}.get(type(a))
+    return getattr(a, key) < getattr(b, key) if key else a < b
+
+
+def add(a, b):
+    """None if the result does not fit in its type."""
+    if isinstance(a, Money):
+        amount = a.amount.add(b.amount)
+        return amount and Money(amount, a.currency)
+    if isinstance(a, DateTime):
+        return a.plus(b)
+    if isinstance(a, Duration):
+        return Duration(a.millis + b.millis) if fits(a.millis + b.millis) else None
+    if isinstance(a, Dec):
+        return a.add(b)
+    return a + b if isinstance(a, str) or fits(a + b) else None
+
+
+def mul(a, b):
+    if isinstance(a, Money):
+        amount = a.amount.mul(b)
+        return amount and Money(amount, a.currency)
+    if isinstance(a, Dec):
+        return a.mul(b)
+    return a * b if fits(a * b) else None
 
 
 class Fault(Exception):
@@ -53,8 +305,17 @@ def read(ty, value):
         return value
     if ty == "Bool" and value in ("true", "false"):
         return value == "true"
-    if ty == "Int" and re.fullmatch("[+-]?[0-9]+", value) and -I64 <= int(value) < I64:
+    if ty == "Int" and re.fullmatch("[+-]?[0-9]+", value) and fits(int(value)):
         return int(value)
+    if ty == "Money" and " " in value:
+        amount, currency = value.split(" ", 1)
+        amount = Dec.parse(amount)
+        if amount and re.fullmatch("[A-Z]{3}", currency):
+            return Money(amount, currency)
+    parse = {"Decimal": Dec, "Date": Date, "DateTime": DateTime, "Duration": Duration}.get(ty)
+    value_read = parse and value.isascii() and parse.parse(value)
+    if value_read:
+        return value_read
     raise ValueError(f'argument "{value}" is not a value of type {ty}')
 
 
@@ -77,17 +338,26 @@ class Site:
 
     def strict(self, inputs):
         kind = self.kind
-        if kind in ("Int", "Text"):
+        if kind in ("Int", "Text", "Decimal", "Date", "DateTime", "Duration"):
             return self.data
         if kind in ("Some", "None", "Ok", "Err"):
             return (kind, *inputs)
+        if kind == "Money":
+            return Money(inputs[0], self.data)
+        if kind == "Round":
+            value = inputs[0]
+            if isinstance(value, Money):
+                return Money(value.amount.round(*self.data), value.currency)
+            return value.round(*self.data)
         a, b = inputs
         if kind == "Equal":
             return a == b
+        if isinstance(a, Money) and isinstance(b, Money) and a.currency != b.currency:
+            raise self.fail("the two amounts have different currencies")
         if kind == "Less":
-            return a < b
-        result = a + b if kind == "Add" else a * b
-        if isinstance(result, int) and not -I64 <= result < I64:
+            return less(a, b)
+        result = add(a, b) if kind == "Add" else mul(a, b)
+        if result is None:
             raise self.fail("the result does not fit in its type")
         return result
 
