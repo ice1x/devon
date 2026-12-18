@@ -154,6 +154,10 @@ dependencies = [
 [[package]]
 name = "devon-eval"
 version = "0.0.0"
+dependencies = [
+ "devon-core",
+ "devon-store",
+]
 
 [[package]]
 name = "devon-store"
