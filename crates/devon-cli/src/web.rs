@@ -3,7 +3,7 @@
 //! request -> route -> typed values -> handler -> response. The route
 //! table is the `Route` nodes that have a name starting with `route/`.
 
-use crate::{argument, execute, params};
+use crate::{execute, params};
 use devon_core::Kind;
 use devon_eval::Value;
 use devon_store::{NameStore, NodeStore, Result};
@@ -64,8 +64,8 @@ fn handle<S: NodeStore + NameStore>(
         let args = types
             .iter()
             .zip(&values)
-            .map(|(ty, text)| argument(ty, text));
-        return Ok(match args.collect::<Result<_>>() {
+            .map(|(ty, text)| Value::parse(ty, text));
+        return Ok(match args.collect::<std::result::Result<_, _>>() {
             Ok(args) => answer(execute(store, *handler, args)?),
             Err(error) => reply(400, error),
         });
