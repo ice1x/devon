@@ -5,6 +5,11 @@
 //! next such line. Devon fills in each `{word}` it knows. Every target
 //! gets the same plan: one function for each node, results kept in the
 //! same places (`devon_eval::compiled::plan`). See `targets/python`.
+//!
+//! A bound function is `path:symbol`. The runtime may hold `{imports}`:
+//! the `import` template for each package of a bound function goes
+//! there, each on a new line, and `code bound` gets its short name as
+//! `{package}`.
 
 use devon_core::{Hash, Kind, Lookup, Node, Route, Type};
 use devon_eval::compiled::{Keep, Step, plan};
@@ -170,6 +175,7 @@ impl Target {
         };
         let name = |i: usize| fill(self.get("name").unwrap_or("n{i}"), &[("i", &i.to_string())]);
         let (mut sites, mut functions) = (String::new(), String::new());
+        let (mut imports, mut packages) = (String::new(), Vec::<String>::new());
         for (
             i,
             Step {
@@ -222,12 +228,31 @@ impl Target {
                         .ty(&signature.result)
                         .filter(|_| types.clone().all(|ty| self.plain(ty)));
                     let result = result.ok_or_else(|| missing(*hash, node))?;
-                    let (code, function) = match bound(*hash) {
-                        Some(function) => ("code bound", self.text(&function)?),
-                        None => ("code unbound", String::new()),
+                    let function = bound(*hash);
+                    let code = if function.is_some() {
+                        "code bound"
+                    } else {
+                        "code unbound"
                     };
                     let template = self.get(code).ok_or_else(|| missing(*hash, node))?;
-                    let values = [("i", &*index), ("function", &function), ("result", &result)];
+                    // `path:symbol`: the package gets a short name, imported once.
+                    let function = function.unwrap_or_default();
+                    let (path, symbol) = function.rsplit_once(':').unwrap_or(("", &function));
+                    let at = packages.iter().position(|known| known == path);
+                    let package = format!("b{}", at.unwrap_or(packages.len()));
+                    if at.is_none() && !path.is_empty() {
+                        let values = [("package", &*package), ("path", path)];
+                        imports += "\n";
+                        imports += &fill(self.get("import").unwrap_or_default(), &values);
+                        packages.push(path.to_owned());
+                    }
+                    let values = [
+                        ("i", &*index),
+                        ("function", &self.text(&function)?),
+                        ("result", &result),
+                        ("package", &package),
+                        ("symbol", symbol),
+                    ];
                     functions +=
                         &self.function(i, &name(i), node, *hash, &fill(template, &values), keep)?;
                     continue;
@@ -265,7 +290,7 @@ impl Target {
         }
         let main = main(&roots_out)?;
         let values = [
-            ("runtime", &*self.runtime),
+            ("runtime", &*fill(&self.runtime, &[("imports", &imports)])),
             ("sites", &sites),
             ("functions", &functions),
             ("main", &main),
@@ -575,6 +600,45 @@ mod tests {
         let error = python().program(&get, decimal, &|_| None).unwrap_err();
         let end = ": the python target does not have this node yet";
         assert_eq!(error.to_string(), format!("External {decimal:?}{end}"));
+    }
+
+    #[test]
+    fn a_package_of_bound_functions_is_imported_once() {
+        let mut g = Kit(Memory::default());
+        let upper = external(&mut g, vec![Type::Text], Type::Text);
+        let mut lower = g.0.node(upper).unwrap().unwrap();
+        let Kind::External(ref mut function) = lower.kind else {
+            unreachable!()
+        };
+        function.symbol = "lower".into();
+        let lower = g.add(lower.kind, &lower.inputs);
+        let text = g.add(Kind::Text("a".into()), &[]);
+        let (a, b) = (
+            g.add(Kind::Call, &[upper, text]),
+            g.add(Kind::Call, &[lower, text]),
+        );
+        let both = g.add(Kind::Add, &[a, b]);
+
+        let go = Target::load(Path::new("/no/folder"), "go").unwrap();
+        let bound = |hash| {
+            Some(
+                if hash == upper {
+                    "strings:ToUpper"
+                } else {
+                    "strings:ToLower"
+                }
+                .into(),
+            )
+        };
+        let source = go.program(&|hash| g.0.node(hash), both, &bound).unwrap();
+        assert_eq!(
+            source.matches("\nimport b0 \"strings\"").count(),
+            1,
+            "{source}"
+        );
+        assert!(source.contains(".bound(b0.ToUpper, \"Text\")"));
+        assert!(source.contains(".bound(b0.ToLower, \"Text\")"));
+        assert!(!source.contains("import b1"));
     }
 
     #[test]

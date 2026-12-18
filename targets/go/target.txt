@@ -1,8 +1,8 @@
 Go target of Devon. A line "== key" starts a template; it goes to the
 next such line. Devon fills in each {word} it knows. A run command of
 more than one line has one word on each line. Go builds first: `go run`
-would add a line to the error text. External nodes have no bindings in
-Go yet: Go cannot find a function by its name while it runs.
+would add a line to the error text. A binding names a Go function as
+`path:Name`, like `strconv:Atoi`; the file imports the package.
 
 == runtime
 runtime.go
@@ -79,6 +79,10 @@ T[{i}].param(e)
 T[{i}].call({0}(e), {inputs1})
 == code Loop
 T[{i}].repeat({0}(e), {1}(e), {2}(e))
+== import
+import {package} "{path}"
+== code bound
+T[{i}].bound({package}.{symbol}, {result})
 == code unbound
 T[{i}].unbound()
 == keep run

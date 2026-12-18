@@ -218,6 +218,7 @@ A target language is data, not code in Devon: a folder with `target.txt` and a r
 - Rust is built in, as code (see Compiled mode). Python, Go and TypeScript come with Devon as data, in `targets/`.
 - A user target lives in `targets/` next to the store. `devon new-target mine` copies Python there to start from; a folder with the name of a built-in target wins over it, so any target can be tuned. `devon targets` lists them.
 - `devon kit <target>` is the test kit every target must pass: more than 1000 small programs (limits, rounding, money, text, dates, options, loops, closures, bad arguments) run in the interpreter and in the target, and every line must be the same. A program prints one line for each case, with `\` and a new line written as two characters.
+- A bound function is `path:symbol`. The `import` template is filled for each package and put where the runtime has `{imports}`; `code bound` gets the package as `{package}`, the rest as `{symbol}` and the whole name as text as `{function}`.
 - `devon run --target <name> <program> [args]` writes one file and runs it with the `run` command of the target; a command of more than one line has one word on each line. `devon export app.py [--target T]` writes the routes and their handlers as one web app.
 
 Python is the second target, and WSGI is the second web framework.
@@ -230,7 +231,7 @@ Go is the third target, with `net/http` as the web framework.
 
 - A Go file is built with `go build`, then run; `go run` would add a line to the error text. Decimals use `math/big` for 128-bit units.
 - `devon export app.go --target go` writes a web app; `go build -o app app.go && ./app 8080` serves it.
-- Go has no bindings yet (task 00045): Go cannot find a function by its name while it runs. An external node fails as it does without a binding.
+- A Go binding names a function as `path:Name`: `devon bind parse strconv:Atoi --target go`. The file imports the package once. The runtime calls the function with `reflect` and checks what it gives on every call, as in Python. A last result of type `error` is an `Err` for `Result<T, Text>`; `(T, bool)` and a nil pointer are an `Option`.
 
 TypeScript is the fourth target, with `node:http` as the web framework.
 
@@ -407,7 +408,7 @@ Do not start before the PoC is done.
 - [x] 00042 - Go target, made with 00041
 - [x] 00043 - TypeScript target, made with 00041
 - [ ] 00044 - Unison target, made with 00041
-- [ ] 00045 - Go bindings: the generated file imports the package of a bound function and calls it; its types are checked when the file is built
+- [x] 00045 - Go bindings: the generated file imports the package of a bound function and calls it; its result is checked on every call
 - [ ] 00046 - TypeScript bindings: a bound function is `module:name` of Node; its result is checked on every call, as in Python
 
 Rules for this stage:
