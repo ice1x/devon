@@ -367,6 +367,8 @@ class Site:
             return (kind, *inputs)
         if kind == "Money":
             return Money(inputs[0], self.data)
+        if kind == "Not":
+            return not inputs[0]
         if kind == "Round":
             value = inputs[0]
             if isinstance(value, Money):

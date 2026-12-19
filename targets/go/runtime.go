@@ -572,6 +572,8 @@ func (s *Site) strict(inputs []Value) Value {
 		return Opt{s.kind, inputs[0]}
 	case "Money":
 		return Money{inputs[0].(Dec), s.data.(string)}
+	case "Not":
+		return !inputs[0].(bool)
 	case "Round":
 		round := s.data.(Round)
 		if money, ok := inputs[0].(Money); ok {

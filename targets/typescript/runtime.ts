@@ -411,6 +411,7 @@ class Site {
     if (["Int", "Text", "Decimal", "Date", "DateTime", "Duration"].includes(kind)) return this.data;
     if (["Some", "None", "Ok", "Err"].includes(kind)) return new Opt(kind, inputs[0]);
     if (kind === "Money") return new Money(inputs[0], this.data);
+    if (kind === "Not") return !inputs[0];
     if (kind === "Round") {
       const [places, mode] = this.data;
       const value = inputs[0];

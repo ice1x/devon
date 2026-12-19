@@ -71,6 +71,20 @@ func() Value {
 		}
 		return {2}(e)
 	}()
+== code And
+func() Value {
+		if T[{i}].truth({0}(e)) {
+			return {1}(e)
+		}
+		return false
+	}()
+== code Or
+func() Value {
+		if T[{i}].truth({0}(e)) {
+			return true
+		}
+		return {1}(e)
+	}()
 == code Match
 T[{i}].pick({0}(e), func() Value { return {1}(e) }, func() Value { return {2}(e) })
 == code Fn

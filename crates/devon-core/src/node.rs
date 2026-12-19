@@ -44,6 +44,12 @@ pub enum Kind {
         places: u8,
         mode: Rounding,
     },
+    /// The opposite of a `Bool`.
+    Not,
+    /// The second input runs only if the first is true.
+    And,
+    /// The second input runs only if the first is false.
+    Or,
     /// Are two values of one type the same?
     Equal,
     /// An `Option` with a value.
@@ -117,6 +123,9 @@ impl Kind {
             Self::Add => "Add",
             Self::Sub => "Sub",
             Self::Div { .. } => "Div",
+            Self::Not => "Not",
+            Self::And => "And",
+            Self::Or => "Or",
             Self::Mul => "Mul",
             Self::Less => "Less",
             Self::If => "If",
