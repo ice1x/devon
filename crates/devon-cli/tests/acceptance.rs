@@ -465,7 +465,11 @@ fn same(store: &str, targets: &[&str], args: &[&str]) -> String {
 
 /// The same, in the targets that have bindings.
 fn with_bindings(store: &str, args: &[&str]) -> String {
-    same(store, &["rust", "python", "go", "typescript"], args)
+    same(
+        store,
+        &["rust", "python", "go", "typescript", "unison"],
+        args,
+    )
 }
 
 fn every(store: &str, args: &[&str]) -> String {
@@ -537,6 +541,11 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
         &store,
         &["bind", &parse, "BigInt", "--target", "typescript"],
     );
+    let file = std::path::Path::new(&store).with_file_name("parse.u");
+    let unison = "parseInt : Text -> Either Text Int\nparseInt t = match Int.fromText t with\n  Some n -> Right n\n  None -> Left t\n";
+    std::fs::write(&file, unison).unwrap();
+    let function = format!("{}:parseInt", file.display());
+    devon(&store, &["bind", &parse, &function, "--target", "unison"]);
     let parsed = node(&store, &with_inputs("Call", &[&parse, &text]));
     let sum = node(&store, &with_inputs("Add", &[&number, &number]));
     let double = node(
@@ -849,6 +858,29 @@ fn go_calls_a_bound_function_and_checks_what_it_gives() {
     let text = fail(&store, &["run", "--target", "go", &wrong, "X"]);
     let end = r#": the bound function gave "x", which is not a value of type Int"#;
     assert!(text.ends_with(end), "{text}");
+}
+
+#[test]
+fn unison_calls_a_bound_function_and_checks_its_type_when_it_builds() {
+    let store = store("unison-bindings");
+    let bound = |name: &str, function: &str| {
+        let signature = r#"{"kind": "Signature", "params": ["Int"], "result": "Int"}"#;
+        let signature = node(&store, signature);
+        let lock = "00".repeat(32);
+        let json = format!(
+            r#"{{"kind": "External", "package": "unison", "version": "2", "symbol": "{name}", "lock": "{lock}", "inputs": ["{signature}"]}}"#
+        );
+        let external = node(&store, &json);
+        devon(&store, &["bind", &external, function, "--target", "unison"]);
+        external
+    };
+    let negate = bound("negate", "Int.negate");
+    let run = ["run", "--target", "unison"];
+    assert_eq!(devon(&store, &[&run[..], &[&negate, "5"]].concat()), "-5\n");
+    // Int.toText gives a Text, not an Int.
+    let text = bound("text", "Int.toText");
+    let text = fail(&store, &[&run[..], &[&text, "5"]].concat());
+    assert!(text.contains("but I expected:  Int"), "{text}");
 }
 
 #[test]

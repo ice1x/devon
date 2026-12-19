@@ -10,6 +10,8 @@
 //! the `import` template for each package of a bound function goes
 //! there, each on a new line, and `code bound` gets its short name as
 //! `{package}`. A function with no path gets the `global` template.
+//! A typed target also gets `{takes}` and `{gives}`, from the `take`,
+//! `from <Type>` and `to <Type>` templates (see `targets/unison`).
 
 use devon_core::{Hash, Kind, Lookup, Node, Route, Type};
 use devon_eval::compiled::{Keep, Step, plan};
@@ -132,13 +134,21 @@ impl Target {
 
     /// A type as a value of the target, if it has the type.
     fn ty(&self, ty: &Type) -> Option<String> {
+        self.shape("type", ty)
+    }
+
+    /// The `<key> <type>` template of a type, with the types inside it.
+    fn shape(&self, key: &str, ty: &Type) -> Option<String> {
         let (base, inner) = match ty {
             Type::Fn(_) => return None,
-            Type::Option(inner) => ("Option".into(), vec![self.ty(inner)?]),
-            Type::Result(ok, error) => ("Result".into(), vec![self.ty(ok)?, self.ty(error)?]),
+            Type::Option(inner) => ("Option".into(), vec![self.shape(key, inner)?]),
+            Type::Result(ok, error) => (
+                "Result".into(),
+                vec![self.shape(key, ok)?, self.shape(key, error)?],
+            ),
             ty => (ty.to_string(), vec![]),
         };
-        let template = self.get(&format!("type {base}"))?;
+        let template = self.get(&format!("{key} {base}"))?;
         let inner = |at: usize| inner.get(at).map_or("", String::as_str);
         Some(fill(template, &[("0", inner(0)), ("1", inner(1))]))
     }
@@ -254,10 +264,20 @@ impl Target {
                         imports += &fill(self.get("import").unwrap_or_default(), &values);
                         packages.push(path.to_owned());
                     }
+                    // A typed target needs code to take each argument and give the result.
+                    let mut takes = String::new();
+                    for (at, ty) in signature.params.iter().enumerate() {
+                        let from = self.shape("from", ty).unwrap_or_default();
+                        let take = self.get("take").unwrap_or_default();
+                        takes += &fill(take, &[("at", &at.to_string()), ("from", &from)]);
+                    }
+                    let gives = self.shape("to", &signature.result).unwrap_or_default();
                     let values = [
                         ("i", &*index),
                         ("kind", kind),
                         ("hash", &short),
+                        ("takes", &takes),
+                        ("gives", &gives),
                         ("function", &self.text(&function)?),
                         ("result", &result),
                         ("package", &package),
@@ -652,6 +672,21 @@ mod tests {
         assert!(source.contains(".bound(b0.ToUpper, \"Text\")"));
         assert!(source.contains(".bound(b0.ToLower, \"Text\")"));
         assert!(!source.contains("import b1"));
+    }
+
+    #[test]
+    fn a_typed_target_gets_code_to_take_and_give_each_type() {
+        let mut g = Kit(Memory::default());
+        let result = Type::result(Type::Int, Type::Text);
+        let find = external(&mut g, vec![Type::Text, Type::option(Type::Bool)], result);
+        let unison = Target::load(Path::new("/no/folder"), "unison").unwrap();
+        let bound = |_| Some("/a/find.u:find".into());
+        let source = unison
+            .program(&|hash| g.0.node(hash), find, &bound)
+            .unwrap();
+        assert_eq!(source.matches("\n-- load /a/find.u\n").count(), 1);
+        let call = "(toResult I T) (find (asText (arg 0 a)) ((asOption asBool) (arg 1 a)))";
+        assert!(source.contains(call), "{source}");
     }
 
     #[test]
