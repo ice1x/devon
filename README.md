@@ -243,7 +243,8 @@ Unison is the fifth target.
 
 - It needs `ucm` and only its builtins (`builtins.mergeio`), no library to download. Each program is built in a new codebase with a transcript, compiled, and run with `ucm run.compiled`.
 - Values are one Unison type `V`; decimal units are the builtin `Integer`. A fault is a user ability `Fail`, so the kit goes on after an error.
-- Unison code is pure, so results are not kept: a node read twice is computed twice. There is no web app yet.
+- Unison code is pure, so results are not kept: a node read twice is computed twice.
+- A Unison web app is a small HTTP/1.1 server on the socket builtins of ucm, with the same routes and errors as the others. Build `app.u` as `devon run` does (a transcript, `compile main`), then `ucm run.compiled app.u.uc -- 8080`.
 - A Unison binding names a builtin (`Int.negate`) or a function in a file (`/path/parse.u:parseInt`); the file is loaded before the program. Unison has types, so the result is not checked on every call: ucm checks the binding when it builds. `Option` is `Optional`, `Result<T, E>` is `Either E T`.
 - Typed targets get `{takes}` and `{gives}` in `code bound`: the `take`, `from <Type>` and `to <Type>` templates turn each argument into a value of the language and the result back.
 - The code templates also get `{kind}`, `{hash}` and `{data}`, so a target needs no table of nodes.
@@ -420,7 +421,7 @@ Do not start before the PoC is done.
 - [x] 00045 - Go bindings: the generated file imports the package of a bound function and calls it; its result is checked on every call
 - [x] 00046 - TypeScript bindings: a bound function is `module:name` of Node; its result is checked on every call, as in Python
 - [x] 00047 - Unison bindings: a bound function is a Unison builtin or `file.u:name`; ucm checks its type when it builds
-- [ ] 00048 - Unison web app: the same routes and errors as the other web apps, with only the builtins of ucm
+- [x] 00048 - Unison web app: the same routes and errors as the other web apps, with only the builtins of ucm
 
 Rules for this stage:
 

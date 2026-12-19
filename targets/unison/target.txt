@@ -7,7 +7,8 @@ not kept (no `once` cache): they are only computed again.
 
 A binding is a Unison function: a builtin such as `Int.negate`, or
 `file.u:name` for a function in a file, which is loaded first. ucm
-checks its type when it builds. There is no web app yet.
+checks its type when it builds. A web app is a small HTTP server on
+the socket builtins.
 
 == runtime
 runtime.u
@@ -138,5 +139,11 @@ main = do runMain {params} {root}
 main : '{IO, Exception} ()
 main = do kit ([]
 {cases}  )
+== app
+main : '{IO, Exception} ()
+main = do serve ([]
+{routes}  )
+== route
+    :+ Route {method} {path} {keys} {body} {params} {root}
 == case
     :+ Case {params} {root} {args}

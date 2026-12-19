@@ -506,17 +506,22 @@ loop count value body =
       _ -> value
   go +0 value
 
+-- A program called with its arguments.
+invoke : (Optional Frame ->{Fail} V) -> [V] ->{Fail} V
+invoke program values =
+  match program None with
+    F _ code env -> code (Some (Frame values env))
+    value -> value
+
+caught : '{Fail} a -> Either Text a
+caught f =
+  handle !f with cases
+    { x } -> Right x
+    { fail message -> _ } -> Left message
+
 -- Read the arguments by the types of the parameters, run, give the text.
 run : [Ty] -> (Optional Frame ->{Fail} V) -> [Text] -> Either Text Text
-run params program given =
-  attempt = do
-    values = parseAll params given
-    match program None with
-      F _ code env -> show (code (Some (Frame values env)))
-      value -> show value
-  handle !attempt with cases
-    { t } -> Right t
-    { fail message -> _ } -> Left message
+run params program given = caught do show (invoke program (parseAll params given))
 
 parseAll : [Ty] -> [Text] ->{Fail} [V]
 parseAll params argv =
@@ -564,6 +569,177 @@ kit list =
       put StdOut (escape line Text.++ "\n")
       each rest
   each list
+
+-- The web app: a method, a path with {} for a value, the query keys,
+-- whether it reads the body, the parameter types, the handler.
+type Route = Route Text Text [Text] Boolean [Ty] (Optional Frame ->{Fail} V)
+
+-- The text before and after the first `sep`.
+cut : Text -> Text -> Optional (Text, Text)
+cut sep t =
+  n = Text.size sep
+  go i =
+    if (i Nat.+ n) > Text.size t then None
+    else if Text.take n (Text.drop i t) == sep then Some (Text.take i t, Text.drop (i Nat.+ n) t)
+    else go (i Nat.+ 1)
+  go 0
+
+split : Text -> Text -> [Text]
+split sep t =
+  match cut sep t with
+    Some (first, rest) -> first +: split sep rest
+    None -> [t]
+
+-- %XX is a byte; with `plus`, + is a space.
+unquote : Boolean -> Text -> Text
+unquote plus t =
+  go = cases
+    ?% +: (a +: (b +: rest)) ->
+      match Bytes.fromBase16 (Text.toUtf8 (Char.toText a Text.++ Char.toText b)) with
+        Right byte -> byte Bytes.++ go rest
+        Left _ -> Text.toUtf8 "%" Bytes.++ go (a +: (b +: rest))
+    c +: rest ->
+      here = if plus && (c == ?+) then " " else Char.toText c
+      Text.toUtf8 here Bytes.++ go rest
+    [] -> Bytes.empty
+  match Text.fromUtf8.impl (go (Text.toCharList t)) with
+    Right text -> text
+    Left _ -> t
+
+-- The values in the {} parts of a path, if the path fits the pattern.
+fit : [Text] -> [Text] -> Optional [Text]
+fit parts got =
+  match (parts, got) with
+    ([], []) -> Some []
+    (p +: ps, g +: gs) ->
+      if (p == "{}") && (g != "") then
+        match fit ps gs with
+          Some rest -> Some (g +: rest)
+          None -> None
+      else if (p != "{}") && (p == g) then fit ps gs
+      else None
+    _ -> None
+
+-- The query values of the keys, or the first key that is missing.
+pairs : [(Text, Text)] -> [Text] -> Either Text [Text]
+pairs query = cases
+  [] -> Right []
+  key +: keys ->
+    find = cases
+      [] -> None
+      (k, v) +: rest -> if k == key then Some v else find rest
+    match (find query, pairs query keys) with
+      (None, _) -> Left key
+      (_, Left missing) -> Left missing
+      (Some v, Right vs) -> Right (v +: vs)
+
+-- Answer one web request: the status and the text.
+respond : [Route] -> Text -> Text -> [(Text, Text)] -> Text -> (Nat, Text)
+respond routes method path query body =
+  each = cases
+    [] -> (404, "no route for " Text.++ method Text.++ " " Text.++ path)
+    Route want pattern keys reads types handler +: rest ->
+      match (want == method, fit (split "/" pattern) (split "/" path)) with
+        (true, Some holes) ->
+          match pairs query keys with
+            Left key -> (400, "the query value \"" Text.++ key Text.++ "\" is missing")
+            Right found ->
+              values = holes List.++ found List.++ (if reads then [body] else [])
+              match caught do parseAll types values with
+                Left message -> (400, message)
+                Right args ->
+                  -- Nothing is a 404; an error value is a 400.
+                  match caught do invoke handler args with
+                    Left message -> (500, message)
+                    Right No -> (404, "not found")
+                    Right (Op tag v) -> (if tag == "Err" then 400 else 200, show v)
+                    Right value -> (200, show value)
+        _ -> each rest
+  each routes
+
+-- Read one request: the head and the body, by its Content-Length.
+receive : Socket -> Bytes ->{IO} (Text, Text)
+receive client got =
+  more _ =
+    match socketReceive.impl client 65536 with
+      Right bytes | Bytes.size bytes > 0 -> receive client (got Bytes.++ bytes)
+      _ -> ("", "")
+  size head =
+    sized = cases
+      [] -> 0
+      line +: rest ->
+        match cut ":" line with
+          Some (key, value) | Text.toLowercase key == "content-length" ->
+            match Nat.fromText (Text.drop 1 value) with
+              Some n -> n
+              None -> 0
+          _ -> sized rest
+    sized (split "\r\n" head)
+  match Text.fromUtf8.impl got with
+    Right t ->
+      match cut "\r\n\r\n" t with
+        Some (head, body) ->
+          if Bytes.size (Text.toUtf8 body) >= size head then (head, body) else more ()
+        None -> more ()
+    Left _ -> more ()
+
+answer : [Route] -> Socket ->{IO} ()
+answer routes client =
+  (head, body) = receive client Bytes.empty
+  (method, target) =
+    match split "\r\n" head with
+      line +: _ ->
+        match split " " line with
+          m +: (t +: _) -> (m, t)
+          _ -> ("", "")
+      [] -> ("", "")
+  (path, raw) =
+    match cut "?" target with
+      Some (p, q) -> (p, q)
+      None -> (target, "")
+  entries = cases
+    [] -> []
+    part +: rest ->
+      entry =
+        match cut "=" part with
+          Some (k, v) -> (unquote true k, unquote true v)
+          None -> (unquote true part, "")
+      entry +: entries rest
+  query = if raw == "" then [] else entries (split "&" raw)
+  (status, text) = respond routes method (unquote false path) query body
+  phrase =
+    match status with
+      200 -> "OK"
+      400 -> "Bad Request"
+      404 -> "Not Found"
+      _ -> "Internal Server Error"
+  bytes = Text.toUtf8 text
+  top =
+    "HTTP/1.1 " Text.++ Nat.toText status Text.++ " " Text.++ phrase
+      Text.++ "\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: "
+      Text.++ Nat.toText (Bytes.size bytes) Text.++ "\r\nConnection: close\r\n\r\n"
+  match socketSend.impl client (Text.toUtf8 top Bytes.++ bytes) with
+    _ -> ()
+  match closeSocket.impl client with
+    _ -> ()
+
+-- A small server on the builtins, for this machine only.
+serve : [Route] ->{IO, Exception} ()
+serve routes =
+  ok = cases
+    Right x -> x
+    Left failure -> Exception.raise failure
+  port = match !argv with
+    p +: _ -> p
+    [] -> "8080"
+  server = ok (serverSocket.impl (Some "127.0.0.1") port)
+  ok (listen.impl server)
+  _ = setBuffering.impl (stdHandle StdOut) NoBuffering
+  put StdOut ("listening on http://127.0.0.1:" Text.++ Nat.toText (ok (socketPort.impl server)) Text.++ "\n")
+  go _ =
+    answer routes (ok (socketAccept.impl server))
+    go ()
+  go ()
 
 h : Text -> Text
 h hex =
