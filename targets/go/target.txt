@@ -58,6 +58,8 @@ Duration{{millis}}
 "{currency}"
 == data Round
 Round{{places}, "{mode}"}
+== data Div
+Round{{places}, "{mode}"}
 == data Param
 [2]int{{depth}, {index}}
 == code strict

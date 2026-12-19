@@ -20,6 +20,21 @@ def quotient(a, b):
     return q if (a >= 0) == (b > 0) else -q
 
 
+def divide(n, d, mode):
+    """n / d as a whole number, rounded with mode."""
+    whole = quotient(n, d)
+    rest, unit = abs(n - whole * d), abs(d)
+    half = (rest > unit - rest) - (rest < unit - rest)
+    if mode == "down" or half < 0:
+        up = False
+    elif mode == "half_even" and half == 0:
+        up = whole % 2 != 0
+    else:
+        up = True
+    sign = 1 if (n < 0) == (d < 0) else -1
+    return whole + (sign if up else 0)
+
+
 def digits(text, start, end):
     """A whole number written with exactly these characters, or None."""
     part = text[start:end]
@@ -73,18 +88,15 @@ class Dec:
     def round(self, places, mode):
         if self.scale <= places:
             return self
-        unit = 10 ** (self.scale - places)
-        whole = quotient(self.units, unit)
-        rest = abs(self.units - whole * unit)
-        half = (rest > unit - rest) - (rest < unit - rest)
-        if mode == "down" or half < 0:
-            up = False
-        elif mode == "half_even" and half == 0:
-            up = whole % 2 != 0
-        else:
-            up = True
-        sign = (self.units > 0) - (self.units < 0)
-        return Dec(whole + (sign if up else 0), places)
+        return Dec(divide(self.units, 10 ** (self.scale - places), mode), places)
+
+    def div(self, other, places, mode):
+        """Both sides are made whole numbers first; None if one does not fit."""
+        shift = places + other.scale - self.scale
+        n, d = self.units * 10 ** max(shift, 0), other.units * 10 ** max(-shift, 0)
+        if abs(shift) > 38 or not fits(n, I128) or not fits(d, I128):
+            return None
+        return Dec.new(divide(n, d, mode), places)
 
     def __eq__(self, other):
         return isinstance(other, Dec) and (self.units, self.scale) == (other.units, other.scale)
@@ -252,6 +264,16 @@ def add(a, b, sign=1):
     return a + b if isinstance(a, str) else a + sign * b if fits(a + sign * b) else None
 
 
+def div(a, b, places, mode):
+    if isinstance(a, Money):
+        amount = a.amount.div(b, places, mode)
+        return amount and Money(amount, a.currency)
+    if isinstance(a, Dec):
+        return a.div(b, places, mode)
+    whole = divide(a, b, mode)
+    return whole if fits(whole) else None
+
+
 def mul(a, b):
     if isinstance(a, Money):
         amount = a.amount.mul(b)
@@ -357,7 +379,14 @@ class Site:
             raise self.fail("the two amounts have different currencies")
         if kind == "Less":
             return less(a, b)
-        result = mul(a, b) if kind == "Mul" else add(a, b, -1 if kind == "Sub" else 1)
+        if kind == "Div":
+            if b == 0 or b == Dec(0, 0):
+                raise self.fail("division by zero")
+            result = div(a, b, *self.data)
+        elif kind == "Mul":
+            result = mul(a, b)
+        else:
+            result = add(a, b, -1 if kind == "Sub" else 1)
         if result is None:
             raise self.fail("the result does not fit in its type")
         return result

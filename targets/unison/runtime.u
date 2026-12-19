@@ -56,6 +56,19 @@ quotient a b =
   q = Integer.div (Integer.abs a) (Integer.abs b)
   if (Integer.signum a Int.* Integer.signum b) < +0 then Integer.neg q else q
 
+-- n / d as a whole number, rounded with mode.
+divide : Text -> Integer -> Integer -> Integer
+divide mode n d =
+  whole = quotient n d
+  rest = Integer.abs (Integer.sub n (Integer.mul whole d))
+  other = Integer.sub (Integer.abs d) rest
+  up =
+    if (mode == "down") || Integer.lt rest other then false
+    else if (mode == "half_even") && Integer.eq rest other then Integer.isOdd whole
+    else true
+  sign = if Integer.lt n (big +0) == Integer.lt d (big +0) then big +1 else big -1
+  if up then Integer.add whole sign else whole
+
 -- An Int result, or a fault if it does not fit.
 checked : Integer -> Optional Int
 checked x = if fits 63 x then Some (Integer.toInt x) else None
@@ -115,17 +128,19 @@ decRound places mode d =
   match d with
     Dec units scale ->
       if scale <= places then d
+      else normal (divide mode units (ten (Nat.drop scale places))) places
+
+-- Both sides are made whole numbers first; None if one does not fit.
+decDiv : Nat -> Text -> Dec -> Dec -> Optional Dec
+decDiv places mode a b =
+  match (a, b) with
+    (Dec x sa, Dec y sb) ->
+      up = places Nat.+ sb
+      if (up > (sa Nat.+ 38)) || (sa > (up Nat.+ 38)) then None
       else
-        unit = ten (Nat.drop scale places)
-        whole = quotient units unit
-        rest = Integer.abs (Integer.sub units (Integer.mul whole unit))
-        other = Integer.sub unit rest
-        up =
-          if (mode == "down") || Integer.lt rest other then false
-          else if (mode == "half_even") && Integer.eq rest other then Integer.isOdd whole
-          else true
-        step = if up then big (Integer.signum units) else big +0
-        normal (Integer.add whole step) places
+        n = Integer.mul x (ten (Nat.drop up sa))
+        d = Integer.mul y (ten (Nat.drop sa up))
+        if fits 127 n && fits 127 d then decimal (divide mode n d) places else None
 
 decText : Dec -> Text
 decText d =
@@ -329,6 +344,14 @@ vAdd op a b =
     (Du x, Du y) -> Optional.map Du (checked (op (big x) (big y)))
     _ -> None
 
+vDiv : Nat -> Text -> V -> V -> Optional V
+vDiv places mode a b =
+  match (a, b) with
+    (I x, I y) -> Optional.map I (checked (divide mode (big x) (big y)))
+    (D x, D y) -> Optional.map D (decDiv places mode x y)
+    (M x c, D y) -> Optional.map (d -> M d c) (decDiv places mode x y)
+    _ -> None
+
 vMul : V -> V -> Optional V
 vMul a b =
   match (a, b) with
@@ -419,6 +442,15 @@ strict kind hash data inputs =
       match vAdd Integer.sub a b with
         Some v -> v
         None -> failed "the result does not fit in its type"
+    ("Div", [_, I +0]) -> failed "division by zero"
+    ("Div", [_, D (Dec u _)]) | Integer.eq u (big +0) -> failed "division by zero"
+    ("Div", [a, b]) ->
+      match data with
+        R places mode ->
+          match vDiv places mode a b with
+            Some v -> v
+            None -> failed "the result does not fit in its type"
+        _ -> failed "bad div node"
     ("Mul", [a, b]) ->
       match vMul a b with
         Some v -> v

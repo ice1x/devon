@@ -326,6 +326,10 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         // Money times a decimal; else two numbers of one type.
         Kind::Mul if first == Money => expect(inputs, &[Money, Decimal]).and(Ok(first)),
         Kind::Mul => same(inputs, &[Int, Decimal]),
+        // Money divided by a decimal; else two numbers of one type.
+        Kind::Div { .. } if first == Money => expect(inputs, &[Money, Decimal]).and(Ok(first)),
+        Kind::Div { places: 1.., .. } if first == Int => Err(Problem::NoRule { got: Int }),
+        Kind::Div { .. } => same(inputs, &[Int, Decimal]),
         Kind::Less => {
             let ordered = [Int, Decimal, Money, Date, DateTime, Duration, Text];
             same(inputs, &ordered).and(Ok(Bool))
@@ -635,6 +639,40 @@ mod tests {
         let equal = g.add(Kind::Equal, &[function, function]);
         let got = Type::function([], Int);
         assert_eq!(g.problem(equal), Problem::NoRule { got });
+    }
+
+    #[test]
+    fn div_works_on_numbers_and_money() {
+        use crate::Rounding;
+        let g = Graph::default();
+        let div = |places, a: &Type, b: &Type| {
+            let mode = Rounding::HalfEven;
+            g.add(
+                Kind::Div { places, mode },
+                &[literal(&g, a), literal(&g, b)],
+            )
+        };
+        assert_eq!(g.check(div(0, &Int, &Int)), Ok(Int));
+        assert_eq!(
+            g.check(div(2, &Type::Decimal, &Type::Decimal)),
+            Ok(Type::Decimal)
+        );
+        assert_eq!(
+            g.check(div(2, &Type::Money, &Type::Decimal)),
+            Ok(Type::Money)
+        );
+        // An Int has no fraction to keep.
+        assert_eq!(g.problem(div(2, &Int, &Int)), Problem::NoRule { got: Int });
+        assert_eq!(
+            g.problem(div(2, &Type::Money, &Type::Money)),
+            Problem::Input {
+                index: 1,
+                want: Type::Decimal,
+                got: Type::Money
+            }
+        );
+        let got = Type::Text;
+        assert_eq!(g.problem(div(0, &got, &got)), Problem::NoRule { got });
     }
 
     #[test]

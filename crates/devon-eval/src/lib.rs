@@ -6,7 +6,8 @@ mod host;
 pub use host::{FUNCTIONS, HostFn, TARGET, host};
 
 use devon_core::{
-    Checker, Currency, Date, DateTime, Decimal, Duration, Hash, Kind, Lookup, Node, Type, TypeError,
+    Checker, Currency, Date, DateTime, Decimal, Duration, Hash, Kind, Lookup, Node, Type,
+    TypeError, divide,
 };
 use std::{cell::RefCell, collections::HashMap, error::Error, fmt, rc::Rc};
 
@@ -184,6 +185,8 @@ pub enum Fault {
     Host(String),
     /// The node does not type-check, so it cannot run.
     Unchecked,
+    /// A number is divided by zero.
+    Zero,
     /// A target language cannot run this node yet.
     Target(String),
 }
@@ -213,6 +216,7 @@ impl fmt::Display for Fault {
                 return write!(f, "the {target} target does not have this node yet");
             }
             Self::Unchecked => "the node does not type-check",
+            Self::Zero => "division by zero",
         })
     }
 }
@@ -342,6 +346,7 @@ impl<'a> Interpreter<'a> {
             | Kind::Duration(_)
             | Kind::Add
             | Kind::Sub
+            | Kind::Div { .. }
             | Kind::Mul
             | Kind::Less
             | Kind::Equal
@@ -480,6 +485,18 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
             rest.map(|rest| Duration(devon_core::Duration(rest)))
         }
         (Kind::Sub, [DateTime(a), Duration(b)]) => a.minus(*b).map(DateTime),
+        (Kind::Div { .. }, [_, Int(0)]) => return Err(Fault::Zero),
+        (Kind::Div { .. }, [_, Decimal(zero)]) if zero.units() == 0 => return Err(Fault::Zero),
+        (Kind::Div { mode, .. }, [Int(a), Int(b)]) => {
+            let whole = divide((*a).into(), (*b).into(), *mode);
+            whole.and_then(|n| n.try_into().ok()).map(Int)
+        }
+        (Kind::Div { places, mode }, [Decimal(a), Decimal(b)]) => {
+            a.checked_div(*b, *places, *mode).map(Decimal)
+        }
+        (Kind::Div { places, mode }, [Money(a, c), Decimal(b)]) => a
+            .checked_div(*b, *places, *mode)
+            .map(|share| Money(share, *c)),
         (Kind::Mul, [Int(a), Int(b)]) => a.checked_mul(*b).map(Int),
         (Kind::Mul, [Decimal(a), Decimal(b)]) => a.checked_mul(*b).map(Decimal),
         (Kind::Mul, [Money(a, c), Decimal(b)]) => a.checked_mul(*b).map(|amount| Money(amount, *c)),
@@ -934,6 +951,52 @@ mod tests {
         assert_eq!(g.two(Kind::Add, price, more), "20 USD");
         assert_eq!(g.two(Kind::Sub, price, more), "19.98 USD");
         assert_eq!(g.two(Kind::Less, more, price), "true");
+    }
+
+    #[test]
+    fn division_rounds_and_division_by_zero_is_an_error() {
+        let mut g = Graph::default();
+        let div = |places, mode: &str| Kind::Div {
+            places,
+            mode: mode.parse().unwrap(),
+        };
+        let (seven, two, zero) = (g.int(-7), g.int(2), g.int(0));
+        assert_eq!(g.two(div(0, "down"), seven, two), "-3");
+        assert_eq!(g.two(div(0, "half_up"), seven, two), "-4");
+        assert_eq!(g.two(div(0, "half_even"), seven, two), "-4");
+        let (min, minus_one) = (g.int(i64::MIN), g.int(-1));
+        assert!(
+            g.two(div(0, "down"), min, minus_one)
+                .ends_with("does not fit in its type")
+        );
+        let node = g.add(div(0, "down"), &[seven, zero]);
+        let fault = Fault::Zero;
+        assert_eq!(
+            g.eval(node),
+            Err(EvalError::Node {
+                hash: node,
+                kind: "Div",
+                fault
+            })
+        );
+        assert!(
+            g.two(div(0, "down"), seven, zero)
+                .ends_with(": division by zero")
+        );
+
+        let (one, three) = (g.decimal("1"), g.decimal("3"));
+        assert_eq!(g.two(div(4, "half_even"), one, three), "0.3333");
+        let nothing = g.decimal("0");
+        assert!(
+            g.two(div(2, "down"), one, nothing)
+                .ends_with(": division by zero")
+        );
+        let bill = g.money("100", "USD");
+        assert_eq!(g.two(div(2, "half_even"), bill, three), "33.33 USD");
+        assert!(
+            g.two(div(2, "down"), bill, nothing)
+                .ends_with(": division by zero")
+        );
     }
 
     #[test]

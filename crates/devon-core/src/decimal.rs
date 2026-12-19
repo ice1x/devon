@@ -72,15 +72,37 @@ impl Decimal {
             return self;
         }
         let unit = 10i128.pow((self.scale - places).into());
-        let (whole, rest) = (self.units / unit, (self.units % unit).abs());
-        // Compare the cut part with one half, without overflow.
-        let up = match (mode, rest.cmp(&(unit - rest))) {
-            (Rounding::Down, _) | (_, Ordering::Less) => false,
-            (Rounding::HalfEven, Ordering::Equal) => whole % 2 != 0,
-            _ => true,
-        };
-        Self::normal(whole + if up { self.units.signum() } else { 0 }, places)
+        let whole = divide(self.units, unit, mode).expect("a smaller number fits");
+        Self::normal(whole, places)
     }
+
+    /// `self / other` with `places` digits of fraction. Both sides are
+    /// made whole numbers first; `None` if one of them does not fit, if
+    /// `other` is zero or if the result does not fit.
+    pub fn checked_div(self, other: Self, places: u8, mode: Rounding) -> Option<Self> {
+        let shift = i32::from(places) + i32::from(other.scale) - i32::from(self.scale);
+        let ten = 10i128.checked_pow(shift.unsigned_abs())?;
+        let (n, d) = match shift >= 0 {
+            true => (self.units.checked_mul(ten)?, other.units),
+            false => (self.units, other.units.checked_mul(ten)?),
+        };
+        Self::new(divide(n, d, mode)?, places)
+    }
+}
+
+/// `n / d` as a whole number, rounded with `mode`. `None` if `d` is zero
+/// or the result does not fit.
+pub fn divide(n: i128, d: i128, mode: Rounding) -> Option<i128> {
+    let whole = n.checked_div(d)?;
+    let (rest, unit) = ((n % d).unsigned_abs(), d.unsigned_abs());
+    // Compare the cut part with one half, without overflow.
+    let up = match (mode, rest.cmp(&(unit - rest))) {
+        (Rounding::Down, _) | (_, Ordering::Less) => false,
+        (Rounding::HalfEven, Ordering::Equal) => whole % 2 != 0,
+        _ => true,
+    };
+    let sign = if (n < 0) == (d < 0) { 1 } else { -1 };
+    whole.checked_add(if up { sign } else { 0 })
 }
 
 impl Ord for Decimal {
@@ -284,6 +306,32 @@ mod tests {
             None,
             "40 digits of fraction do not fit"
         );
+    }
+
+    #[test]
+    fn division_rounds_to_the_places_asked() {
+        let div = |a: &str, b: &str, places, mode: &str| {
+            d(a).checked_div(d(b), places, mode.parse().unwrap())
+        };
+        assert_eq!(div("1", "3", 4, "half_even"), Some(d("0.3333")));
+        assert_eq!(div("2", "3", 2, "down"), Some(d("0.66")));
+        assert_eq!(div("2", "3", 2, "half_up"), Some(d("0.67")));
+        assert_eq!(div("-2", "3", 2, "half_up"), Some(d("-0.67")));
+        assert_eq!(div("2.5", "1", 0, "half_even"), Some(d("2")));
+        assert_eq!(div("2.5", "-1", 0, "half_even"), Some(d("-2")));
+        assert_eq!(div("3.5", "1", 0, "half_even"), Some(d("4")));
+        assert_eq!(div("0.125", "0.5", 1, "half_up"), Some(d("0.3")));
+        assert_eq!(div("100", "0.04", 0, "down"), Some(d("2500")));
+        assert_eq!(div("1", "0", 2, "down"), None, "division by zero");
+        assert_eq!(div("1", "3", 39, "down"), None, "10^39 does not fit");
+        let big = Decimal::new(i128::MAX, 0).unwrap();
+        assert_eq!(big.checked_div(d("0.5"), 0, Rounding::Down), None);
+        let min = Decimal::new(i128::MIN, 0).unwrap();
+        assert_eq!(min.checked_div(d("-1"), 0, Rounding::Down), None);
+        assert_eq!(divide(i128::MIN, -1, Rounding::Down), None);
+        assert_eq!(divide(i128::MIN, 2, Rounding::Down), Some(i128::MIN / 2));
+        assert_eq!(divide(7, -2, Rounding::HalfEven), Some(-4));
+        assert_eq!(divide(-7, 2, Rounding::Down), Some(-3));
     }
 
     #[test]
