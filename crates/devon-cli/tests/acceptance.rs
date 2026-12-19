@@ -375,7 +375,10 @@ fn business_values_are_stored_and_run() {
 /// Start a web server, send three requests, check the answers.
 fn answers(server: &mut Command) {
     use std::io::{BufRead, BufReader, Read, Write};
-    let mut server = server.stdout(std::process::Stdio::piped()).spawn().unwrap();
+    use std::os::unix::process::CommandExt;
+    // A launcher such as `ucm` runs the server as its child: stop them all.
+    let server = server.process_group(0).stdout(std::process::Stdio::piped());
+    let mut server = server.spawn().unwrap();
     let mut line = String::new();
     BufReader::new(server.stdout.take().unwrap())
         .read_line(&mut line)
@@ -397,7 +400,8 @@ fn answers(server: &mut Command) {
     let answers = address
         .as_ref()
         .map(|_| [ask("/max/7/40"), ask("/max/7/x"), ask("/none")]);
-    server.kill().unwrap();
+    let group = format!("-{}", server.id());
+    output(Command::new("kill").args(["-9", "--", &group]));
     server.wait().unwrap();
     let want = [
         ("200", "40"),
@@ -440,6 +444,17 @@ fn the_web_server_answers_through_a_route() {
     );
     let node = ["--experimental-strip-types", "--no-warnings"];
     answers(Command::new("node").args(node).arg(app).arg("0"));
+
+    // And as a Unison web app, built and run as Devon runs Unison code.
+    let app = std::path::Path::new(&store).with_file_name("app.u");
+    devon(
+        &store,
+        &["export", app.to_str().unwrap(), "--target", "unison"],
+    );
+    let target = include_str!("../../../targets/unison/target.txt");
+    let run = target.split("\n== run\n").nth(1).unwrap();
+    let script = run.lines().nth(2).unwrap();
+    answers(Command::new("sh").args(["-c", script]).arg(app).arg("0"));
 }
 
 /// Run a program in the interpreter and as code in each of these
