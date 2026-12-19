@@ -1,6 +1,7 @@
 -- The Devon runtime for Unison. Devon puts the code of a program below it.
 -- It needs only the builtins of ucm (`builtins.mergeio`), not the base
 -- library. It has the same rules as devon-core.
+-- Files of bound functions: {imports}
 
 ability Fail where
   fail : Text ->{Fail} a
@@ -443,6 +444,50 @@ apply function argv =
   match function with
     F _ code env -> code (Some (Frame argv env))
     _ -> fail "this value is not a function"
+
+-- A bound function gets Unison values and gives one back.
+arg : Nat -> [V] ->{Fail} V
+arg at argv =
+  match List.at at argv with
+    Some v -> v
+    None -> fail "a parameter is missing"
+
+asInt : V ->{Fail} Int
+asInt = cases
+  I n -> n
+  _ -> fail "not an Int"
+
+asBool : V ->{Fail} Boolean
+asBool = cases
+  B b -> b
+  _ -> fail "not a Bool"
+
+asText : V ->{Fail} Text
+asText = cases
+  T t -> t
+  _ -> fail "not a Text"
+
+asOption : (V ->{Fail} a) -> V ->{Fail} Optional a
+asOption inner = cases
+  No -> None
+  Op _ v -> Some (inner v)
+  _ -> fail "not an Option"
+
+asResult : (V ->{Fail} a) -> (V ->{Fail} e) -> V ->{Fail} Either e a
+asResult ok error = cases
+  Op "Ok" v -> Right (ok v)
+  Op _ v -> Left (error v)
+  _ -> fail "not a Result"
+
+toOption : (a -> V) -> Optional a -> V
+toOption inner = cases
+  None -> No
+  Some v -> Op "Some" (inner v)
+
+toResult : (a -> V) -> (e -> V) -> Either e a -> V
+toResult ok error = cases
+  Right v -> Op "Ok" (ok v)
+  Left v -> Op "Err" (error v)
 
 -- Match: only the branch of the case that happened runs.
 pick : V -> '{Fail} V -> '{Fail} V ->{Fail} V

@@ -3,8 +3,11 @@ the next such line. Devon fills in each {word} it knows. Each program
 is built in a new ucm codebase with a transcript (only the builtins,
 no library to download), compiled, then run with `ucm run.compiled`.
 Each node is one Unison function. Unison code is pure, so results are
-not kept (no `once` cache): they are only computed again. No bindings
-and no web app yet.
+not kept (no `once` cache): they are only computed again.
+
+A binding is a Unison function: a builtin such as `Int.negate`, or
+`file.u:name` for a function in a file, which is loaded first. ucm
+checks its type when it builds. There is no web app yet.
 
 == runtime
 runtime.u
@@ -13,7 +16,7 @@ u
 == run
 sh
 -c
-rm -rf "$0.cb" && printf '```ucm\nscratch/main> builtins.mergeio lib.builtins\nscratch/main> load %s\nscratch/main> add\nscratch/main> compile main %s\n```\n' "$0" "$0" > "$0.md" && ucm transcript.in-place -C "$0.cb" "$0.md" >/dev/null 2>"$0.log" || { sed -n "/🛑/,\$p" "$0.output.md" >&2; exit 1; }; exec ucm run.compiled "$0.uc" -- "$@"
+rm -rf "$0.cb" && { printf '```ucm\nscratch/main> builtins.mergeio lib.builtins\n'; awk '/^-- load /{print "scratch/main> load " substr($0, 9); print "scratch/main> add"}' "$0"; printf 'scratch/main> load %s\nscratch/main> add\nscratch/main> compile main %s\n```\n' "$0" "$0"; } > "$0.md" && ucm transcript.in-place -C "$0.cb" "$0.md" >/dev/null 2>"$0.log" || { sed -n "/🛑/,\$p" "$0.output.md" >&2; exit 1; }; exec ucm run.compiled "$0.uc" -- "$@"
 {file}
 == file
 {runtime}
@@ -72,6 +75,34 @@ param {data} e
 apply ({0} e) {inputs1}
 == code Loop
 loop ({0} e) ({1} e) ({2} e)
+== import
+-- load {path}
+== global
+
+== code bound
+F "bound {symbol}" (env -> (a -> {gives} ({symbol}{takes})) (frame 0 env)) e
+== take
+ ({from} (arg {at} a))
+== from Int
+asInt
+== from Bool
+asBool
+== from Text
+asText
+== from Option
+(asOption {0})
+== from Result
+(asResult {0} {1})
+== to Int
+I
+== to Bool
+B
+== to Text
+T
+== to Option
+(toOption {0})
+== to Result
+(toResult {0} {1})
 == code unbound
 fail "{kind} {hash}: an external node needs a binding to run"
 == keep run
