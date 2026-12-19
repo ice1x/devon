@@ -143,20 +143,29 @@ pub fn once(kept: &'static std::thread::LocalKey<Kept>, run: impl FnOnce() -> R)
     Ok(value)
 }
 
-/// The `main` of a compiled program: read the arguments by the types
-/// of the parameters, run the program, print the result.
-pub fn start(signature: &[u8], program: Code) -> ExitCode {
+/// Read the arguments by the types of the parameters, run the program.
+fn run(signature: &[u8], program: Code, args: &[impl AsRef<str>]) -> Result<Value, String> {
     let params = match Node::from_bytes(signature).map(|node| node.kind) {
         Ok(Kind::Signature(signature)) => signature.params,
         _ => vec![],
     };
-    let args = params.iter().zip(std::env::args().skip(1));
-    let args: Result<Vec<_>, _> = args.map(|(ty, text)| Value::parse(ty, &text)).collect();
-    let run = |args| match program(&None)? {
-        Value::Fn(function) => apply(&function, args),
+    let args = params.iter().zip(args);
+    let args: Result<Vec<_>, _> = args
+        .map(|(ty, text)| Value::parse(ty, text.as_ref()))
+        .collect();
+    let args = args.map_err(|error| error.to_string())?;
+    let value = program(&None).map_err(|error| error.to_string())?;
+    match value {
+        Value::Fn(function) => apply(&function, args).map_err(|error| error.to_string()),
         value => Ok(value),
-    };
-    match args.and_then(|args| run(args).map_err(|error| error.to_string())) {
+    }
+}
+
+/// The `main` of a compiled program: read the arguments by the types
+/// of the parameters, run the program, print the result.
+pub fn start(signature: &[u8], program: Code) -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match run(signature, program, &args) {
         Ok(value) => {
             println!("{value}");
             ExitCode::SUCCESS
@@ -165,6 +174,16 @@ pub fn start(signature: &[u8], program: Code) -> ExitCode {
             eprintln!("{error}");
             ExitCode::FAILURE
         }
+    }
+}
+
+/// The `main` of the test kit: one line for each case, a result or an
+/// error, with a back slash and a new line written as two characters.
+pub fn kit(cases: &[(&[u8], Code, &[&str])]) {
+    for (signature, program, args) in cases {
+        let line = run(signature, *program, args)
+            .map_or_else(|error| format!("error: {error}"), |value| value.to_string());
+        println!("{}", line.replace('\\', "\\\\").replace('\n', "\\n"));
     }
 }
 
@@ -270,7 +289,46 @@ pub fn generate(
     program: Hash,
     bound: &dyn Fn(Hash) -> Option<String>,
 ) -> Result<String, EvalError> {
-    let (steps, roots) = plan(get, &[program])?;
+    let (mut out, roots) = functions(get, &[program], bound)?;
+    let (root, ty) = &roots[0];
+    let signature = signature(ty);
+    writeln!(
+        out,
+        "fn main() -> std::process::ExitCode {{\n    start(&{signature:?}, n{root})\n}}"
+    )
+    .unwrap();
+    Ok(out)
+}
+
+/// The source of the test kit: each program and the text of its arguments.
+pub fn generate_kit(get: Lookup, cases: &[(Hash, Vec<String>)]) -> Result<String, EvalError> {
+    let programs: Vec<_> = cases.iter().map(|(program, _)| *program).collect();
+    let (mut out, roots) = functions(get, &programs, &|_| None)?;
+    out += "fn main() {\n    kit(&[\n";
+    for ((root, ty), (_, args)) in roots.iter().zip(cases) {
+        writeln!(out, "        (&{:?}, n{root}, &{args:?}),", signature(ty)).unwrap();
+    }
+    out += "    ]);\n}\n";
+    Ok(out)
+}
+
+/// The bytes of a program's signature node, or none if it is a value.
+fn signature(ty: &Type) -> Vec<u8> {
+    match ty {
+        Type::Fn(signature) => {
+            Node::new(Kind::Signature(Signature::clone(signature)), []).to_bytes()
+        }
+        _ => vec![],
+    }
+}
+
+/// The table and one function for each node of some programs.
+fn functions(
+    get: Lookup,
+    programs: &[Hash],
+    bound: &dyn Fn(Hash) -> Option<String>,
+) -> Result<(String, Vec<(usize, Type)>), EvalError> {
+    let (steps, roots) = plan(get, programs)?;
     let mut out = String::from(
         "// Made by Devon. Do not edit.\n#![allow(unused_variables)]\nuse devon_eval::compiled::*;\n\n\
          static T: std::sync::LazyLock<Vec<Site>> = std::sync::LazyLock::new(|| {\n    sites(&[\n",
@@ -346,19 +404,7 @@ pub fn generate(
         )
         .unwrap();
     }
-    let (root, ty) = &roots[0];
-    let signature = match ty {
-        Type::Fn(signature) => {
-            Node::new(Kind::Signature(Signature::clone(signature)), []).to_bytes()
-        }
-        _ => vec![],
-    };
-    writeln!(
-        out,
-        "fn main() -> std::process::ExitCode {{\n    start(&{signature:?}, n{root})\n}}"
-    )
-    .unwrap();
-    Ok(out)
+    Ok((out, roots))
 }
 
 #[cfg(test)]
