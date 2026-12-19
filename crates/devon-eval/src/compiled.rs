@@ -104,6 +104,14 @@ impl Site {
         self.call(branch, vec![Rc::unwrap_or_clone(value)])
     }
 
+    /// `And`, `Or`: the second input runs only if the first does not decide.
+    pub fn logic(&self, first: Value, second: impl FnOnce() -> R) -> R {
+        match self.truth(first)? {
+            first if first == (self.kind == Kind::Or) => Ok(Value::Bool(first)),
+            _ => second(),
+        }
+    }
+
     /// `Loop`: the body gets the value so far and the step, from 0.
     pub fn repeat(&self, count: Value, start: Value, body: Value) -> R {
         let (Value::Int(count), Value::Fn(body)) = (count, body) else {
@@ -362,6 +370,7 @@ fn functions(
             | Kind::Add
             | Kind::Sub
             | Kind::Div { .. }
+            | Kind::Not
             | Kind::Mul
             | Kind::Less
             | Kind::Equal
@@ -374,6 +383,10 @@ fn functions(
             Kind::If => {
                 let (truth, yes, no) = (code(0), code(1), code(2));
                 format!("if T[{i}].truth({truth}(e)?)? {{ {yes}(e) }} else {{ {no}(e) }}")
+            }
+            Kind::And | Kind::Or => {
+                let (first, second) = (code(0), code(1));
+                format!("T[{i}].logic({first}(e)?, || {second}(e))")
             }
             Kind::Match => {
                 let (value, first, second) = (code(0), code(1), code(2));

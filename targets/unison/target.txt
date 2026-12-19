@@ -68,6 +68,10 @@ No
 strict "{kind}" "{hash}" {data} {inputs}
 == code If
 if truth ({0} e) then {1} e else {2} e
+== code And
+if truth ({0} e) then {1} e else B false
+== code Or
+if truth ({0} e) then B true else {1} e
 == code Match
 pick ({0} e) (do {1} e) (do {2} e)
 == code Fn

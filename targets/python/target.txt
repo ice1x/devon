@@ -60,6 +60,10 @@ Duration({millis})
 T[{i}].strict({inputs})
 == code If
 {1}(e) if T[{i}].truth({0}(e)) else {2}(e)
+== code And
+T[{i}].truth({0}(e)) and {1}(e)
+== code Or
+T[{i}].truth({0}(e)) or {1}(e)
 == code Match
 T[{i}].pick({0}(e), lambda: {1}(e), lambda: {2}(e))
 == code Fn

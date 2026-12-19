@@ -430,6 +430,7 @@ strict kind hash data inputs =
         (R places mode, D d) -> D (decRound places mode d)
         (R places mode, M d c) -> M (decRound places mode d) c
         _ -> failed "bad decRound node"
+    ("Not", [B b]) -> B (not b)
     ("Equal", [a, b]) -> B (vEqual a b)
     (_, [M _ x, M _ y]) | (x Text.!= y) ->
       failed "the two amounts have different currencies"
