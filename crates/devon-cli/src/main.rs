@@ -800,8 +800,15 @@ mod tests {
         let mul = add(&format!(
             r#"{{"kind": "Mul", "inputs": ["{div}", "{one}"]}}"#
         ));
+        let not = add(&format!(r#"{{"kind": "Not", "inputs": ["{less}"]}}"#));
+        let and = add(&format!(
+            r#"{{"kind": "And", "inputs": ["{less}", "{not}"]}}"#
+        ));
+        let or = add(&format!(
+            r#"{{"kind": "Or", "inputs": ["{and}", "{less}"]}}"#
+        ));
         let pick = add(&format!(
-            r#"{{"kind": "If", "inputs": ["{less}", "{call}", "{mul}"]}}"#
+            r#"{{"kind": "If", "inputs": ["{or}", "{call}", "{mul}"]}}"#
         ));
         let looped = add(&format!(
             r#"{{"kind": "Loop", "inputs": ["{n}", "{pick}", "{body}"]}}"#

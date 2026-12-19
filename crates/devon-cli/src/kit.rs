@@ -2,7 +2,7 @@
 //!
 //! It makes many small programs in a store of its own: arithmetic at
 //! the limits, every rounding mode, money in two currencies, text,
-//! calendar days, moments, durations, options, results, loops, calls,
+//! calendar days, moments, durations, logic, options, results, loops, calls,
 //! closures, and arguments that cannot be read. Each runs in the
 //! interpreter and in the target; the lines must be the same.
 
@@ -75,6 +75,18 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
             &mut cases,
             kit.add(Kind::Div { places: 0, mode }, &[seven, two]),
         );
+    }
+    // Logic; a broken second input must run only when it decides.
+    let yes = kit.add(Kind::Equal, &[ints[0], ints[0]]);
+    let no = kit.add(Kind::Equal, &[ints[0], ints[1]]);
+    let sum = kit.add(Kind::Add, &[ints[3], ints[3]]);
+    let broken = kit.add(Kind::Less, &[sum, ints[0]]);
+    for a in [yes, no] {
+        closed(&mut cases, kit.add(Kind::Not, &[a]));
+        for b in [yes, no, broken] {
+            closed(&mut cases, kit.add(Kind::And, &[a, b]));
+            closed(&mut cases, kit.add(Kind::Or, &[a, b]));
+        }
     }
     let decimals: Vec<_> = NUMBERS
         .iter()
@@ -391,7 +403,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("12 of 1650 cases differ:\nFn "),
+            error.starts_with("12 of 1664 cases differ:\nFn "),
             "{error}"
         );
     }

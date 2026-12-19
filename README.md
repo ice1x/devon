@@ -53,6 +53,8 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 | `Add`, `Sub`, `Mul` | `a: T`, `b: T` | `T` |
 | `Less`, `Equal` | `a: T`, `b: T` | `Bool` |
 | `If` | `cond: Bool`, `then: T`, `else: T` | `T` |
+| `Not` | `a: Bool` | `Bool` |
+| `And`, `Or` | `a: Bool`, `b: Bool` | `Bool` |
 | `Loop` | `count: Int`, `init: T`, `body: Fn(T, Int) -> T` | `T` |
 | `Call` | `fn`, `args...` | result type of `fn` |
 | `Signature` | data: parameter types, result type | |
@@ -63,6 +65,7 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 - `Param` is a position, not a name. `depth` 0 is the nearest `Fn` around it, 1 is the next one out. A `Loop` body reads a value of the outer function with `depth = 1`.
 - `Param` also holds its type, so every node has a type on its own. An `Fn` checks that the parameters in its body match its signature.
 - A node can be saved before the `Fn` around it exists. `check` and `run` need a whole program: no parameter may point outside every `Fn`.
+- `And` runs `b` only if `a` is true; `Or` runs `b` only if `a` is false. So `b` may be a check that fails when `a` decides.
 - `Loop` runs its body `count` times. The body gets the value so far and the step number, from 0. A count below 1 runs nothing.
 - Arithmetic is checked: a result that does not fit in its type is an error.
 - All nodes are pure: no I/O, no shared state. No recursion; use `Loop`.
@@ -106,7 +109,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - `Round` keeps `places` fraction digits. Modes: `half_even` (usual for money), `half_up`, `down`.
 - A moment always has an offset. Named time zones are not supported: their rules change, so two machines could give two answers.
 - `Match` runs only the branch of the case that happened.
-- Not here yet: `Not`, `And`, `Or`, date arithmetic, text functions. Add them as new kinds when a program needs them.
+- Not here yet: date arithmetic, text functions. Add them as new kinds when a program needs them.
 
 ### External nodes
 
@@ -429,7 +432,7 @@ Do not start before the PoC is done.
 - [x] 00049 - Rust passes the kit: the 1163 programs of the test kit also run as generated Rust, with the same lines as the interpreter
 - [x] 00050 - Sub: subtraction of `Int`, `Decimal`, `Money`, `Duration`, and `DateTime` - `Duration`; in every target and in the kit
 - [x] 00051 - Div: division of `Int` and `Decimal`; division by zero is an error; in every target and in the kit
-- [ ] 00052 - Not, And, Or: logic on `Bool`; in every target and in the kit
+- [x] 00052 - Not, And, Or: logic on `Bool`; in every target and in the kit
 
 Rules for this stage:
 

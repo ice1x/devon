@@ -183,6 +183,9 @@ impl Node {
                 },
             })),
             26 => Kind::Sub,
+            28 => Kind::Not,
+            29 => Kind::And,
+            30 => Kind::Or,
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -223,6 +226,9 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Route(_) => 25,
         Kind::Sub => 26,
         Kind::Div { .. } => 27,
+        Kind::Not => 28,
+        Kind::And => 29,
+        Kind::Or => 30,
     }
 }
 
@@ -344,6 +350,9 @@ mod tests {
                 Kind::Sub,
                 Kind::Mul,
                 Kind::Less,
+                Kind::Not,
+                Kind::And,
+                Kind::Or,
                 Kind::If,
                 Kind::Loop,
                 Kind::Call,
@@ -514,7 +523,7 @@ mod tests {
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(19, &[11]), Err(DecodeError::Type(11)));
         assert_eq!(node(27, &[2, 3]), Err(DecodeError::Data));
-        assert_eq!(node(28, &[]), Err(DecodeError::Kind(28)));
+        assert_eq!(node(31, &[]), Err(DecodeError::Kind(31)));
         let route = Route {
             method: "GET".into(),
             path: "/a".into(),

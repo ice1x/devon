@@ -221,6 +221,8 @@ impl Target {
                 Kind::Fn
                 | Kind::Param { .. }
                 | Kind::If
+                | Kind::And
+                | Kind::Or
                 | Kind::Match
                 | Kind::Call
                 | Kind::Loop => {

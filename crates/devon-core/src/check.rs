@@ -334,6 +334,8 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
             let ordered = [Int, Decimal, Money, Date, DateTime, Duration, Text];
             same(inputs, &ordered).and(Ok(Bool))
         }
+        Kind::Not => expect(inputs, &[Bool]).and(Ok(Bool)),
+        Kind::And | Kind::Or => expect(inputs, &[Bool, Bool]).and(Ok(Bool)),
         Kind::Equal => match first {
             Type::Fn(_) => Err(Problem::NoRule { got: first }),
             _ => expect(inputs, &[first.clone(), first]).and(Ok(Bool)),
@@ -639,6 +641,28 @@ mod tests {
         let equal = g.add(Kind::Equal, &[function, function]);
         let got = Type::function([], Int);
         assert_eq!(g.problem(equal), Problem::NoRule { got });
+    }
+
+    #[test]
+    fn not_and_or_work_on_bool() {
+        let g = Graph::default();
+        let (yes, one) = (literal(&g, &Bool), g.int(1));
+        assert_eq!(g.check(g.add(Kind::Not, &[yes])), Ok(Bool));
+        for kind in [Kind::And, Kind::Or] {
+            assert_eq!(g.check(g.add(kind.clone(), &[yes, yes])), Ok(Bool));
+            let wrong = Problem::Input {
+                index: 1,
+                want: Bool,
+                got: Int,
+            };
+            assert_eq!(g.problem(g.add(kind, &[yes, one])), wrong);
+        }
+        let wrong = Problem::Input {
+            index: 0,
+            want: Bool,
+            got: Int,
+        };
+        assert_eq!(g.problem(g.add(Kind::Not, &[one])), wrong);
     }
 
     #[test]

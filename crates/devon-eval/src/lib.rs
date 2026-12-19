@@ -347,6 +347,7 @@ impl<'a> Interpreter<'a> {
             | Kind::Add
             | Kind::Sub
             | Kind::Div { .. }
+            | Kind::Not
             | Kind::Mul
             | Kind::Less
             | Kind::Equal
@@ -379,6 +380,11 @@ impl<'a> Interpreter<'a> {
                 }
             }
             // Only the chosen branch runs.
+            Kind::And | Kind::Or => match self.input(node, 0, env)? {
+                Value::Bool(first) if first == (node.kind == Kind::Or) => Ok(Value::Bool(first)),
+                Value::Bool(_) => self.input(node, 1, env),
+                _ => Err(fail(Fault::Unchecked)),
+            },
             Kind::If => match self.input(node, 0, env)? {
                 Value::Bool(true) => self.input(node, 1, env),
                 Value::Bool(false) => self.input(node, 2, env),
@@ -497,6 +503,7 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
         (Kind::Div { places, mode }, [Money(a, c), Decimal(b)]) => a
             .checked_div(*b, *places, *mode)
             .map(|share| Money(share, *c)),
+        (Kind::Not, [Bool(a)]) => Some(Bool(!a)),
         (Kind::Mul, [Int(a), Int(b)]) => a.checked_mul(*b).map(Int),
         (Kind::Mul, [Decimal(a), Decimal(b)]) => a.checked_mul(*b).map(Decimal),
         (Kind::Mul, [Money(a, c), Decimal(b)]) => a.checked_mul(*b).map(|amount| Money(amount, *c)),
@@ -605,6 +612,37 @@ mod tests {
         assert_eq!(g.eval(first), Ok(Value::Int(2)));
         let second = g.add(Kind::If, &[no, overflow, b]);
         assert_eq!(g.eval(second), Ok(Value::Int(3)));
+    }
+
+    #[test]
+    fn logic_runs_the_second_input_only_when_it_decides() {
+        let mut g = Graph::default();
+        let (a, b, max) = (g.int(2), g.int(3), g.int(i64::MAX));
+        let yes = g.add(Kind::Less, &[a, b]);
+        let no = g.add(Kind::Less, &[b, a]);
+        let sum = g.add(Kind::Add, &[max, max]);
+        let broken = g.add(Kind::Less, &[sum, a]);
+        let bool = |g: &mut Graph, kind, inputs: &[Hash]| {
+            let node = g.add(kind, inputs);
+            g.eval(node).map_err(|error| error.to_string())
+        };
+        for (x, y) in [(yes, yes), (yes, no), (no, yes), (no, no)] {
+            let (p, q) = (x == yes, y == yes);
+            assert_eq!(bool(&mut g, Kind::And, &[x, y]), Ok(Value::Bool(p && q)));
+            assert_eq!(bool(&mut g, Kind::Or, &[x, y]), Ok(Value::Bool(p || q)));
+        }
+        assert_eq!(bool(&mut g, Kind::Not, &[yes]), Ok(Value::Bool(false)));
+        assert_eq!(bool(&mut g, Kind::Not, &[no]), Ok(Value::Bool(true)));
+        assert_eq!(
+            bool(&mut g, Kind::And, &[no, broken]),
+            Ok(Value::Bool(false))
+        );
+        assert_eq!(
+            bool(&mut g, Kind::Or, &[yes, broken]),
+            Ok(Value::Bool(true))
+        );
+        let error = bool(&mut g, Kind::And, &[yes, broken]).unwrap_err();
+        assert!(error.ends_with("does not fit in its type"), "{error}");
     }
 
     #[test]

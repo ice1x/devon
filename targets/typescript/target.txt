@@ -63,6 +63,10 @@ new Span({millis}n)
 T[{i}].strict({inputs})
 == code If
 T[{i}].truth({0}(e)) ? {1}(e) : {2}(e)
+== code And
+T[{i}].truth({0}(e)) && {1}(e)
+== code Or
+T[{i}].truth({0}(e)) || {1}(e)
 == code Match
 T[{i}].pick({0}(e), () => {1}(e), () => {2}(e))
 == code Fn
