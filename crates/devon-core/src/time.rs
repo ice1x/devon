@@ -114,6 +114,11 @@ impl DateTime {
     pub fn plus(self, duration: Duration) -> Option<Self> {
         Self::new(self.millis.checked_add(duration.0)?, self.offset)
     }
+
+    /// The moment earlier by a duration, with the same offset.
+    pub fn minus(self, duration: Duration) -> Option<Self> {
+        Self::new(self.millis.checked_sub(duration.0)?, self.offset)
+    }
 }
 
 /// Written as `2026-12-18T09:30:00+03:00`. Milliseconds are optional:

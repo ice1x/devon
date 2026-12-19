@@ -9,6 +9,7 @@ pub enum Kind {
     /// A constant number.
     Int(i64),
     Add,
+    Sub,
     Mul,
     Less,
     If,
@@ -108,6 +109,7 @@ impl Kind {
         match self {
             Self::Int(_) => "Int",
             Self::Add => "Add",
+            Self::Sub => "Sub",
             Self::Mul => "Mul",
             Self::Less => "Less",
             Self::If => "If",

@@ -791,8 +791,11 @@ mod tests {
         let call = add(&format!(
             r#"{{"kind": "Call", "inputs": ["{body}", "{value}", "{one}"]}}"#
         ));
+        let sub = add(&format!(
+            r#"{{"kind": "Sub", "inputs": ["{value}", "{one}"]}}"#
+        ));
         let mul = add(&format!(
-            r#"{{"kind": "Mul", "inputs": ["{value}", "{one}"]}}"#
+            r#"{{"kind": "Mul", "inputs": ["{sub}", "{one}"]}}"#
         ));
         let pick = add(&format!(
             r#"{{"kind": "If", "inputs": ["{less}", "{call}", "{mul}"]}}"#
@@ -824,7 +827,7 @@ mod tests {
         let mut store = Memory::default();
         let five = devon(&mut store, &["add-node", r#"{"kind": "Int", "value": 5}"#]).unwrap();
         let cases = [
-            (r#"{"kind": "Sub"}"#, r#"unknown kind "Sub""#),
+            (r#"{"kind": "Pow"}"#, r#"unknown kind "Pow""#),
             (r#"{"value": 5}"#, r#"a node needs a "kind""#),
             (
                 r#"{"kind": "Int", "value": 1.5}"#,

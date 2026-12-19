@@ -62,7 +62,7 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
 
     let ints = [0, 1, -7, i64::MAX, i64::MIN].map(|n| kit.add(Kind::Int(n), &[]));
     for (a, b) in ints.iter().flat_map(|a| ints.iter().map(move |b| (*a, *b))) {
-        for kind in [Kind::Add, Kind::Mul, Kind::Less, Kind::Equal] {
+        for kind in [Kind::Add, Kind::Sub, Kind::Mul, Kind::Less, Kind::Equal] {
             closed(&mut cases, kit.add(kind, &[a, b]));
         }
     }
@@ -78,7 +78,7 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         .iter()
         .flat_map(|a| decimals.iter().map(move |b| (*a, *b)))
     {
-        for kind in [Kind::Add, Kind::Mul, Kind::Less, Kind::Equal] {
+        for kind in [Kind::Add, Kind::Sub, Kind::Mul, Kind::Less, Kind::Equal] {
             closed(&mut cases, kit.add(kind, &[a, b]));
         }
     }
@@ -91,7 +91,7 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         }
         let usd = kit.add(Kind::Money(currencies[0]), &[number]);
         let jpy = kit.add(Kind::Money(currencies[1]), &[decimals[3]]);
-        for kind in [Kind::Add, Kind::Less, Kind::Equal] {
+        for kind in [Kind::Add, Kind::Sub, Kind::Less, Kind::Equal] {
             closed(&mut cases, kit.add(kind.clone(), &[usd, jpy]));
             closed(&mut cases, kit.add(kind, &[usd, usd]));
         }
@@ -174,7 +174,7 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         cases.extend(texts.iter().map(|text| (same, vec![text.to_string()])));
     }
 
-    // A moment plus a duration, and durations at their limits.
+    // A moment plus and minus a duration, and durations at their limits.
     let (moment, duration) = (
         kit.param(0, 0, Type::DateTime),
         kit.param(0, 1, Type::Duration),
@@ -183,6 +183,8 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
     let less = kit.add(Kind::Less, &[later, moment]);
     let plus = kit.function(vec![Type::DateTime, Type::Duration], Type::DateTime, later);
     let earlier = kit.function(vec![Type::DateTime, Type::Duration], Type::Bool, less);
+    let back = kit.add(Kind::Sub, &[moment, duration]);
+    let minus = kit.function(vec![Type::DateTime, Type::Duration], Type::DateTime, back);
     for (at, by) in [
         ("2026-12-18T09:30:00+03:00", "90s"),
         ("2026-12-31T23:59:59.999Z", "0.001s"),
@@ -192,6 +194,7 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
     ] {
         cases.push((plus, vec![at.into(), by.into()]));
         cases.push((earlier, vec![at.into(), by.into()]));
+        cases.push((minus, vec![at.into(), by.into()]));
     }
     let (a, b) = (
         kit.param(0, 0, Type::Duration),
@@ -201,6 +204,10 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
     let sum = kit.function(vec![Type::Duration; 2], Type::Duration, sum);
     cases.push((sum, vec!["9223372036854775.807s".into(), "0.001s".into()]));
     cases.push((sum, vec!["1.5s".into(), "-0.25s".into()]));
+    let rest = kit.add(Kind::Sub, &[a, b]);
+    let rest = kit.function(vec![Type::Duration; 2], Type::Duration, rest);
+    cases.push((rest, vec!["-9223372036854775.808s".into(), "0.001s".into()]));
+    cases.push((rest, vec!["1.5s".into(), "-0.25s".into()]));
     let (a, b) = (kit.param(0, 0, Type::Date), kit.param(0, 1, Type::Date));
     let before = kit.add(Kind::Less, &[a, b]);
     let before = kit.function(vec![Type::Date; 2], Type::Bool, before);
@@ -366,7 +373,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("12 of 1163 cases differ:\nFn "),
+            error.starts_with("12 of 1390 cases differ:\nFn "),
             "{error}"
         );
     }
