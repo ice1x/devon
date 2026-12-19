@@ -60,6 +60,8 @@ No
 (T "{currency}")
 == data Round
 (R {places} "{mode}")
+== data Div
+(R {places} "{mode}")
 == data Param
 (P {depth} {index})
 == code strict

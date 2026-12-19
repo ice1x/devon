@@ -30,6 +30,18 @@ function floorDiv(a: bigint, b: bigint): bigint {
 
 const floorMod = (a: bigint, b: bigint) => a - floorDiv(a, b) * b;
 
+// n / d as a whole number, rounded with mode.
+function divide(n: bigint, d: bigint, mode: string): bigint {
+  const whole = n / d;
+  const rest = abs(n - whole * d);
+  const other = abs(d) - rest;
+  let up = true;
+  if (mode === "down" || rest < other) up = false;
+  else if (mode === "half_even" && rest === other) up = whole % 2n !== 0n;
+  const sign = n < 0n === d < 0n ? 1n : -1n;
+  return whole + (up ? sign : 0n);
+}
+
 // A whole number written with exactly these characters, or null.
 function digits(text: string, start: number, end: number): bigint | null {
   const part = text.slice(start, end);
@@ -84,15 +96,16 @@ class Dec {
 
   round(places: number, mode: string): Dec {
     if (this.scale <= places) return this;
-    const unit = 10n ** BigInt(this.scale - places);
-    const whole = this.units / unit;
-    const rest = abs(this.units - whole * unit);
-    const other = unit - rest;
-    let up = true;
-    if (mode === "down" || rest < other) up = false;
-    else if (mode === "half_even" && rest === other) up = whole % 2n !== 0n;
-    const sign = this.units > 0n ? 1n : this.units < 0n ? -1n : 0n;
-    return new Dec(whole + (up ? sign : 0n), places);
+    return new Dec(divide(this.units, 10n ** BigInt(this.scale - places), mode), places);
+  }
+
+  // Both sides are made whole numbers first; null if one does not fit.
+  div(other: Dec, places: number, mode: string): Dec | null {
+    const shift = places + other.scale - this.scale;
+    const n = this.units * 10n ** BigInt(Math.max(shift, 0));
+    const d = other.units * 10n ** BigInt(Math.max(-shift, 0));
+    if (Math.abs(shift) > 38 || !fits(n, I128) || !fits(d, I128)) return null;
+    return Dec.make(divide(n, d, mode), places);
   }
 
   toString(): string {
@@ -338,6 +351,16 @@ function add(a: Value, b: Value, sign = 1n): Value | null {
   return fits(a + sign * b) ? a + sign * b : null;
 }
 
+function div(a: Value, b: Value, places: number, mode: string): Value | null {
+  if (a instanceof Money) {
+    const amount = a.amount.div(b, places, mode);
+    return amount && new Money(amount, a.currency);
+  }
+  if (a instanceof Dec) return a.div(b, places, mode);
+  const whole = divide(a, b, mode);
+  return fits(whole) ? whole : null;
+}
+
 function mul(a: Value, b: Value): Value | null {
   if (a instanceof Money) {
     const amount = a.amount.mul(b);
@@ -400,7 +423,13 @@ class Site {
       throw this.fail("the two amounts have different currencies");
     }
     if (kind === "Less") return less(a, b);
-    const result = kind === "Mul" ? mul(a, b) : add(a, b, kind === "Sub" ? -1n : 1n);
+    if (kind === "Div" && (b === 0n || (b instanceof Dec && b.units === 0n))) {
+      throw this.fail("division by zero");
+    }
+    let result;
+    if (kind === "Div") result = div(a, b, ...(this.data as [number, string]));
+    else if (kind === "Mul") result = mul(a, b);
+    else result = add(a, b, kind === "Sub" ? -1n : 1n);
     if (result === null) throw this.fail("the result does not fit in its type");
     return result;
   }

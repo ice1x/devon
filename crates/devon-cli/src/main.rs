@@ -794,8 +794,11 @@ mod tests {
         let sub = add(&format!(
             r#"{{"kind": "Sub", "inputs": ["{value}", "{one}"]}}"#
         ));
+        let div = add(&format!(
+            r#"{{"kind": "Div", "places": 0, "mode": "down", "inputs": ["{sub}", "{one}"]}}"#
+        ));
         let mul = add(&format!(
-            r#"{{"kind": "Mul", "inputs": ["{sub}", "{one}"]}}"#
+            r#"{{"kind": "Mul", "inputs": ["{div}", "{one}"]}}"#
         ));
         let pick = add(&format!(
             r#"{{"kind": "If", "inputs": ["{less}", "{call}", "{mul}"]}}"#

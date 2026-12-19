@@ -87,6 +87,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `Text`, `Decimal`, `Date`, `DateTime`, `Duration` | data: the value | that type |
 | `Money` | data: currency; `amount: Decimal` | `Money` |
 | `Round` | data: `places`, `mode`; a `Decimal` or `Money` | the same type |
+| `Div` | data: `places`, `mode`; `a: T`, `b` | `T` |
 | `Some` | `value: T` | `Option<T>` |
 | `None` | data: `T` | `Option<T>` |
 | `Ok` | data: `E`; `value: T` | `Result<T, E>` |
@@ -97,6 +98,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - `Add` works on two `Int`, `Decimal`, `Money`, `Duration` or `Text` (it joins text), and on `DateTime` + `Duration`.
 - `Sub` works on two `Int`, `Decimal`, `Money` or `Duration`, and on `DateTime` - `Duration`.
 - `Mul` works on two `Int` or `Decimal`, and on `Money` * `Decimal`.
+- `Div` works on two `Int` or `Decimal`, and on `Money` / `Decimal`. The result keeps `places` fraction digits and is rounded with `mode`, as in `Round`; for `Int`, `places` is 0. Both sides are first made whole numbers of 128 bits; if one does not fit, it is an error. Division by zero is an error.
 - `Less` works on two `Int`, `Decimal`, `Money`, `Date`, `DateTime`, `Duration` or `Text`. Text is compared by its UTF-8 bytes, moments by time.
 - `Equal` works on two values of any one type but a function. Two moments are equal only with the same offset. Money in two currencies is not equal.
 - A decimal has one form: `12.50` is stored as `12.5`. So equal numbers have equal hashes.
@@ -104,7 +106,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - `Round` keeps `places` fraction digits. Modes: `half_even` (usual for money), `half_up`, `down`.
 - A moment always has an offset. Named time zones are not supported: their rules change, so two machines could give two answers.
 - `Match` runs only the branch of the case that happened.
-- Not here yet: division, `Not`, `And`, `Or`, date arithmetic, text functions. Add them as new kinds when a program needs them.
+- Not here yet: `Not`, `And`, `Or`, date arithmetic, text functions. Add them as new kinds when a program needs them.
 
 ### External nodes
 
@@ -298,6 +300,7 @@ Business nodes hold their value as text, in the form of the table above:
 {"kind": "Decimal", "value": "12.50"}
 {"kind": "Money", "currency": "USD", "inputs": ["<decimal>"]}
 {"kind": "Round", "places": 2, "mode": "half_even", "inputs": ["<hash>"]}
+{"kind": "Div", "places": 0, "mode": "down", "inputs": ["<hash>", "<hash>"]}
 {"kind": "None", "type": "Int"}
 {"kind": "Ok", "error": "Text", "inputs": ["<hash>"]}
 {"kind": "Err", "ok": "Int", "inputs": ["<hash>"]}
@@ -425,7 +428,7 @@ Do not start before the PoC is done.
 - [x] 00048 - Unison web app: the same routes and errors as the other web apps, with only the builtins of ucm
 - [x] 00049 - Rust passes the kit: the 1163 programs of the test kit also run as generated Rust, with the same lines as the interpreter
 - [x] 00050 - Sub: subtraction of `Int`, `Decimal`, `Money`, `Duration`, and `DateTime` - `Duration`; in every target and in the kit
-- [ ] 00051 - Div: division of `Int` and `Decimal`; division by zero is an error; in every target and in the kit
+- [x] 00051 - Div: division of `Int` and `Decimal`; division by zero is an error; in every target and in the kit
 - [ ] 00052 - Not, And, Or: logic on `Bool`; in every target and in the kit
 
 Rules for this stage:

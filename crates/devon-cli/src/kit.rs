@@ -65,6 +65,16 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         for kind in [Kind::Add, Kind::Sub, Kind::Mul, Kind::Less, Kind::Equal] {
             closed(&mut cases, kit.add(kind, &[a, b]));
         }
+        for (mode, _) in Rounding::ALL {
+            closed(&mut cases, kit.add(Kind::Div { places: 0, mode }, &[a, b]));
+        }
+    }
+    let (seven, two) = (kit.add(Kind::Int(-7), &[]), kit.add(Kind::Int(2), &[]));
+    for (mode, _) in Rounding::ALL {
+        closed(
+            &mut cases,
+            kit.add(Kind::Div { places: 0, mode }, &[seven, two]),
+        );
     }
     let decimals: Vec<_> = NUMBERS
         .iter()
@@ -74,13 +84,16 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         .into_iter()
         .map(|d| kit.add(Kind::Decimal(d), &[]))
         .collect();
-    for (a, b) in decimals
+    let pairs = decimals
         .iter()
-        .flat_map(|a| decimals.iter().map(move |b| (*a, *b)))
-    {
+        .flat_map(|a| decimals.iter().map(move |b| (*a, *b)));
+    for (n, (a, b)) in pairs.enumerate() {
         for kind in [Kind::Add, Kind::Sub, Kind::Mul, Kind::Less, Kind::Equal] {
             closed(&mut cases, kit.add(kind, &[a, b]));
         }
+        // Each pair gets one of the places and modes, so all are used.
+        let (places, mode) = ((n % 5) as u8, Rounding::ALL[n % 3].0);
+        closed(&mut cases, kit.add(Kind::Div { places, mode }, &[a, b]));
     }
     let currencies = ["USD", "JPY"].map(|code| code.parse::<Currency>().unwrap());
     for &number in &decimals {
@@ -96,6 +109,11 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
             closed(&mut cases, kit.add(kind, &[usd, usd]));
         }
         closed(&mut cases, kit.add(Kind::Mul, &[usd, number]));
+        let share = Kind::Div {
+            places: 2,
+            mode: Rounding::HalfEven,
+        };
+        closed(&mut cases, kit.add(share, &[usd, number]));
         let round = Kind::Round {
             places: 2,
             mode: Rounding::HalfEven,
@@ -373,7 +391,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("12 of 1390 cases differ:\nFn "),
+            error.starts_with("12 of 1650 cases differ:\nFn "),
             "{error}"
         );
     }

@@ -55,6 +55,8 @@ new Span({millis}n)
 "{currency}"
 == data Round
 [{places}, "{mode}"]
+== data Div
+[{places}, "{mode}"]
 == data Param
 [{depth}, {index}]
 == code strict
