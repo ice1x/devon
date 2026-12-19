@@ -50,7 +50,7 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 | Kind | Inputs | Output |
 |---|---|---|
 | `Int` | data: a number | `Int` |
-| `Add`, `Mul` | `a: T`, `b: T` | `T` |
+| `Add`, `Sub`, `Mul` | `a: T`, `b: T` | `T` |
 | `Less`, `Equal` | `a: T`, `b: T` | `Bool` |
 | `If` | `cond: Bool`, `then: T`, `else: T` | `T` |
 | `Loop` | `count: Int`, `init: T`, `body: Fn(T, Int) -> T` | `T` |
@@ -95,15 +95,16 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `Match` | `Result<T, E>`, `Fn(T) -> R`, `Fn(E) -> R` | `R` |
 
 - `Add` works on two `Int`, `Decimal`, `Money`, `Duration` or `Text` (it joins text), and on `DateTime` + `Duration`.
+- `Sub` works on two `Int`, `Decimal`, `Money` or `Duration`, and on `DateTime` - `Duration`.
 - `Mul` works on two `Int` or `Decimal`, and on `Money` * `Decimal`.
 - `Less` works on two `Int`, `Decimal`, `Money`, `Date`, `DateTime`, `Duration` or `Text`. Text is compared by its UTF-8 bytes, moments by time.
 - `Equal` works on two values of any one type but a function. Two moments are equal only with the same offset. Money in two currencies is not equal.
 - A decimal has one form: `12.50` is stored as `12.5`. So equal numbers have equal hashes.
-- `Add` and `Less` on money in two currencies are an error at run time.
+- `Add`, `Sub` and `Less` on money in two currencies are an error at run time.
 - `Round` keeps `places` fraction digits. Modes: `half_even` (usual for money), `half_up`, `down`.
 - A moment always has an offset. Named time zones are not supported: their rules change, so two machines could give two answers.
 - `Match` runs only the branch of the case that happened.
-- Not here yet: subtraction, division, date arithmetic, text functions. Add them as new kinds when a program needs them.
+- Not here yet: division, `Not`, `And`, `Or`, date arithmetic, text functions. Add them as new kinds when a program needs them.
 
 ### External nodes
 
@@ -423,6 +424,9 @@ Do not start before the PoC is done.
 - [x] 00047 - Unison bindings: a bound function is a Unison builtin or `file.u:name`; ucm checks its type when it builds
 - [x] 00048 - Unison web app: the same routes and errors as the other web apps, with only the builtins of ucm
 - [x] 00049 - Rust passes the kit: the 1163 programs of the test kit also run as generated Rust, with the same lines as the interpreter
+- [x] 00050 - Sub: subtraction of `Int`, `Decimal`, `Money`, `Duration`, and `DateTime` - `Duration`; in every target and in the kit
+- [ ] 00051 - Div: division of `Int` and `Decimal`; division by zero is an error; in every target and in the kit
+- [ ] 00052 - Not, And, Or: logic on `Bool`; in every target and in the kit
 
 Rules for this stage:
 

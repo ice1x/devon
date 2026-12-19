@@ -341,6 +341,7 @@ impl<'a> Interpreter<'a> {
             | Kind::DateTime(_)
             | Kind::Duration(_)
             | Kind::Add
+            | Kind::Sub
             | Kind::Mul
             | Kind::Less
             | Kind::Equal
@@ -458,7 +459,7 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
         (Kind::Date(date), []) => Some(Date(*date)),
         (Kind::DateTime(moment), []) => Some(DateTime(*moment)),
         (Kind::Duration(duration), []) => Some(Duration(*duration)),
-        (Kind::Add | Kind::Mul | Kind::Less, [Money(_, c), Money(_, d)]) if c != d => {
+        (Kind::Add | Kind::Sub | Kind::Mul | Kind::Less, [Money(_, c), Money(_, d)]) if c != d => {
             return Err(Fault::Currency);
         }
         (Kind::Equal, [a, b]) => Some(Bool(a == b)),
@@ -471,6 +472,14 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
         }
         (Kind::Add, [DateTime(a), Duration(b)]) => a.plus(*b).map(DateTime),
         (Kind::Add, [Text(a), Text(b)]) => Some(Text(format!("{a}{b}").into())),
+        (Kind::Sub, [Int(a), Int(b)]) => a.checked_sub(*b).map(Int),
+        (Kind::Sub, [Decimal(a), Decimal(b)]) => a.checked_sub(*b).map(Decimal),
+        (Kind::Sub, [Money(a, c), Money(b, _)]) => a.checked_sub(*b).map(|rest| Money(rest, *c)),
+        (Kind::Sub, [Duration(a), Duration(b)]) => {
+            let rest = a.0.checked_sub(b.0);
+            rest.map(|rest| Duration(devon_core::Duration(rest)))
+        }
+        (Kind::Sub, [DateTime(a), Duration(b)]) => a.minus(*b).map(DateTime),
         (Kind::Mul, [Int(a), Int(b)]) => a.checked_mul(*b).map(Int),
         (Kind::Mul, [Decimal(a), Decimal(b)]) => a.checked_mul(*b).map(Decimal),
         (Kind::Mul, [Money(a, c), Decimal(b)]) => a.checked_mul(*b).map(|amount| Money(amount, *c)),
@@ -589,6 +598,8 @@ mod tests {
             (Kind::Add, [max, two], "Add"),
             (Kind::Mul, [max, two], "Mul"),
             (Kind::Add, [min, min], "Add"),
+            (Kind::Sub, [min, two], "Sub"),
+            (Kind::Sub, [two, min], "Sub"),
         ] {
             let hash = g.add(kind, &inputs);
             let top = g.add(Kind::Add, &[hash, two]);
@@ -605,6 +616,8 @@ mod tests {
             let text = format!("{name} {hash:?}: the result does not fit in its type");
             assert_eq!(error.to_string(), text);
         }
+        let minus_one = g.int(-1);
+        assert_eq!(g.two(Kind::Sub, minus_one, min), i64::MAX.to_string());
     }
 
     #[test]
@@ -886,6 +899,7 @@ mod tests {
         let mut g = Graph::default();
         let (a, b) = (g.decimal("0.1"), g.decimal("0.2"));
         assert_eq!(g.two(Kind::Add, a, b), "0.3");
+        assert_eq!(g.two(Kind::Sub, a, b), "-0.1");
         assert_eq!(g.two(Kind::Mul, a, b), "0.02");
         assert_eq!(g.two(Kind::Less, a, b), "true");
         let same = g.decimal("0.10");
@@ -918,6 +932,7 @@ mod tests {
 
         let more = g.money("0.01", "USD");
         assert_eq!(g.two(Kind::Add, price, more), "20 USD");
+        assert_eq!(g.two(Kind::Sub, price, more), "19.98 USD");
         assert_eq!(g.two(Kind::Less, more, price), "true");
     }
 
@@ -925,7 +940,7 @@ mod tests {
     fn two_currencies_never_mix() {
         let mut g = Graph::default();
         let (usd, eur) = (g.money("5", "USD"), g.money("5", "EUR"));
-        for kind in [Kind::Add, Kind::Less] {
+        for kind in [Kind::Add, Kind::Sub, Kind::Less] {
             let node = g.add(kind.clone(), &[usd, eur]);
             let (hash, kind, fault) = (node, kind.name(), Fault::Currency);
             assert_eq!(g.eval(node), Err(EvalError::Node { hash, kind, fault }));
@@ -966,6 +981,7 @@ mod tests {
         let (start, hour) = (g.moment("2026-12-31T23:30:00+03:00"), g.duration("3600s"));
         assert_eq!(g.two(Kind::Add, start, hour), "2027-01-01T00:30:00+03:00");
         assert_eq!(g.two(Kind::Add, hour, hour), "7200s");
+        assert_eq!(g.two(Kind::Sub, start, hour), "2026-12-31T22:30:00+03:00");
         // The same moment with another offset: not less, not more, but another value.
         let other = g.moment("2026-12-31T20:30:00Z");
         assert_eq!(g.two(Kind::Less, start, other), "false");

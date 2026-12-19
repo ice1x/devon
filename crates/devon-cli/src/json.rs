@@ -37,6 +37,7 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
                 .ok_or("Int needs a whole number \"value\"")?,
         ),
         "Add" => Kind::Add,
+        "Sub" => Kind::Sub,
         "Mul" => Kind::Mul,
         "Less" => Kind::Less,
         "If" => Kind::If,

@@ -49,12 +49,12 @@ class Dec:
         units = self.units * 10 ** (scale - self.scale)
         return units if fits(units, I128) else None
 
-    def add(self, other):
+    def add(self, other, sign=1):
         scale = max(self.scale, other.scale)
         a, b = self.raised(scale), other.raised(scale)
-        if a is None or b is None or not fits(a + b, I128):
+        if a is None or b is None or not fits(a + sign * b, I128):
             return None
-        return Dec.new(a + b, scale)
+        return Dec.new(a + sign * b, scale)
 
     def mul(self, other):
         units = self.units * other.units
@@ -237,18 +237,19 @@ def less(a, b):
     return getattr(a, key) < getattr(b, key) if key else a < b
 
 
-def add(a, b):
-    """None if the result does not fit in its type."""
+def add(a, b, sign=1):
+    """a + b, or a - b with sign -1. None if the result does not fit in its type."""
     if isinstance(a, Money):
-        amount = a.amount.add(b.amount)
+        amount = a.amount.add(b.amount, sign)
         return amount and Money(amount, a.currency)
     if isinstance(a, DateTime):
-        return a.plus(b)
+        return a.plus(Duration(sign * b.millis))
     if isinstance(a, Duration):
-        return Duration(a.millis + b.millis) if fits(a.millis + b.millis) else None
+        millis = a.millis + sign * b.millis
+        return Duration(millis) if fits(millis) else None
     if isinstance(a, Dec):
-        return a.add(b)
-    return a + b if isinstance(a, str) or fits(a + b) else None
+        return a.add(b, sign)
+    return a + b if isinstance(a, str) else a + sign * b if fits(a + sign * b) else None
 
 
 def mul(a, b):
@@ -356,7 +357,7 @@ class Site:
             raise self.fail("the two amounts have different currencies")
         if kind == "Less":
             return less(a, b)
-        result = add(a, b) if kind == "Add" else mul(a, b)
+        result = mul(a, b) if kind == "Mul" else add(a, b, -1 if kind == "Sub" else 1)
         if result is None:
             raise self.fail("the result does not fit in its type")
         return result

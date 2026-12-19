@@ -177,6 +177,7 @@ impl Node {
                     _ => return Err(DecodeError::Data),
                 },
             })),
+            26 => Kind::Sub,
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -215,6 +216,7 @@ fn tag(kind: &Kind) -> u8 {
         Kind::External(_) => 23,
         Kind::Binding { .. } => 24,
         Kind::Route(_) => 25,
+        Kind::Sub => 26,
     }
 }
 
@@ -333,6 +335,7 @@ mod tests {
             }),
             proptest::sample::select(vec![
                 Kind::Add,
+                Kind::Sub,
                 Kind::Mul,
                 Kind::Less,
                 Kind::If,
@@ -500,7 +503,7 @@ mod tests {
         assert_eq!(node(15, b"usd"), Err(DecodeError::Data));
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(19, &[11]), Err(DecodeError::Type(11)));
-        assert_eq!(node(26, &[]), Err(DecodeError::Kind(26)));
+        assert_eq!(node(27, &[]), Err(DecodeError::Kind(27)));
         let route = Route {
             method: "GET".into(),
             path: "/a".into(),
