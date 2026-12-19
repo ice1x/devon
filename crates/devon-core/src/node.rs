@@ -38,6 +38,12 @@ pub enum Kind {
         places: u8,
         mode: Rounding,
     },
+    /// `a / b` with `places` digits of fraction, rounded with `mode`.
+    /// `places` is 0 for `Int`.
+    Div {
+        places: u8,
+        mode: Rounding,
+    },
     /// Are two values of one type the same?
     Equal,
     /// An `Option` with a value.
@@ -110,6 +116,7 @@ impl Kind {
             Self::Int(_) => "Int",
             Self::Add => "Add",
             Self::Sub => "Sub",
+            Self::Div { .. } => "Div",
             Self::Mul => "Mul",
             Self::Less => "Less",
             Self::If => "If",

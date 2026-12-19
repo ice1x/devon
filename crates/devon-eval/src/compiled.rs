@@ -361,6 +361,7 @@ fn functions(
             | Kind::Duration(_)
             | Kind::Add
             | Kind::Sub
+            | Kind::Div { .. }
             | Kind::Mul
             | Kind::Less
             | Kind::Equal

@@ -96,7 +96,9 @@ impl Node {
             }
             Kind::Duration(duration) => out.extend(duration.0.to_le_bytes()),
             Kind::Money(currency) => out.extend(currency.code()),
-            Kind::Round { places, mode } => out.extend([*places, *mode as u8]),
+            Kind::Round { places, mode } | Kind::Div { places, mode } => {
+                out.extend([*places, *mode as u8])
+            }
             Kind::None(ty) | Kind::Ok(ty) | Kind::Err(ty) => write_type(&mut out, ty),
             _ => {}
         }
@@ -141,13 +143,16 @@ impl Node {
             }
             14 => Kind::Duration(Duration(i64::from_le_bytes(take(b)?))),
             15 => Kind::Money(Currency::new(take(b)?).ok_or(DecodeError::Data)?),
-            16 => {
+            16 | 27 => {
                 let [places, mode] = take(b)?;
                 let mode = Rounding::ALL
                     .get(usize::from(mode))
                     .ok_or(DecodeError::Data)?
                     .0;
-                Kind::Round { places, mode }
+                match tag {
+                    16 => Kind::Round { places, mode },
+                    _ => Kind::Div { places, mode },
+                }
             }
             17 => Kind::Equal,
             18 => Kind::Some,
@@ -217,6 +222,7 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Binding { .. } => 24,
         Kind::Route(_) => 25,
         Kind::Sub => 26,
+        Kind::Div { .. } => 27,
     }
 }
 
@@ -356,6 +362,10 @@ mod tests {
             any::<i64>().prop_map(|millis| Kind::Duration(Duration(millis))),
             "[A-Z]{3}".prop_map(|code| Kind::Money(code.parse().unwrap())),
             (any::<u8>(), 0..3usize).prop_map(|(places, mode)| Kind::Round {
+                places,
+                mode: Rounding::ALL[mode].0
+            }),
+            (any::<u8>(), 0..3usize).prop_map(|(places, mode)| Kind::Div {
                 places,
                 mode: Rounding::ALL[mode].0
             }),
@@ -503,7 +513,8 @@ mod tests {
         assert_eq!(node(15, b"usd"), Err(DecodeError::Data));
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(19, &[11]), Err(DecodeError::Type(11)));
-        assert_eq!(node(27, &[]), Err(DecodeError::Kind(27)));
+        assert_eq!(node(27, &[2, 3]), Err(DecodeError::Data));
+        assert_eq!(node(28, &[]), Err(DecodeError::Kind(28)));
         let route = Route {
             method: "GET".into(),
             path: "/a".into(),

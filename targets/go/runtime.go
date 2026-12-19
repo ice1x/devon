@@ -39,6 +39,7 @@ type DateTime struct{ millis, offset int64 }
 
 type Duration struct{ millis int64 }
 
+// The data of Round and Div.
 type Round struct {
 	places int
 	mode   string
@@ -162,20 +163,37 @@ func (d Dec) round(places int, mode string) Dec {
 	if d.scale <= places {
 		return d
 	}
-	unit := ten(d.scale - places)
-	whole, rest := new(big.Int).QuoRem(d.units, unit, new(big.Int))
+	return normal(divide(d.units, ten(d.scale-places), mode), places)
+}
+
+// Both sides are made whole numbers first; false if one does not fit.
+func (d Dec) div(other Dec, places int, mode string) (Dec, bool) {
+	shift := places + other.scale - d.scale
+	n := new(big.Int).Mul(d.units, ten(max(shift, 0)))
+	m := new(big.Int).Mul(other.units, ten(max(-shift, 0)))
+	if shift > 38 || shift < -38 || !fits128(n) || !fits128(m) {
+		return Dec{}, false
+	}
+	return newDec(divide(n, m, mode), places)
+}
+
+// n / d as a whole number, rounded with mode.
+func divide(n, d *big.Int, mode string) *big.Int {
+	whole, rest := new(big.Int).QuoRem(n, d, new(big.Int))
 	rest.Abs(rest)
-	half := rest.Cmp(new(big.Int).Sub(unit, rest))
+	half := rest.Cmp(new(big.Int).Sub(new(big.Int).Abs(d), rest))
 	up := true
 	if mode == "down" || half < 0 {
 		up = false
 	} else if mode == "half_even" && half == 0 {
 		up = whole.Bit(0) == 1
 	}
-	if up {
-		whole.Add(whole, big.NewInt(int64(d.units.Sign())))
+	if up && (n.Sign() < 0) == (d.Sign() < 0) {
+		whole.Add(whole, big.NewInt(1))
+	} else if up {
+		whole.Sub(whole, big.NewInt(1))
 	}
-	return normal(whole, places)
+	return whole
 }
 
 func (d Dec) equal(other Dec) bool {
@@ -473,6 +491,18 @@ func add(a, b Value, sub bool) (Value, bool) {
 	return plus(a.(int64), b.(int64), sub)
 }
 
+func div(a, b Value, r Round) (Value, bool) {
+	switch x := a.(type) {
+	case Money:
+		amount, ok := x.amount.div(b.(Dec), r.places, r.mode)
+		return Money{amount, x.currency}, ok
+	case Dec:
+		return x.div(b.(Dec), r.places, r.mode)
+	}
+	whole := divide(big.NewInt(a.(int64)), big.NewInt(b.(int64)), r.mode)
+	return whole.Int64(), whole.IsInt64()
+}
+
 func mul(a, b Value) (Value, bool) {
 	switch x := a.(type) {
 	case Money:
@@ -553,14 +583,19 @@ func (s *Site) strict(inputs []Value) Value {
 	if s.kind == "Equal" {
 		return equal(a, b)
 	}
-	if x, ok := a.(Money); ok && s.kind != "Mul" && x.currency != b.(Money).currency {
+	if y, ok := b.(Money); ok && a.(Money).currency != y.currency {
 		panic(s.fail("the two amounts have different currencies"))
 	}
 	if s.kind == "Less" {
 		return less(a, b)
 	}
+	if x, ok := b.(Dec); s.kind == "Div" && (b == int64(0) || ok && x.units.Sign() == 0) {
+		panic(s.fail("division by zero"))
+	}
 	result, ok := Value(nil), false
-	if s.kind == "Mul" {
+	if s.kind == "Div" {
+		result, ok = div(a, b, s.data.(Round))
+	} else if s.kind == "Mul" {
 		result, ok = mul(a, b)
 	} else {
 		result, ok = add(a, b, s.kind == "Sub")

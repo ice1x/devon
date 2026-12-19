@@ -8,7 +8,8 @@
 //! `{"kind": "Decimal", "value": "12.50"}`: also `Text`, `Date`,
 //! `DateTime` and `Duration`, always with the value as text.
 //! `{"kind": "Money", "currency": "USD", "inputs": ["<decimal>"]}`
-//! `{"kind": "Round", "places": 2, "mode": "half_even", "inputs": [...]}`
+//! `{"kind": "Round", "places": 2, "mode": "half_even", "inputs": [...]}`,
+//! also `Div`
 //! `{"kind": "None", "type": "Int"}`, `{"kind": "Ok", "error": "Text", ...}`,
 //! `{"kind": "Err", "ok": "Int", ...}`
 //!
@@ -53,13 +54,17 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
         "DateTime" => Kind::DateTime(text(json, "value")?.parse()?),
         "Duration" => Kind::Duration(text(json, "value")?.parse()?),
         "Money" => Kind::Money(text(json, "currency")?.parse()?),
-        "Round" => Kind::Round {
-            places: json["places"]
+        name @ ("Round" | "Div") => {
+            let places = json["places"]
                 .as_u64()
                 .and_then(|n| u8::try_from(n).ok())
-                .ok_or("Round needs \"places\" from 0 to 255")?,
-            mode: text(json, "mode")?.parse()?,
-        },
+                .ok_or(format!("{name} needs \"places\" from 0 to 255"))?;
+            let mode = text(json, "mode")?.parse()?;
+            match name {
+                "Round" => Kind::Round { places, mode },
+                _ => Kind::Div { places, mode },
+            }
+        }
         "External" => Kind::External(Box::new(External {
             package: text(json, "package")?.into(),
             version: text(json, "version")?.into(),
@@ -169,7 +174,9 @@ pub fn from_node(node: &Node, show: impl Fn(Hash) -> String) -> Value {
         Kind::DateTime(moment) => json!({ "value": moment.to_string() }),
         Kind::Duration(duration) => json!({ "value": duration.to_string() }),
         Kind::Money(currency) => json!({ "currency": currency.to_string() }),
-        Kind::Round { places, mode } => json!({ "places": places, "mode": mode.to_string() }),
+        Kind::Round { places, mode } | Kind::Div { places, mode } => {
+            json!({ "places": places, "mode": mode.to_string() })
+        }
         Kind::External(external) => json!({
             "package": external.package,
             "version": external.version,
