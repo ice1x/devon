@@ -2,11 +2,10 @@
 //! run command.
 //!
 //! All Rust programs live in one cargo project, one file each, named by the
-//! hash of the program. They share one target folder, so the runtime
+//! hash of the program (or `kit`). They share one target folder, so the runtime
 //! is built once.
 
 use crate::target::Target;
-use devon_core::Hash;
 use devon_store::Result;
 use std::{env::consts::EXE_SUFFIX, fs, path::Path, process::Command};
 
@@ -14,8 +13,7 @@ use std::{env::consts::EXE_SUFFIX, fs, path::Path, process::Command};
 const SOURCE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// Build the program if its source is new, then run it.
-pub fn run(folder: &Path, program: Hash, source: &str, args: &[String]) -> Result<String> {
-    let name = format!("p{program}");
+pub fn run(folder: &Path, name: &str, source: &str, args: &[String]) -> Result<String> {
     let file = folder.join(format!("src/bin/{name}.rs"));
     let built = folder.join(format!("target/release/{name}{EXE_SUFFIX}"));
     // The same source is built once.
@@ -36,7 +34,7 @@ pub fn run(folder: &Path, program: Hash, source: &str, args: &[String]) -> Resul
         }
         fs::write(&file, source)?;
         let mut cargo = Command::new("cargo");
-        cargo.args(["build", "--release", "--quiet", "--bin", &name]);
+        cargo.args(["build", "--release", "--quiet", "--bin", name]);
         cargo.arg("--manifest-path").arg(manifest);
         let cargo = cargo
             .arg("--target-dir")

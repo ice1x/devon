@@ -577,7 +577,7 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             match target.as_deref() {
                 Some("rust") => {
                     let source = generate(&get, hash, &|node| bound(store, TARGET, node))?;
-                    return build::run(build, hash, &source, &args);
+                    return build::run(build, &format!("p{hash}"), &source, &args);
                 }
                 Some(name) => {
                     let target = Target::load(&targets(build), name)?;
@@ -632,12 +632,14 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             target::copy(&targets(build), &from, &folder)?;
             Ok(format!("{from} -> {}", folder.display()))
         }
-        Command::Kit { target } => {
-            let target = Target::load(&targets(build), &target)?;
-            let count = kit::check(&target, build)?;
+        Command::Kit { target: name } => {
+            let target = match &*name {
+                "rust" => None,
+                _ => Some(Target::load(&targets(build), &name)?),
+            };
+            let count = kit::check(target.as_ref(), build)?;
             Ok(format!(
-                "{}: {count} cases, all the same as the interpreter",
-                target.name
+                "{name}: {count} cases, all the same as the interpreter"
             ))
         }
         Command::Serve { port } => web::serve(store, port).map(|()| String::new()),

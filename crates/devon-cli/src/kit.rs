@@ -9,6 +9,7 @@
 use crate::target::Target;
 use crate::{build, execute, records::arguments};
 use devon_core::{Currency, Decimal, Hash, Kind, Node, Rounding, Signature, Type};
+use devon_eval::compiled::generate_kit;
 use devon_store::{Memory, NodeStore, Result, save};
 use std::path::Path;
 
@@ -258,7 +259,8 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
 
 /// Run the kit in the interpreter and in a target. Gives the number of
 /// cases, or the cases that differ.
-pub fn check(target: &Target, folder: &Path) -> Result<usize> {
+/// Run the kit in a target, or in Rust when there is none.
+pub fn check(target: Option<&Target>, folder: &Path) -> Result<usize> {
     let mut kit = Kit(Memory::default());
     let cases = cases(&mut kit);
     let store = &kit.0;
@@ -272,8 +274,14 @@ pub fn check(target: &Target, folder: &Path) -> Result<usize> {
             line.replace('\\', "\\\\").replace('\n', "\\n")
         })
         .collect();
-    let source = target.kit(&|hash| store.node(hash), &cases, &|_| None)?;
-    let got = build::script(folder, target, "kit", &source, &[])?;
+    let get = |hash| store.node(hash);
+    let got = match target {
+        Some(target) => {
+            let source = target.kit(&get, &cases, &|_| None)?;
+            build::script(folder, target, "kit", &source, &[])?
+        }
+        None => build::run(folder, "kit", &generate_kit(&get, &cases)?, &[])?,
+    };
     let got: Vec<_> = got.lines().collect();
     let mut wrong = vec![];
     for (at, (case, want)) in cases.iter().zip(&want).enumerate() {
@@ -313,27 +321,32 @@ mod tests {
     }
 
     #[test]
+    fn rust_passes_the_kit() {
+        assert!(check(None, &folder("rust")).unwrap() > 1000);
+    }
+
+    #[test]
     fn the_python_target_passes_the_kit() {
         let target = Target::load(&folder("none"), "python").unwrap();
-        assert!(check(&target, &folder("python")).unwrap() > 1000);
+        assert!(check(Some(&target), &folder("python")).unwrap() > 1000);
     }
 
     #[test]
     fn the_go_target_passes_the_kit() {
         let target = Target::load(&folder("none"), "go").unwrap();
-        assert!(check(&target, &folder("go")).unwrap() > 1000);
+        assert!(check(Some(&target), &folder("go")).unwrap() > 1000);
     }
 
     #[test]
     fn the_typescript_target_passes_the_kit() {
         let target = Target::load(&folder("none"), "typescript").unwrap();
-        assert!(check(&target, &folder("typescript")).unwrap() > 1000);
+        assert!(check(Some(&target), &folder("typescript")).unwrap() > 1000);
     }
 
     #[test]
     fn the_unison_target_passes_the_kit() {
         let target = Target::load(&folder("none"), "unison").unwrap();
-        assert!(check(&target, &folder("unison")).unwrap() > 1000);
+        assert!(check(Some(&target), &folder("unison")).unwrap() > 1000);
     }
 
     #[test]
@@ -349,7 +362,9 @@ mod tests {
         );
         std::fs::write(&file, text).unwrap();
         let target = Target::load(&targets, "bad").unwrap();
-        let error = check(&target, &folder("bad")).unwrap_err().to_string();
+        let error = check(Some(&target), &folder("bad"))
+            .unwrap_err()
+            .to_string();
         assert!(
             error.starts_with("12 of 1163 cases differ:\nFn "),
             "{error}"
