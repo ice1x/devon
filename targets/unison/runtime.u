@@ -80,14 +80,15 @@ raised d scale =
         u = Integer.mul units (ten (Nat.drop scale s))
         if fits 127 u then Some u else None
 
-decAdd : Dec -> Dec -> Optional Dec
-decAdd a b =
+-- With op Integer.add or Integer.sub.
+decAdd : (Integer -> Integer -> Integer) -> Dec -> Dec -> Optional Dec
+decAdd op a b =
   match (a, b) with
     (Dec _ sa, Dec _ sb) ->
       scale = if sa > sb then sa else sb
       match (raised a scale, raised b scale) with
         (Some x, Some y) ->
-          sum = Integer.add x y
+          sum = op x y
           if fits 127 sum then decimal sum scale else None
         _ -> None
 
@@ -313,18 +314,19 @@ vLess a b =
     _ -> false
 
 -- The result, or None if it does not fit in its type.
-vAdd : V -> V -> Optional V
-vAdd a b =
+-- With op Integer.add, or Integer.sub for Sub.
+vAdd : (Integer -> Integer -> Integer) -> V -> V -> Optional V
+vAdd op a b =
   match (a, b) with
-    (I x, I y) -> Optional.map I (checked (Integer.add (big x) (big y)))
+    (I x, I y) -> Optional.map I (checked (op (big x) (big y)))
     (T x, T y) -> Some (T (x Text.++ y))
-    (D x, D y) -> Optional.map D (decAdd x y)
-    (M x c, M y _) -> Optional.map (d -> M d c) (decAdd x y)
+    (D x, D y) -> Optional.map D (decAdd op x y)
+    (M x c, M y _) -> Optional.map (d -> M d c) (decAdd op x y)
     (Tm m o, Du d) ->
-      match checked (Integer.add (big m) (big d)) with
+      match checked (op (big m) (big d)) with
         Some sum -> moment sum o
         None -> None
-    (Du x, Du y) -> Optional.map Du (checked (Integer.add (big x) (big y)))
+    (Du x, Du y) -> Optional.map Du (checked (op (big x) (big y)))
     _ -> None
 
 vMul : V -> V -> Optional V
@@ -410,7 +412,11 @@ strict kind hash data inputs =
       failed "the two amounts have different currencies"
     ("Less", [a, b]) -> B (vLess a b)
     ("Add", [a, b]) ->
-      match vAdd a b with
+      match vAdd Integer.add a b with
+        Some v -> v
+        None -> failed "the result does not fit in its type"
+    ("Sub", [a, b]) ->
+      match vAdd Integer.sub a b with
         Some v -> v
         None -> failed "the result does not fit in its type"
     ("Mul", [a, b]) ->

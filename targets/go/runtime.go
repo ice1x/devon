@@ -63,7 +63,12 @@ func floorDiv(a, b int64) int64 {
 func floorMod(a, b int64) int64 { return a - floorDiv(a, b)*b }
 
 // The sum, if it fits in 64 bits.
-func plus(a, b int64) (int64, bool) {
+// a + b, or a - b; false if it does not fit.
+func plus(a, b int64, sub bool) (int64, bool) {
+	if sub {
+		rest := a - b
+		return rest, (rest < a) == (b > 0)
+	}
 	sum := a + b
 	return sum, (sum > a) == (b > 0)
 }
@@ -115,7 +120,7 @@ func (d Dec) raised(scale int) (*big.Int, bool) {
 	return units, fits128(units)
 }
 
-func (d Dec) add(other Dec) (Dec, bool) {
+func (d Dec) add(other Dec, sub bool) (Dec, bool) {
 	scale := max(d.scale, other.scale)
 	a, okA := d.raised(scale)
 	b, okB := other.raised(scale)
@@ -123,6 +128,9 @@ func (d Dec) add(other Dec) (Dec, bool) {
 		return Dec{}, false
 	}
 	sum := new(big.Int).Add(a, b)
+	if sub {
+		sum.Sub(a, b)
+	}
 	if !fits128(sum) {
 		return Dec{}, false
 	}
@@ -280,7 +288,7 @@ func parseDate(text string) (Date, bool) {
 }
 
 func newDateTime(millis, offset int64) (DateTime, bool) {
-	local, ok := plus(millis, offset*60_000)
+	local, ok := plus(millis, offset*60_000, false)
 	if !ok || offset <= -24*60 || offset >= 24*60 {
 		return DateTime{}, false
 	}
@@ -288,8 +296,8 @@ func newDateTime(millis, offset int64) (DateTime, bool) {
 	return DateTime{millis, offset}, ok
 }
 
-func (d DateTime) plus(duration Duration) (DateTime, bool) {
-	millis, ok := plus(d.millis, duration.millis)
+func (d DateTime) plus(duration Duration, sub bool) (DateTime, bool) {
+	millis, ok := plus(d.millis, duration.millis, sub)
 	if !ok {
 		return DateTime{}, false
 	}
@@ -446,22 +454,23 @@ func less(a, b Value) bool {
 }
 
 // The result, or false if it does not fit in its type.
-func add(a, b Value) (Value, bool) {
+// a + b, or a - b.
+func add(a, b Value, sub bool) (Value, bool) {
 	switch x := a.(type) {
 	case Money:
-		amount, ok := x.amount.add(b.(Money).amount)
+		amount, ok := x.amount.add(b.(Money).amount, sub)
 		return Money{amount, x.currency}, ok
 	case DateTime:
-		return x.plus(b.(Duration))
+		return x.plus(b.(Duration), sub)
 	case Duration:
-		millis, ok := plus(x.millis, b.(Duration).millis)
+		millis, ok := plus(x.millis, b.(Duration).millis, sub)
 		return Duration{millis}, ok
 	case Dec:
-		return x.add(b.(Dec))
+		return x.add(b.(Dec), sub)
 	case string:
 		return x + b.(string), true
 	}
-	return plus(a.(int64), b.(int64))
+	return plus(a.(int64), b.(int64), sub)
 }
 
 func mul(a, b Value) (Value, bool) {
@@ -551,10 +560,10 @@ func (s *Site) strict(inputs []Value) Value {
 		return less(a, b)
 	}
 	result, ok := Value(nil), false
-	if s.kind == "Add" {
-		result, ok = add(a, b)
-	} else {
+	if s.kind == "Mul" {
 		result, ok = mul(a, b)
+	} else {
+		result, ok = add(a, b, s.kind == "Sub")
 	}
 	if !ok {
 		panic(s.fail("the result does not fit in its type"))

@@ -61,11 +61,11 @@ class Dec {
     return fits(units, I128) ? units : null;
   }
 
-  add(other: Dec): Dec | null {
+  add(other: Dec, sign = 1n): Dec | null {
     const scale = Math.max(this.scale, other.scale);
     const [a, b] = [this.raised(scale), other.raised(scale)];
-    if (a === null || b === null || !fits(a + b, I128)) return null;
-    return Dec.make(a + b, scale);
+    if (a === null || b === null || !fits(a + sign * b, I128)) return null;
+    return Dec.make(a + sign * b, scale);
   }
 
   mul(other: Dec): Dec | null {
@@ -322,16 +322,20 @@ function less(a: Value, b: Value): boolean {
 }
 
 // The result, or null if it does not fit in its type.
-function add(a: Value, b: Value): Value | null {
+// a + b, or a - b with sign -1n.
+function add(a: Value, b: Value, sign = 1n): Value | null {
   if (a instanceof Money) {
-    const amount = a.amount.add(b.amount);
+    const amount = a.amount.add(b.amount, sign);
     return amount && new Money(amount, a.currency);
   }
-  if (a instanceof Moment) return a.plus(b);
-  if (a instanceof Span) return fits(a.millis + b.millis) ? new Span(a.millis + b.millis) : null;
-  if (a instanceof Dec) return a.add(b);
+  if (a instanceof Moment) return a.plus(new Span(sign * b.millis));
+  if (a instanceof Span) {
+    const millis = a.millis + sign * b.millis;
+    return fits(millis) ? new Span(millis) : null;
+  }
+  if (a instanceof Dec) return a.add(b, sign);
   if (typeof a === "string") return a + b;
-  return fits(a + b) ? a + b : null;
+  return fits(a + sign * b) ? a + sign * b : null;
 }
 
 function mul(a: Value, b: Value): Value | null {
@@ -396,7 +400,7 @@ class Site {
       throw this.fail("the two amounts have different currencies");
     }
     if (kind === "Less") return less(a, b);
-    const result = kind === "Add" ? add(a, b) : mul(a, b);
+    const result = kind === "Mul" ? mul(a, b) : add(a, b, kind === "Sub" ? -1n : 1n);
     if (result === null) throw this.fail("the result does not fit in its type");
     return result;
   }

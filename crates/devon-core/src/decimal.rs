@@ -52,6 +52,13 @@ impl Decimal {
     }
 
     /// `None` if the result does not fit.
+    pub fn checked_sub(self, other: Self) -> Option<Self> {
+        let scale = self.scale.max(other.scale);
+        let units = self.raised(scale)?.checked_sub(other.raised(scale)?)?;
+        Self::new(units, scale)
+    }
+
+    /// `None` if the result does not fit.
     pub fn checked_mul(self, other: Self) -> Option<Self> {
         Self::new(
             self.units.checked_mul(other.units)?,
@@ -260,6 +267,10 @@ mod tests {
     fn sums_and_products_are_exact() {
         assert_eq!(d("0.1").checked_add(d("0.2")), Some(d("0.3")));
         assert_eq!(d("1.25").checked_add(d("-1.25")), Some(d("0")));
+        assert_eq!(d("0.1").checked_sub(d("0.25")), Some(d("-0.15")));
+        let min = Decimal::new(i128::MIN, 0).unwrap();
+        assert_eq!(d("-1").checked_sub(min), Decimal::new(i128::MAX, 0));
+        assert_eq!(d("1").checked_sub(min), None);
         assert_eq!(d("19.99").checked_mul(d("3")), Some(d("59.97")));
         assert_eq!(d("0.5").checked_mul(d("0.5")), Some(d("0.25")));
         assert_eq!(d("-1.5").checked_mul(d("2")), Some(d("-3")));

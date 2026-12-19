@@ -360,6 +360,7 @@ fn functions(
             | Kind::DateTime(_)
             | Kind::Duration(_)
             | Kind::Add
+            | Kind::Sub
             | Kind::Mul
             | Kind::Less
             | Kind::Equal
