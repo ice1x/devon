@@ -109,7 +109,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - `Round` keeps `places` fraction digits. Modes: `half_even` (usual for money), `half_up`, `down`.
 - A moment always has an offset. Named time zones are not supported: their rules change, so two machines could give two answers.
 - `Match` runs only the branch of the case that happened.
-- Not here yet: date arithmetic, text functions. Add them as new kinds when a program needs them.
+- Not here yet: date arithmetic (tasks 00053, 00054), text functions (00055, 00056).
 
 ### External nodes
 
@@ -433,6 +433,10 @@ Do not start before the PoC is done.
 - [x] 00050 - Sub: subtraction of `Int`, `Decimal`, `Money`, `Duration`, and `DateTime` - `Duration`; in every target and in the kit
 - [x] 00051 - Div: division of `Int` and `Decimal`; division by zero is an error; in every target and in the kit
 - [x] 00052 - Not, And, Or: logic on `Bool`; in every target and in the kit
+- [ ] 00053 - Date arithmetic: `Date` + or - days (`Int`); `Date` - `Date` gives days; `DateTime` - `DateTime` gives a `Duration`; in every target and in the kit
+- [ ] 00054 - Date parts: `DateOf` (the day of a moment, in its own offset); `Year`, `Month`, `Day`, `Weekday` of a `Date` as `Int`; `AddMonths` keeps the day or takes the last day of the month; in every target and in the kit
+- [ ] 00055 - Text functions: `Length`, `Slice`, `Contains`, counted in Unicode code points, not bytes; in every target and in the kit
+- [ ] 00056 - Text forms: `Show` gives the text form of a value; `Parse` reads it back as `Option<T>`; in every target and in the kit
 
 Rules for this stage:
 
