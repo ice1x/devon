@@ -344,6 +344,11 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
             same(inputs, &ordered).and(Ok(Bool))
         }
         Kind::Not => expect(inputs, &[Bool]).and(Ok(Bool)),
+        Kind::DateOf => expect(inputs, &[DateTime]).and(Ok(Date)),
+        Kind::Year | Kind::Month | Kind::Day | Kind::Weekday => {
+            expect(inputs, &[Date]).and(Ok(Int))
+        }
+        Kind::AddMonths => expect(inputs, &[Date, Int]).and(Ok(Date)),
         Kind::And | Kind::Or => expect(inputs, &[Bool, Bool]).and(Ok(Bool)),
         Kind::Equal => match first {
             Type::Fn(_) => Err(Problem::NoRule { got: first }),
@@ -682,6 +687,30 @@ mod tests {
             got: Int,
         };
         assert_eq!(g.problem(g.add(Kind::Not, &[one])), wrong);
+    }
+
+    #[test]
+    fn date_parts_work_on_dates() {
+        use Type::{Date, DateTime};
+        let g = Graph::default();
+        let (day, moment, one) = (literal(&g, &Date), literal(&g, &DateTime), g.int(1));
+        assert_eq!(g.check(g.add(Kind::DateOf, &[moment])), Ok(Date));
+        for kind in [Kind::Year, Kind::Month, Kind::Day, Kind::Weekday] {
+            assert_eq!(g.check(g.add(kind.clone(), &[day])), Ok(Int));
+            let wrong = Problem::Input {
+                index: 0,
+                want: Date,
+                got: DateTime,
+            };
+            assert_eq!(g.problem(g.add(kind, &[moment])), wrong);
+        }
+        assert_eq!(g.check(g.add(Kind::AddMonths, &[day, one])), Ok(Date));
+        let wrong = Problem::Input {
+            index: 1,
+            want: Int,
+            got: Date,
+        };
+        assert_eq!(g.problem(g.add(Kind::AddMonths, &[day, day])), wrong);
     }
 
     #[test]

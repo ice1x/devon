@@ -210,6 +210,25 @@ iabs n = if n < +0 then Int.negate n else n
 pad : Nat -> Int -> Text
 pad width n = Text.alignRightWith width ?0 (Int.toText n)
 
+floorDiv : Int -> Int -> Int
+floorDiv a b = (a Int.- Int.mod a b) Int./ b
+
+-- A day the month does not have becomes its last day.
+plusMonths : Int -> Int -> Optional V
+plusMonths days months =
+  match fromDays days with
+    (y, m, d) ->
+      match checked (Integer.add (big (y Int.* +12 Int.+ m Int.- +1)) (big months)) with
+        None -> None
+        Some total ->
+          year = floorDiv total +12
+          month = Int.mod total +12 Int.+ +1
+          if (year < +1) || (year > +9999) then None
+          else
+            next = if month == +12 then toDays (year Int.+ +1) +1 +1 else toDays year (month Int.+ +1) +1
+            last = next Int.- toDays year month +1
+            Some (Dy (toDays year month (if d < last then d else last)))
+
 goodDay : Int -> Boolean
 goodDay days = (toDays +1 +1 +1 <= days) && (days <= toDays +9999 +12 +31)
 
@@ -437,6 +456,15 @@ strict kind hash data inputs =
         (R places mode, M d c) -> M (decRound places mode d) c
         _ -> failed "bad decRound node"
     ("Not", [B b]) -> B (not b)
+    ("DateOf", [Tm m o]) -> Dy (floorDiv (m Int.+ o Int.* +60000) day)
+    ("Weekday", [Dy d]) -> I (Int.mod (d Int.+ +3) +7 Int.+ +1)
+    ("Year", [Dy d]) -> match fromDays d with (y, _, _) -> I y
+    ("Month", [Dy d]) -> match fromDays d with (_, m, _) -> I m
+    ("Day", [Dy d]) -> match fromDays d with (_, _, n) -> I n
+    ("AddMonths", [Dy d, I n]) ->
+      match plusMonths d n with
+        Some v -> v
+        None -> failed "the result does not fit in its type"
     ("Equal", [a, b]) -> B (vEqual a b)
     (_, [M _ x, M _ y]) | (x Text.!= y) ->
       failed "the two amounts have different currencies"

@@ -174,6 +174,16 @@ class Day {
     return toDays(1n, 1n, 1n) <= days && days <= toDays(9999n, 12n, 31n) ? new Day(days) : null;
   }
 
+  // A day the month does not have becomes its last day.
+  plusMonths(months: bigint): Day | null {
+    const [year, month, day] = fromDays(this.days);
+    const all = year * 12n + month - 1n + months;
+    const [y, m] = [floorDiv(all, 12n), floorMod(all, 12n) + 1n];
+    if (y < 1n || y > 9999n) return null;
+    const last = (m === 12n ? toDays(y + 1n, 1n, 1n) : toDays(y, m + 1n, 1n)) - toDays(y, m, 1n);
+    return Day.make(toDays(y, m, day < last ? day : last));
+  }
+
   toString(): string {
     const [year, month, day] = fromDays(this.days);
     return `${pad(year, 4)}-${pad(month, 2)}-${pad(day, 2)}`;
@@ -415,6 +425,10 @@ class Site {
     if (["Some", "None", "Ok", "Err"].includes(kind)) return new Opt(kind, inputs[0]);
     if (kind === "Money") return new Money(inputs[0], this.data);
     if (kind === "Not") return !inputs[0];
+    if (kind === "DateOf") return new Day(floorDiv(inputs[0].millis + inputs[0].offset * 60_000n, DAY));
+    if (kind === "Weekday") return floorMod(inputs[0].days + 3n, 7n) + 1n;
+    const part = ["Year", "Month", "Day"].indexOf(kind);
+    if (part >= 0) return fromDays(inputs[0].days)[part];
     if (kind === "Round") {
       const [places, mode] = this.data;
       const value = inputs[0];
@@ -433,6 +447,7 @@ class Site {
     let result;
     if (kind === "Div") result = div(a, b, ...(this.data as [number, string]));
     else if (kind === "Mul") result = mul(a, b);
+    else if (kind === "AddMonths") result = a.plusMonths(b);
     else result = add(a, b, kind === "Sub" ? -1n : 1n);
     if (result === null) throw this.fail("the result does not fit in its type");
     return result;

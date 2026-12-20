@@ -371,6 +371,12 @@ fn functions(
             | Kind::Sub
             | Kind::Div { .. }
             | Kind::Not
+            | Kind::DateOf
+            | Kind::Year
+            | Kind::Month
+            | Kind::Day
+            | Kind::Weekday
+            | Kind::AddMonths
             | Kind::Mul
             | Kind::Less
             | Kind::Equal

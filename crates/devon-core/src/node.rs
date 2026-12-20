@@ -50,6 +50,19 @@ pub enum Kind {
     And,
     /// The second input runs only if the first is false.
     Or,
+    /// The day of a moment, in its own offset.
+    DateOf,
+    /// The year of a date.
+    Year,
+    /// The month of a date, 1 to 12.
+    Month,
+    /// The day of the month of a date, 1 to 31.
+    Day,
+    /// The day of the week of a date: 1 is Monday, 7 is Sunday.
+    Weekday,
+    /// A date moved by a number of months. A day the month does not
+    /// have becomes the last day of the month.
+    AddMonths,
     /// Are two values of one type the same?
     Equal,
     /// An `Option` with a value.
@@ -126,6 +139,12 @@ impl Kind {
             Self::Not => "Not",
             Self::And => "And",
             Self::Or => "Or",
+            Self::DateOf => "DateOf",
+            Self::Year => "Year",
+            Self::Month => "Month",
+            Self::Day => "Day",
+            Self::Weekday => "Weekday",
+            Self::AddMonths => "AddMonths",
             Self::Mul => "Mul",
             Self::Less => "Less",
             Self::If => "If",

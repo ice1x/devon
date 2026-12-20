@@ -820,9 +820,20 @@ mod tests {
             r#"{{"kind": "Fn", "inputs": ["{signature}", "{looped}"]}}"#
         ));
 
+        let moment = add(r#"{"kind": "DateTime", "value": "2026-12-20T10:00:00Z"}"#);
+        let day = add(&format!(r#"{{"kind": "DateOf", "inputs": ["{moment}"]}}"#));
+        let later = add(&format!(
+            r#"{{"kind": "AddMonths", "inputs": ["{day}", "{one}"]}}"#
+        ));
+        let parts = ["Year", "Month", "Day", "Weekday"]
+            .map(|kind| add(&format!(r#"{{"kind": "{kind}", "inputs": ["{later}"]}}"#)));
+
         for hash in [
-            value, n, body, one, less, call, mul, pick, looped, signature, function,
-        ] {
+            value, n, body, one, less, call, mul, pick, looped, signature, function, day, later,
+        ]
+        .into_iter()
+        .chain(parts)
+        {
             let shown = devon(&mut store, &["show", &hash]).unwrap();
             assert_eq!(
                 devon(&mut store, &["add-node", &shown]).unwrap(),
