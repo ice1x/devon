@@ -104,6 +104,8 @@ T[{i}].framed(e, {depth}, lambda: {body})
 ("Option", {0})
 == type Result
 ("Result", {0}, {1})
+== type List
+("List", {0})
 == plain
 Int Bool Text Option Result
 == program

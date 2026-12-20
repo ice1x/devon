@@ -337,6 +337,8 @@ def text(value):
         return "fn " + value.site.hash
     if isinstance(value, tuple):
         return value[0] + "".join(f"({text(inner)})" for inner in value[1:])
+    if isinstance(value, list):
+        return "[" + ", ".join(map(text, value)) + "]"
     return str(value)
 
 
@@ -387,6 +389,15 @@ class Site:
             return Money(inputs[0], self.data)
         if kind == "Not":
             return not inputs[0]
+        if kind == "List":
+            return list(inputs)
+        if kind == "Size":
+            return len(inputs[0])
+        if kind == "Get":
+            items, at = inputs
+            return ("Some", items[at]) if 0 <= at < len(items) else ("None",)
+        if kind == "Append":
+            return inputs[0] + [inputs[1]]
         if kind == "Show":
             return text(inputs[0])
         if kind == "Parse":

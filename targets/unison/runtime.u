@@ -26,6 +26,7 @@ type V
   | F Text (Optional Frame ->{Fail} V) (Optional Frame)
   | R Nat Text
   | P Nat Nat
+  | L [V]
 
 type Frame = Frame [V] (Optional Frame)
 
@@ -329,7 +330,14 @@ show = cases
   No -> "None"
   Op tag v -> tag Text.++ "(" Text.++ show v Text.++ ")"
   F shown _ _ -> shown
+  L vs -> "[" Text.++ showItems vs Text.++ "]"
   _ -> "?"
+
+showItems : [V] -> Text
+showItems = cases
+  [] -> ""
+  [v] -> show v
+  v +: rest -> show v Text.++ ", " Text.++ showItems rest
 
 -- Functions are vEqual when they are the same node.
 vEqual : V -> V -> Boolean
@@ -337,7 +345,15 @@ vEqual a b =
   match (a, b) with
     (F x _ _, F y _ _) -> x == y
     (Op x v, Op y w) -> (x == y) && vEqual v w
+    (L xs, L ys) -> listEqual xs ys
     _ -> a == b
+
+listEqual : [V] -> [V] -> Boolean
+listEqual xs ys =
+  match (xs, ys) with
+    ([], []) -> true
+    (x +: xr, y +: yr) -> vEqual x y && listEqual xr yr
+    _ -> false
 
 vLess : V -> V -> Boolean
 vLess a b =
@@ -464,6 +480,15 @@ strict kind hash data inputs =
         (R places mode, M d c) -> M (decRound places mode d) c
         _ -> failed "bad decRound node"
     ("Not", [B b]) -> B (not b)
+    ("List", vs) -> L vs
+    ("Size", [L vs]) -> I (Nat.toInt (List.size vs))
+    ("Get", [L vs, I at]) ->
+      if at < +0 then No
+      else
+        match List.at (Int.toRepresentation at) vs with
+          Some v -> Op "Some" v
+          None -> No
+    ("Append", [L vs, v]) -> L (vs :+ v)
     ("Length", [T t]) -> I (Nat.toInt (Text.size t))
     ("Contains", [T t, T part]) -> B (not (Text.indexOf part t == None))
     ("Show", [v]) -> T (show v)

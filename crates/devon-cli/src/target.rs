@@ -142,6 +142,7 @@ impl Target {
         let (base, inner) = match ty {
             Type::Fn(_) => return None,
             Type::Option(inner) => ("Option".into(), vec![self.shape(key, inner)?]),
+            Type::List(inner) => ("List".into(), vec![self.shape(key, inner)?]),
             Type::Result(ok, error) => (
                 "Result".into(),
                 vec![self.shape(key, ok)?, self.shape(key, error)?],

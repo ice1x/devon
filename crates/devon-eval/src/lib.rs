@@ -25,6 +25,7 @@ pub enum Value {
     Duration(Duration),
     Option(Option<Rc<Value>>),
     Result(Result<Rc<Value>, Rc<Value>>),
+    List(Rc<[Value]>),
 }
 
 impl Value {
@@ -39,7 +40,7 @@ impl Value {
             Self::Date(_) => Type::Date,
             Self::DateTime(_) => Type::DateTime,
             Self::Duration(_) => Type::Duration,
-            Self::Fn(_) | Self::Option(_) | Self::Result(_) => return None,
+            Self::Fn(_) | Self::Option(_) | Self::Result(_) | Self::List(_) => return None,
         })
     }
 
@@ -57,7 +58,7 @@ impl Value {
             Type::Money => text.split_once(' ').and_then(|(amount, currency)| {
                 Some(Self::Money(amount.parse().ok()?, currency.parse().ok()?))
             }),
-            Type::Fn(_) | Type::Option(_) | Type::Result(..) => {
+            Type::Fn(_) | Type::Option(_) | Type::Result(..) | Type::List(_) => {
                 return Err(format!("a value of type {ty} cannot be an argument here"));
             }
         };
@@ -150,6 +151,13 @@ impl fmt::Display for Value {
             Self::Option(None) => f.write_str("None"),
             Self::Result(Ok(value)) => write!(f, "Ok({value})"),
             Self::Result(Err(error)) => write!(f, "Err({error})"),
+            Self::List(items) => {
+                f.write_str("[")?;
+                for (i, item) in items.iter().enumerate() {
+                    write!(f, "{}{item}", if i == 0 { "" } else { ", " })?;
+                }
+                f.write_str("]")
+            }
         }
     }
 }
@@ -357,6 +365,9 @@ impl<'a> Interpreter<'a> {
             | Kind::Length
             | Kind::Slice
             | Kind::Contains
+            | Kind::Size
+            | Kind::Get
+            | Kind::Append
             | Kind::Show
             | Kind::Parse(_)
             | Kind::Mul
@@ -376,6 +387,11 @@ impl<'a> Interpreter<'a> {
                     *arg = self.run(*input, env)?;
                 }
                 strict(&node.kind, &args[..node.inputs.len()]).map_err(fail)
+            }
+            // A list can have any number of inputs.
+            Kind::List(_) => {
+                let items = node.inputs.iter().map(|input| self.run(*input, env));
+                strict(&node.kind, &items.collect::<Result<Vec<_>, _>>()?).map_err(fail)
             }
             // Only the branch of the case that happened runs.
             Kind::Match => {
@@ -537,6 +553,13 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
             Some(Text(part.collect::<String>().into()))
         }
         (Kind::Contains, [Text(a), Text(b)]) => Some(Bool(a.contains(&**b))),
+        (Kind::List(_), items) => Some(List(items.into())),
+        (Kind::Size, [List(a)]) => Some(Int(a.len() as i64)),
+        (Kind::Get, [List(a), Int(at)]) => {
+            let item = usize::try_from(*at).ok().and_then(|at| a.get(at));
+            Some(Option(item.cloned().map(Rc::new)))
+        }
+        (Kind::Append, [List(a), b]) => Some(List(a.iter().chain([b]).cloned().collect())),
         (Kind::Show, [a]) => Some(Text(a.to_string().into())),
         (Kind::Parse(ty), [Text(a)]) => Some(Option(Value::parse(ty, a).ok().map(Rc::new))),
         (Kind::Mul, [Int(a), Int(b)]) => a.checked_mul(*b).map(Int),
@@ -1109,6 +1132,29 @@ mod tests {
             g.two(Kind::Add, end, second)
                 .ends_with(": the result does not fit in its type")
         );
+    }
+
+    #[test]
+    fn lists_keep_items_in_order() {
+        let mut g = Graph::default();
+        let (one, two, minus) = (g.int(1), g.int(2), g.int(-1));
+        let list = g.add(Kind::List(Type::Int), &[one, two]);
+        let empty = g.add(Kind::List(Type::Int), &[]);
+        let show = |g: &Graph, hash| g.eval(hash).unwrap().to_string();
+        assert_eq!(show(&g, list), "[1, 2]");
+        assert_eq!(show(&g, empty), "[]");
+        let nested = g.add(Kind::List(Type::list(Type::Int)), &[list, empty]);
+        assert_eq!(show(&g, nested), "[[1, 2], []]");
+        let size = g.add(Kind::Size, &[list]);
+        assert_eq!(show(&g, size), "2");
+        for (at, want) in [(one, "Some(2)"), (two, "None"), (minus, "None")] {
+            let get = g.add(Kind::Get, &[list, at]);
+            assert_eq!(show(&g, get), want);
+        }
+        let longer = g.add(Kind::Append, &[list, one]);
+        assert_eq!(show(&g, longer), "[1, 2, 1]");
+        let same = g.add(Kind::Equal, &[list, longer]);
+        assert_eq!(show(&g, same), "false");
     }
 
     #[test]
