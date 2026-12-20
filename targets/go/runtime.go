@@ -636,6 +636,21 @@ func (s *Site) strict(inputs []Value) Value {
 		return List(inputs)
 	case "Tuple":
 		return Tuple(inputs)
+	case "ToDecimal":
+		return normal(big.NewInt(inputs[0].(int64)), 0)
+	case "ToInt":
+		number := inputs[0].(Dec)
+		if number.scale > 0 {
+			panic(s.fail("the number is not whole"))
+		}
+		if !number.units.IsInt64() {
+			panic(s.fail("the result does not fit in its type"))
+		}
+		return number.units.Int64()
+	case "Amount":
+		return inputs[0].(Money).amount
+	case "Currency":
+		return inputs[0].(Money).currency
 	case "Field":
 		return inputs[0].(Tuple)[s.data.(int)]
 	case "Size":

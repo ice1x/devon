@@ -872,13 +872,17 @@ mod tests {
         ));
         let pairs =
             add(r#"{"kind": "List", "type": {"tuple": ["Text", {"list": {"list": "Int"}}]}}"#);
+        let to_decimal = add(&format!(r#"{{"kind": "ToDecimal", "inputs": ["{one}"]}}"#));
+        let to_int = add(&format!(
+            r#"{{"kind": "ToInt", "inputs": ["{to_decimal}"]}}"#
+        ));
         let parts = ["Year", "Month", "Day", "Weekday"]
             .map(|kind| add(&format!(r#"{{"kind": "{kind}", "inputs": ["{later}"]}}"#)));
 
         for hash in [
             value, n, body, one, less, call, mul, pick, looped, signature, function, day, later,
             length, slice, contains, shown, parse, list, size, first, longer, fold, split, join,
-            tuple, field, pairs,
+            tuple, field, pairs, to_decimal, to_int,
         ]
         .into_iter()
         .chain(parts)
@@ -1391,6 +1395,8 @@ mod tests {
         let later = add(&format!(
             r#"{{"kind": "Add", "inputs": ["{moment}", "{hour}"]}}"#
         ));
+        let of_money = add(&format!(r#"{{"kind": "Amount", "inputs": ["{money}"]}}"#));
+        let currency = add(&format!(r#"{{"kind": "Currency", "inputs": ["{money}"]}}"#));
         let equal = add(&format!(
             r#"{{"kind": "Equal", "inputs": ["{day}", "{day}"]}}"#
         ));
@@ -1413,7 +1419,7 @@ mod tests {
 
         let all = [
             &text, &amount, &day, &moment, &hour, &money, &round, &later, &equal, &some, &none,
-            &ok, &err, &open,
+            &ok, &err, &open, &of_money, &currency,
         ];
         for hash in all {
             let shown = devon(&mut store, &["show", hash]).unwrap();
@@ -1428,6 +1434,8 @@ mod tests {
             (&amount, "12.5", "Decimal"),
             (&money, "12.5 USD", "Money"),
             (&round, "12 USD", "Money"),
+            (&of_money, "12.5", "Decimal"),
+            (&currency, "USD", "Text"),
             (&later, "2026-12-18T10:30:00.500+03:00", "DateTime"),
             (&equal, "true", "Bool"),
             (&some, "Some(hi \"you\")", "Option<Text>"),

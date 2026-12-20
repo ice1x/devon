@@ -438,6 +438,14 @@ class Site {
     if (kind === "Not") return !inputs[0];
     if (kind === "List") return inputs;
     if (kind === "Tuple") return new Tuple(inputs);
+    if (kind === "ToDecimal") return new Dec(inputs[0], 0);
+    if (kind === "ToInt") {
+      if (inputs[0].scale > 0) throw this.fail("the number is not whole");
+      if (!fits(inputs[0].units)) throw this.fail("the result does not fit in its type");
+      return inputs[0].units;
+    }
+    if (kind === "Amount") return inputs[0].amount;
+    if (kind === "Currency") return inputs[0].currency;
     if (kind === "Field") return inputs[0].items[this.data];
     if (kind === "Size") return BigInt(inputs[0].length);
     if (kind === "Get") {
