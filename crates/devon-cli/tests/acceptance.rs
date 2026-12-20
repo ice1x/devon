@@ -836,7 +836,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
         "5\n"
     );
     let said = devon(&store, &["kit", "loud"]);
-    assert!(said.starts_with("loud: 1688 cases, all the same"), "{said}");
+    assert!(said.starts_with("loud: 1727 cases, all the same"), "{said}");
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,

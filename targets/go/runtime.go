@@ -276,6 +276,21 @@ func newDate(days int64) (Date, bool) {
 	return Date{days}, toDays(1, 1, 1) <= days && days <= toDays(9999, 12, 31)
 }
 
+// A day the month does not have becomes its last day.
+func (d Date) plusMonths(months int64) (Date, bool) {
+	year, month, day := fromDays(d.days)
+	all, ok := plus(year*12+month-1, months, false)
+	y, m := floorDiv(all, 12), floorMod(all, 12)+1
+	if !ok || y < 1 || y > 9999 {
+		return Date{}, false
+	}
+	next := toDays(y, m+1, 1)
+	if m == 12 {
+		next = toDays(y+1, 1, 1)
+	}
+	return newDate(toDays(y, m, min(day, next-toDays(y, m, 1))))
+}
+
 func (d Date) String() string {
 	year, month, day := fromDays(d.days)
 	return fmt.Sprintf("%04d-%02d-%02d", year, month, day)
@@ -584,6 +599,14 @@ func (s *Site) strict(inputs []Value) Value {
 		return Money{inputs[0].(Dec), s.data.(string)}
 	case "Not":
 		return !inputs[0].(bool)
+	case "DateOf":
+		m := inputs[0].(DateTime)
+		return Date{floorDiv(m.millis+m.offset*60_000, day)}
+	case "Weekday":
+		return floorMod(inputs[0].(Date).days+3, 7) + 1
+	case "Year", "Month", "Day":
+		year, month, day := fromDays(inputs[0].(Date).days)
+		return map[string]int64{"Year": year, "Month": month, "Day": day}[s.kind]
 	case "Round":
 		round := s.data.(Round)
 		if money, ok := inputs[0].(Money); ok {
@@ -609,6 +632,8 @@ func (s *Site) strict(inputs []Value) Value {
 		result, ok = div(a, b, s.data.(Round))
 	} else if s.kind == "Mul" {
 		result, ok = mul(a, b)
+	} else if s.kind == "AddMonths" {
+		result, ok = a.(Date).plusMonths(b.(int64))
 	} else {
 		result, ok = add(a, b, s.kind == "Sub")
 	}

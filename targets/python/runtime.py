@@ -147,6 +147,9 @@ def from_days(days):
     return year + era * 400 + (month <= 2), month, in_year - (153 * part + 2) // 5 + 1
 
 
+PARTS = ("Year", "Month", "Day")
+
+
 class Date:
     def __init__(self, days):
         self.days = days
@@ -157,6 +160,15 @@ class Date:
 
     def __eq__(self, other):
         return isinstance(other, Date) and self.days == other.days
+
+    def plus_months(self, months):
+        """A day the month does not have becomes its last day."""
+        year, month, day = from_days(self.days)
+        year, month = divmod(year * 12 + month - 1 + months, 12)
+        if not 1 <= year <= 9999:
+            return None
+        last = to_days(*((year + 1, 1) if month == 11 else (year, month + 2)), 1) - to_days(year, month + 1, 1)
+        return Date.new(to_days(year, month + 1, min(day, last)))
 
     def __str__(self):
         return "%04d-%02d-%02d" % from_days(self.days)
@@ -375,6 +387,12 @@ class Site:
             return Money(inputs[0], self.data)
         if kind == "Not":
             return not inputs[0]
+        if kind == "DateOf":
+            return Date((inputs[0].millis + inputs[0].offset * 60_000) // DAY)
+        if kind == "Weekday":
+            return (inputs[0].days + 3) % 7 + 1
+        if kind in PARTS:
+            return from_days(inputs[0].days)[PARTS.index(kind)]
         if kind == "Round":
             value = inputs[0]
             if isinstance(value, Money):
@@ -393,6 +411,8 @@ class Site:
             result = div(a, b, *self.data)
         elif kind == "Mul":
             result = mul(a, b)
+        elif kind == "AddMonths":
+            result = a.plus_months(b)
         else:
             result = add(a, b, -1 if kind == "Sub" else 1)
         if result is None:

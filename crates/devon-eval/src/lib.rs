@@ -348,6 +348,12 @@ impl<'a> Interpreter<'a> {
             | Kind::Sub
             | Kind::Div { .. }
             | Kind::Not
+            | Kind::DateOf
+            | Kind::Year
+            | Kind::Month
+            | Kind::Day
+            | Kind::Weekday
+            | Kind::AddMonths
             | Kind::Mul
             | Kind::Less
             | Kind::Equal
@@ -510,6 +516,12 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
             .checked_div(*b, *places, *mode)
             .map(|share| Money(share, *c)),
         (Kind::Not, [Bool(a)]) => Some(Bool(!a)),
+        (Kind::DateOf, [DateTime(a)]) => Some(Date(a.date())),
+        (Kind::Year, [Date(a)]) => Some(Int(a.parts().0)),
+        (Kind::Month, [Date(a)]) => Some(Int(a.parts().1)),
+        (Kind::Day, [Date(a)]) => Some(Int(a.parts().2)),
+        (Kind::Weekday, [Date(a)]) => Some(Int(a.weekday())),
+        (Kind::AddMonths, [Date(a), Int(b)]) => a.plus_months(*b).map(Date),
         (Kind::Mul, [Int(a), Int(b)]) => a.checked_mul(*b).map(Int),
         (Kind::Mul, [Decimal(a), Decimal(b)]) => a.checked_mul(*b).map(Decimal),
         (Kind::Mul, [Money(a, c), Decimal(b)]) => a.checked_mul(*b).map(|amount| Money(amount, *c)),
@@ -1112,6 +1124,19 @@ mod tests {
         // The time between two moments does not depend on their offsets.
         assert_eq!(g.two(Kind::Sub, start, other), "0s");
         assert_eq!(g.two(Kind::Sub, later, start), "0.001s");
+
+        let one = |g: &mut Graph, kind, input| {
+            let node = g.add(kind, &[input]);
+            g.eval(node).unwrap().to_string()
+        };
+        assert_eq!(one(&mut g, Kind::DateOf, start), "2026-12-31");
+        assert_eq!(one(&mut g, Kind::DateOf, other), "2026-12-31");
+        let parts = [Kind::Year, Kind::Month, Kind::Day, Kind::Weekday];
+        let got = parts.map(|kind| one(&mut g, kind, a));
+        assert_eq!(got, ["2026", "12", "18", "5"]);
+        let (month, last) = (g.int(1), day(&mut g, "2027-01-31"));
+        assert_eq!(g.two(Kind::AddMonths, last, month), "2027-02-28");
+        assert!(g.two(Kind::AddMonths, a, big).ends_with(overflow));
 
         let (hello, world) = (g.text("Привет, "), g.text("мир"));
         assert_eq!(g.two(Kind::Add, hello, world), "Привет, мир");

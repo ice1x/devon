@@ -186,6 +186,12 @@ impl Node {
             28 => Kind::Not,
             29 => Kind::And,
             30 => Kind::Or,
+            31 => Kind::DateOf,
+            32 => Kind::Year,
+            33 => Kind::Month,
+            34 => Kind::Day,
+            35 => Kind::Weekday,
+            36 => Kind::AddMonths,
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -229,6 +235,12 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Not => 28,
         Kind::And => 29,
         Kind::Or => 30,
+        Kind::DateOf => 31,
+        Kind::Year => 32,
+        Kind::Month => 33,
+        Kind::Day => 34,
+        Kind::Weekday => 35,
+        Kind::AddMonths => 36,
     }
 }
 
@@ -353,6 +365,12 @@ mod tests {
                 Kind::Not,
                 Kind::And,
                 Kind::Or,
+                Kind::DateOf,
+                Kind::Year,
+                Kind::Month,
+                Kind::Day,
+                Kind::Weekday,
+                Kind::AddMonths,
                 Kind::If,
                 Kind::Loop,
                 Kind::Call,
@@ -523,7 +541,7 @@ mod tests {
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(19, &[11]), Err(DecodeError::Type(11)));
         assert_eq!(node(27, &[2, 3]), Err(DecodeError::Data));
-        assert_eq!(node(31, &[]), Err(DecodeError::Kind(31)));
+        assert_eq!(node(37, &[]), Err(DecodeError::Kind(37)));
         let route = Route {
             method: "GET".into(),
             path: "/a".into(),

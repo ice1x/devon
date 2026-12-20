@@ -61,6 +61,35 @@ impl Date {
         self.0
     }
 
+    /// The year, the month (1 to 12) and the day of the month.
+    pub fn parts(self) -> (i64, i64, i64) {
+        from_days(self.0.into())
+    }
+
+    /// 1 for Monday to 7 for Sunday. 1970-01-01 was a Thursday.
+    pub fn weekday(self) -> i64 {
+        (i64::from(self.0) + 3).rem_euclid(7) + 1
+    }
+
+    /// The date later by a number of months. A day the month does not
+    /// have becomes its last day: 2026-01-31 plus 1 month is 2026-02-28.
+    pub fn plus_months(self, months: i64) -> Option<Self> {
+        let (year, month, day) = self.parts();
+        let month = (year * 12 + month - 1).checked_add(months)?;
+        let (year, month) = (month.div_euclid(12), month.rem_euclid(12) + 1);
+        if !(1..=9999).contains(&year) {
+            return None;
+        }
+        let next = if month == 12 {
+            (year + 1, 1)
+        } else {
+            (year, month + 1)
+        };
+        let last = to_days(next.0, next.1, 1) - to_days(year, month, 1);
+        let days = i32::try_from(to_days(year, month, day.min(last))).ok()?;
+        Self::new(days)
+    }
+
     /// The day later by a number of days (earlier if it is negative).
     pub fn plus(self, days: i64) -> Option<Self> {
         let days = i64::from(self.0).checked_add(days)?;
@@ -114,6 +143,12 @@ impl DateTime {
 
     pub fn offset(self) -> i16 {
         self.offset
+    }
+
+    /// The day of the moment, in its own offset.
+    pub fn date(self) -> Date {
+        let local = self.millis + i64::from(self.offset) * 60_000;
+        Date(local.div_euclid(DAY) as i32)
     }
 
     /// The moment later by a duration, with the same offset.
@@ -324,6 +359,31 @@ mod tests {
         assert_eq!(later.plus(length("-3600s")), Some(start));
         assert_eq!(at("9999-12-31T23:59:59Z").plus(length("1s")), None);
         assert_eq!(start.plus(Duration(i64::MAX)), None);
+    }
+
+    #[test]
+    fn a_date_has_parts_and_moves_by_months() {
+        let day = |text: &str| text.parse::<Date>().unwrap();
+        assert_eq!(day("2026-12-20").parts(), (2026, 12, 20));
+        assert_eq!(day("1970-01-01").weekday(), 4);
+        assert_eq!(day("2026-12-20").weekday(), 7);
+        assert_eq!(day("2026-12-21").weekday(), 1);
+        assert_eq!(day("0001-01-01").weekday(), 1);
+        let months = |text: &str, n: i64| day(text).plus_months(n).map(|d| d.to_string());
+        assert_eq!(months("2026-01-31", 1).unwrap(), "2026-02-28");
+        assert_eq!(months("2024-01-31", 1).unwrap(), "2024-02-29");
+        assert_eq!(months("2026-12-20", 1).unwrap(), "2027-01-20");
+        assert_eq!(months("2026-03-31", -1).unwrap(), "2026-02-28");
+        assert_eq!(months("2026-12-20", -24).unwrap(), "2024-12-20");
+        assert_eq!(months("9999-12-31", 1), None);
+        assert_eq!(months("0001-01-01", -1), None);
+        assert_eq!(months("2026-12-20", i64::MAX), None);
+        assert_eq!(months("2026-12-20", i64::MIN), None);
+
+        let at = |text: &str| text.parse::<DateTime>().unwrap().date().to_string();
+        assert_eq!(at("2026-12-20T23:30:00-05:00"), "2026-12-20");
+        assert_eq!(at("2026-12-21T04:30:00Z"), "2026-12-21");
+        assert_eq!(at("0001-01-01T00:00:00+00:01"), "0001-01-01");
     }
 
     #[test]
