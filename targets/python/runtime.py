@@ -387,12 +387,19 @@ class Site:
             return Money(inputs[0], self.data)
         if kind == "Not":
             return not inputs[0]
+        if kind == "Show":
+            return text(inputs[0])
+        if kind == "Parse":
+            try:
+                return ("Some", read(self.data, inputs[0]))
+            except ValueError:
+                return ("None",)
         if kind == "Length":
             return len(inputs[0])
         if kind == "Slice":
-            text, start, end = inputs
-            start = min(max(start, 0), len(text))
-            return text[start:min(max(end, start), len(text))]
+            word, start, end = inputs
+            start = min(max(start, 0), len(word))
+            return word[start:min(max(end, start), len(word))]
         if kind == "Contains":
             return inputs[1] in inputs[0]
         if kind == "DateOf":

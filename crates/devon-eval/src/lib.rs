@@ -357,6 +357,8 @@ impl<'a> Interpreter<'a> {
             | Kind::Length
             | Kind::Slice
             | Kind::Contains
+            | Kind::Show
+            | Kind::Parse(_)
             | Kind::Mul
             | Kind::Less
             | Kind::Equal
@@ -535,6 +537,8 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
             Some(Text(part.collect::<String>().into()))
         }
         (Kind::Contains, [Text(a), Text(b)]) => Some(Bool(a.contains(&**b))),
+        (Kind::Show, [a]) => Some(Text(a.to_string().into())),
+        (Kind::Parse(ty), [Text(a)]) => Some(Option(Value::parse(ty, a).ok().map(Rc::new))),
         (Kind::Mul, [Int(a), Int(b)]) => a.checked_mul(*b).map(Int),
         (Kind::Mul, [Decimal(a), Decimal(b)]) => a.checked_mul(*b).map(Decimal),
         (Kind::Mul, [Money(a, c), Decimal(b)]) => a.checked_mul(*b).map(|amount| Money(amount, *c)),
@@ -1170,6 +1174,21 @@ mod tests {
         assert_eq!(g.two(Kind::Contains, banana, nana), "true");
         assert_eq!(g.two(Kind::Contains, nana, banana), "false");
         assert_eq!(g.two(Kind::Contains, apple, empty), "true");
+
+        let show = g.add(Kind::Show, &[start]);
+        assert_eq!(
+            g.eval(show).unwrap().to_string(),
+            "2026-12-31T23:30:00+03:00"
+        );
+        let parse = |g: &mut Graph, ty, text| {
+            let text = g.text(text);
+            let node = g.add(Kind::Parse(ty), &[text]);
+            g.eval(node).unwrap().to_string()
+        };
+        assert_eq!(parse(&mut g, Type::Money, "12.50 USD"), "Some(12.5 USD)");
+        assert_eq!(parse(&mut g, Type::Money, "12.50 usd"), "None");
+        assert_eq!(parse(&mut g, Type::Int, "42"), "Some(42)");
+        assert_eq!(parse(&mut g, Type::Text, ""), "Some()");
         assert_eq!(g.two(Kind::Less, apple, banana), "true");
         assert_eq!(g.two(Kind::Equal, apple, apple), "true");
     }
