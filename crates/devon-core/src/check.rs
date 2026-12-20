@@ -168,7 +168,11 @@ impl<'a> Checker<'a> {
                 let hard = |ty: &&Type| {
                     matches!(
                         ty,
-                        Type::Fn(_) | Type::Option(_) | Type::Result(..) | Type::List(_)
+                        Type::Fn(_)
+                            | Type::Option(_)
+                            | Type::Result(..)
+                            | Type::List(_)
+                            | Type::Tuple(_)
                     )
                 };
                 match signature.params.iter().find(hard) {
@@ -356,6 +360,13 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         Kind::Length => expect(inputs, &[Text]).and(Ok(Int)),
         Kind::Slice => expect(inputs, &[Text, Int, Int]).and(Ok(Text)),
         Kind::Contains => expect(inputs, &[Text, Text]).and(Ok(Bool)),
+        Kind::Tuple => Ok(Type::Tuple(inputs.to_vec())),
+        Kind::Field(index) => match &first {
+            Type::Tuple(items) if (*index as usize) < items.len() => {
+                expect(inputs, std::slice::from_ref(&first)).and(Ok(items[*index as usize].clone()))
+            }
+            _ => Err(Problem::NoRule { got: first }),
+        },
         Kind::Split => expect(inputs, &[Text, Text]).and(Ok(Type::list(Text))),
         Kind::Join => expect(inputs, &[Type::list(Text), Text]).and(Ok(Text)),
         Kind::List(item) => {
@@ -791,6 +802,26 @@ mod tests {
             g.problem(g.add(Kind::Join, &[list, text])),
             wrong(0, texts, ints)
         );
+    }
+
+    #[test]
+    fn a_tuple_holds_values_by_place() {
+        let g = Graph::default();
+        let (one, text) = (g.int(1), literal(&g, &Type::Text));
+        let pair = g.add(Kind::Tuple, &[one, text]);
+        let ty = Type::Tuple(vec![Int, Type::Text]);
+        assert_eq!(g.check(pair), Ok(ty.clone()));
+        assert_eq!(g.check(g.add(Kind::Tuple, &[])), Ok(Type::Tuple(vec![])));
+        assert_eq!(g.check(g.add(Kind::Field(0), &[pair])), Ok(Int));
+        assert_eq!(g.check(g.add(Kind::Field(1), &[pair])), Ok(Type::Text));
+        let outside = g.add(Kind::Field(2), &[pair]);
+        assert_eq!(g.problem(outside), Problem::NoRule { got: ty.clone() });
+        assert_eq!(
+            g.problem(g.add(Kind::Field(0), &[one])),
+            Problem::NoRule { got: Int }
+        );
+        let two = g.add(Kind::Field(0), &[pair, one]);
+        assert_eq!(g.problem(two), Problem::Inputs { want: 1, got: 2 });
     }
 
     #[test]

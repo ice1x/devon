@@ -54,6 +54,8 @@ Date{{days}}
 DateTime{{millis}, {offset}}
 == data Duration
 Duration{{millis}}
+== data Field
+{index}
 == data Parse
 "{type}"
 == data Money
@@ -131,6 +133,8 @@ T[{i}].framed(e, {depth}, func() Value { return {body} })
 []Value{"Result", {0}, {1}}
 == type List
 []Value{"List", {0}}
+== type Tuple
+[]Value{"Tuple", {items}}
 == plain
 Int Bool Text Option Result
 == program

@@ -56,6 +56,8 @@ No
 (Tm (int "{millis}") (int "{offset}"))
 == data Duration
 (Du (int "{millis}"))
+== data Field
+(I +{index})
 == data Parse
 (T "{type}")
 == data Money
@@ -142,6 +144,8 @@ fail "{kind} {hash}: an external node needs a binding to run"
 (Ty "Result" [{0}, {1}])
 == type List
 (Ty "List" [{0}])
+== type Tuple
+(Ty "Tuple" [{items}])
 == plain
 Int Bool Text Option Result
 == program

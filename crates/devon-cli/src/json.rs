@@ -23,7 +23,7 @@
 //! "body": false, "inputs": ["<handler>"]}`
 //!
 //! A type is a name like `"Int"`, or `{"params": [...], "result": ...}`
-//! for a function, `{"option": ...}`, `{"list": ...}`, or `{"ok": ..., "error": ...}`.
+//! for a function, `{"option": ...}`, `{"list": ...}`, `{"tuple": [...]}`, or `{"ok": ..., "error": ...}`.
 
 use devon_core::{External, Hash, Kind, Node, Route, Signature, Type};
 use devon_store::Result;
@@ -67,6 +67,8 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
         "Fold" => Kind::Fold,
         "Split" => Kind::Split,
         "Join" => Kind::Join,
+        "Tuple" => Kind::Tuple,
+        "Field" => Kind::Field(number(json, "index")?),
         "Some" => Kind::Some,
         "Match" => Kind::Match,
         "Text" => Kind::Text(text(json, "value")?.into()),
@@ -141,7 +143,8 @@ fn text<'a>(json: &'a Value, key: &str) -> Result<&'a str> {
 
 fn number(json: &Value, key: &str) -> Result<u32> {
     let number = json[key].as_u64().and_then(|n| u32::try_from(n).ok());
-    Ok(number.ok_or_else(|| format!("Param needs a small whole number \"{key}\""))?)
+    let kind = json["kind"].as_str().unwrap_or_default();
+    Ok(number.ok_or_else(|| format!("{kind} needs a small whole number \"{key}\""))?)
 }
 
 fn signature(json: &Value) -> Result<Signature> {
@@ -174,6 +177,14 @@ fn to_type(json: &Value) -> Result<Type> {
         Value::Object(parts) if parts.contains_key("list") => {
             Ok(Type::list(to_type(&json["list"])?))
         }
+        Value::Object(parts) if parts.contains_key("tuple") => Ok(Type::Tuple(
+            json["tuple"]
+                .as_array()
+                .ok_or("\"tuple\" must be a list of types")?
+                .iter()
+                .map(to_type)
+                .collect::<Result<_>>()?,
+        )),
         Value::Object(parts) if parts.contains_key("ok") => Ok(Type::result(
             to_type(&json["ok"])?,
             to_type(&json["error"])?,
@@ -215,6 +226,7 @@ pub fn from_node(node: &Node, show: impl Fn(Hash) -> String) -> Value {
             "body": route.body,
         }),
         Kind::None(ty) | Kind::Parse(ty) | Kind::List(ty) => json!({ "type": from_type(ty) }),
+        Kind::Field(index) => json!({ "index": index }),
         Kind::Ok(error) => json!({ "error": from_type(error) }),
         Kind::Err(ok) => json!({ "ok": from_type(ok) }),
         _ => json!({}),
@@ -237,6 +249,7 @@ fn from_type(ty: &Type) -> Value {
         Type::Fn(signature) => from_signature(signature),
         Type::Option(value) => json!({ "option": from_type(value) }),
         Type::List(item) => json!({ "list": from_type(item) }),
+        Type::Tuple(items) => json!({ "tuple": items.iter().map(from_type).collect::<Vec<_>>() }),
         Type::Result(ok, error) => json!({ "ok": from_type(ok), "error": from_type(error) }),
         simple => simple.to_string().into(),
     }

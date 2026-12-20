@@ -88,6 +88,10 @@ pub enum Kind {
     Split,
     /// Join a list of texts, with a separator between them.
     Join,
+    /// A tuple of the inputs, in order.
+    Tuple,
+    /// The item of a tuple at this place, from 0.
+    Field(u32),
     /// Run a function on each item of a list, from the first: it gets
     /// the value so far and the item, and gives the next value.
     Fold,
@@ -185,6 +189,8 @@ impl Kind {
             Self::Fold => "Fold",
             Self::Split => "Split",
             Self::Join => "Join",
+            Self::Tuple => "Tuple",
+            Self::Field(_) => "Field",
             Self::Mul => "Mul",
             Self::Less => "Less",
             Self::If => "If",
