@@ -138,6 +138,8 @@ fail "{kind} {hash}: an external node needs a binding to run"
 (Ty "Option" [{0}])
 == type Result
 (Ty "Result" [{0}, {1}])
+== type List
+(Ty "List" [{0}])
 == plain
 Int Bool Text Option Result
 == program

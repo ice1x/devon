@@ -83,6 +83,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `DateTime` | a moment in milliseconds, with its offset from UTC | `2026-12-18T09:30:00+03:00` |
 | `Duration` | milliseconds | `90s`, `0.25s` |
 | `Option<T>` | a value or nothing | `Some(5)`, `None` |
+| `List<T>` | values of one type, in order | `[1, 2]` |
 | `Result<T, E>` | a good value or an error value | `Ok(5)`, `Err(no)` |
 
 | Kind | Inputs | Output |
@@ -99,6 +100,10 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `Contains` | `Text`, part: `Text` | `Bool` |
 | `Show` | `a: T` | `Text` |
 | `Parse` | data: `T`; `Text` | `Option<T>` |
+| `List` | data: `T`; items: `T`... | `List<T>` |
+| `Size` | `List<T>` | `Int` |
+| `Get` | `List<T>`, place: `Int` | `Option<T>` |
+| `Append` | `List<T>`, item: `T` | `List<T>` |
 | `Some` | `value: T` | `Option<T>` |
 | `None` | data: `T` | `Option<T>` |
 | `Ok` | data: `E`; `value: T` | `Result<T, E>` |
@@ -119,7 +124,8 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - `Match` runs only the branch of the case that happened.
 - `DateOf` gives the day of a moment in its own offset. `Weekday` is 1 for Monday to 7 for Sunday. `AddMonths` keeps the day of the month; a day the month does not have becomes its last day (2026-01-31 plus 1 month is 2026-02-28).
 - Text functions count characters (Unicode code points), not bytes. `Slice` gives the characters from `start` up to `end`, without `end`; a place outside the text moves to its nearest end, and `end` before `start` gives empty text.
-- `Show` and `Parse` work on `Int`, `Bool` and the types above but `Option` and `Result`. They use the text forms of the table, the same as for arguments. `Parse` gives `None` if the text is not a value of the type.
+- `Get` counts places from 0; a place outside the list gives `None`. A list cannot be an argument of a program yet.
+- `Show` and `Parse` work on `Int`, `Bool` and the types above but `Option`, `Result` and `List`. They use the text forms of the table, the same as for arguments. `Parse` gives `None` if the text is not a value of the type.
 
 ### External nodes
 
@@ -319,7 +325,7 @@ Business nodes hold their value as text, in the form of the table above:
 {"kind": "Err", "ok": "Int", "inputs": ["<hash>"]}
 ```
 
-A type is a name like `"Int"` or `"Money"`, a function type `{"params": [...], "result": ...}`, `{"option": ...}`, or `{"ok": ..., "error": ...}`. `run` reads each argument by the type in the signature: `devon run with_tax "10.99 EUR" 1.2`. The store is in `.devon/db`; `--store <path>` changes it.
+A type is a name like `"Int"` or `"Money"`, a function type `{"params": [...], "result": ...}`, `{"option": ...}`, `{"list": ...}`, or `{"ok": ..., "error": ...}`. `run` reads each argument by the type in the signature: `devon run with_tax "10.99 EUR" 1.2`. The store is in `.devon/db`; `--store <path>` changes it.
 
 `deps` and `dependents` print one short line for each node: hash, kind, data, names. `deps` moves each step two spaces to the right. A node that is used twice is opened once.
 
@@ -447,7 +453,7 @@ Do not start before the PoC is done.
 - [x] 00054 - Date parts: `DateOf` (the day of a moment, in its own offset); `Year`, `Month`, `Day`, `Weekday` of a `Date` as `Int`; `AddMonths` keeps the day or takes the last day of the month; in every target and in the kit
 - [x] 00055 - Text functions: `Length`, `Slice`, `Contains`, counted in Unicode code points, not bytes; in every target and in the kit
 - [x] 00056 - Text forms: `Show` gives the text form of a value; `Parse` reads it back as `Option<T>`; in every target and in the kit
-- [ ] 00057 - Lists: type `List<T>`, text form `[1, 2]`; `List` makes one from its inputs, `Size`, `Get` (gives `Option<T>`), `Append`; in every target and in the kit
+- [x] 00057 - Lists: type `List<T>`, text form `[1, 2]`; `List` makes one from its inputs, `Size`, `Get` (gives `Option<T>`), `Append`; in every target and in the kit
 - [ ] 00058 - Fold: run `Fn(R, T) -> R` over a list, like `Loop`; in every target and in the kit
 - [ ] 00059 - Text and lists: `Split` text by a separator, `Join` a list of text; in every target and in the kit
 - [ ] 00060 - Tuples: type `(T1, ..., Tn)` with fields by place, not by name; `Tuple` makes one, `Field` reads one; field names are labels outside the hash; in every target and in the kit

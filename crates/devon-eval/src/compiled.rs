@@ -380,6 +380,10 @@ fn functions(
             | Kind::Length
             | Kind::Slice
             | Kind::Contains
+            | Kind::List(_)
+            | Kind::Size
+            | Kind::Get
+            | Kind::Append
             | Kind::Show
             | Kind::Parse(_)
             | Kind::Mul

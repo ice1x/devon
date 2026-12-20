@@ -320,6 +320,7 @@ class Fn {
 function text(value: Value): string {
   if (value instanceof Fn) return "fn " + value.site.hash;
   if (value instanceof Opt) return value.tag === "None" ? "None" : `${value.tag}(${text(value.value)})`;
+  if (Array.isArray(value)) return "[" + value.map(text).join(", ") + "]";
   return String(value);
 }
 
@@ -331,6 +332,7 @@ function equal(a: Value, b: Value): boolean {
   if (a instanceof Day) return a.days === b.days;
   if (a instanceof Moment) return a.millis === b.millis && a.offset === b.offset;
   if (a instanceof Span) return a.millis === b.millis;
+  if (Array.isArray(a)) return a.length === b.length && a.every((item, at) => equal(item, b[at]));
   return a === b;
 }
 
@@ -425,6 +427,13 @@ class Site {
     if (["Some", "None", "Ok", "Err"].includes(kind)) return new Opt(kind, inputs[0]);
     if (kind === "Money") return new Money(inputs[0], this.data);
     if (kind === "Not") return !inputs[0];
+    if (kind === "List") return inputs;
+    if (kind === "Size") return BigInt(inputs[0].length);
+    if (kind === "Get") {
+      const [items, at] = inputs;
+      return at >= 0n && at < BigInt(items.length) ? new Opt("Some", items[Number(at)]) : new Opt("None");
+    }
+    if (kind === "Append") return [...inputs[0], inputs[1]];
     if (kind === "Show") return text(inputs[0]);
     if (kind === "Parse") {
       try {
