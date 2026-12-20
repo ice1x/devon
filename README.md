@@ -94,6 +94,9 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `DateOf` | `DateTime` | `Date` |
 | `Year`, `Month`, `Day`, `Weekday` | `Date` | `Int` |
 | `AddMonths` | `Date`, months: `Int` | `Date` |
+| `Length` | `Text` | `Int` |
+| `Slice` | `Text`, `start: Int`, `end: Int` | `Text` |
+| `Contains` | `Text`, part: `Text` | `Bool` |
 | `Some` | `value: T` | `Option<T>` |
 | `None` | data: `T` | `Option<T>` |
 | `Ok` | data: `E`; `value: T` | `Result<T, E>` |
@@ -113,7 +116,8 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - A moment always has an offset. Named time zones are not supported: their rules change, so two machines could give two answers.
 - `Match` runs only the branch of the case that happened.
 - `DateOf` gives the day of a moment in its own offset. `Weekday` is 1 for Monday to 7 for Sunday. `AddMonths` keeps the day of the month; a day the month does not have becomes its last day (2026-01-31 plus 1 month is 2026-02-28).
-- Not here yet: text functions (tasks 00055, 00056).
+- Text functions count characters (Unicode code points), not bytes. `Slice` gives the characters from `start` up to `end`, without `end`; a place outside the text moves to its nearest end, and `end` before `start` gives empty text.
+- Not here yet: text forms of values (task 00056).
 
 ### External nodes
 
@@ -439,7 +443,7 @@ Do not start before the PoC is done.
 - [x] 00052 - Not, And, Or: logic on `Bool`; in every target and in the kit
 - [x] 00053 - Date arithmetic: `Date` + or - days (`Int`); `Date` - `Date` gives days; `DateTime` - `DateTime` gives a `Duration`; in every target and in the kit
 - [x] 00054 - Date parts: `DateOf` (the day of a moment, in its own offset); `Year`, `Month`, `Day`, `Weekday` of a `Date` as `Int`; `AddMonths` keeps the day or takes the last day of the month; in every target and in the kit
-- [ ] 00055 - Text functions: `Length`, `Slice`, `Contains`, counted in Unicode code points, not bytes; in every target and in the kit
+- [x] 00055 - Text functions: `Length`, `Slice`, `Contains`, counted in Unicode code points, not bytes; in every target and in the kit
 - [ ] 00056 - Text forms: `Show` gives the text form of a value; `Parse` reads it back as `Option<T>`; in every target and in the kit
 
 Rules for this stage:

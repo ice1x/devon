@@ -599,6 +599,16 @@ func (s *Site) strict(inputs []Value) Value {
 		return Money{inputs[0].(Dec), s.data.(string)}
 	case "Not":
 		return !inputs[0].(bool)
+	case "Length":
+		return int64(len([]rune(inputs[0].(string))))
+	case "Contains":
+		return strings.Contains(inputs[0].(string), inputs[1].(string))
+	case "Slice":
+		chars := []rune(inputs[0].(string))
+		size := int64(len(chars))
+		start := min(max(inputs[1].(int64), 0), size)
+		end := min(max(inputs[2].(int64), start), size)
+		return string(chars[start:end])
 	case "DateOf":
 		m := inputs[0].(DateTime)
 		return Date{floorDiv(m.millis+m.offset*60_000, day)}
