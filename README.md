@@ -108,6 +108,10 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `Fold` | `List<T>`, `init: R`, `body: Fn(R, T) -> R` | `R` |
 | `Tuple` | items: `T1`... `Tn` | `(T1, ..., Tn)` |
 | `Field` | data: place; a tuple | the type at that place |
+| `ToDecimal` | `Int` | `Decimal` |
+| `ToInt` | `Decimal` | `Int` |
+| `Amount` | `Money` | `Decimal` |
+| `Currency` | `Money` | `Text` |
 | `Split` | `Text`, separator: `Text` | `List<Text>` |
 | `Join` | `List<Text>`, separator: `Text` | `Text` |
 | `Some` | `value: T` | `Option<T>` |
@@ -131,6 +135,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - `DateOf` gives the day of a moment in its own offset. `Weekday` is 1 for Monday to 7 for Sunday. `AddMonths` keeps the day of the month; a day the month does not have becomes its last day (2026-01-31 plus 1 month is 2026-02-28).
 - Text functions count characters (Unicode code points), not bytes. `Slice` gives the characters from `start` up to `end`, without `end`; a place outside the text moves to its nearest end, and `end` before `start` gives empty text.
 - `Get` counts places from 0; a place outside the list gives `None`. A list or a tuple cannot be an argument of a program yet.
+- `ToInt` works only on a whole number: a fraction is an error, so nothing is rounded without a `Round`.
 - A tuple has no field names in its hash, like a function has no parameter names. `Field` reads a place from 0; a place outside the tuple is a type error.
 - `Split` cuts a text at each separator, so `Join` with the same separator gives the text back. Empty text gives one empty part. An empty separator cuts the text into characters.
 - `Fold` runs its body on each item, from the first, like `Loop`: the body gets the value so far and the item.
@@ -466,7 +471,7 @@ Do not start before the PoC is done.
 - [x] 00058 - Fold: run `Fn(R, T) -> R` over a list, like `Loop`; in every target and in the kit
 - [x] 00059 - Text and lists: `Split` text by a separator, `Join` a list of text; in every target and in the kit
 - [x] 00060 - Tuples: type `(T1, ..., Tn)` with fields by place, not by name; `Tuple` makes one, `Field` reads one; field names are labels outside the hash; in every target and in the kit
-- [ ] 00061 - Conversions: `Int` to `Decimal`, `Decimal` to `Int` (only whole numbers, else an error), `Amount` and `Currency` of `Money`; in every target and in the kit
+- [x] 00061 - Conversions: `Int` to `Decimal`, `Decimal` to `Int` (only whole numbers, else an error), `Amount` and `Currency` of `Money`; in every target and in the kit
 
 Rules for this stage:
 

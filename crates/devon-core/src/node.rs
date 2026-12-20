@@ -92,6 +92,14 @@ pub enum Kind {
     Tuple,
     /// The item of a tuple at this place, from 0.
     Field(u32),
+    /// An `Int` as a `Decimal`.
+    ToDecimal,
+    /// A whole `Decimal` as an `Int`. A fraction is an error.
+    ToInt,
+    /// The amount of money, as a `Decimal`.
+    Amount,
+    /// The currency of money, as `Text`.
+    Currency,
     /// Run a function on each item of a list, from the first: it gets
     /// the value so far and the item, and gives the next value.
     Fold,
@@ -191,6 +199,10 @@ impl Kind {
             Self::Join => "Join",
             Self::Tuple => "Tuple",
             Self::Field(_) => "Field",
+            Self::ToDecimal => "ToDecimal",
+            Self::ToInt => "ToInt",
+            Self::Amount => "Amount",
+            Self::Currency => "Currency",
             Self::Mul => "Mul",
             Self::Less => "Less",
             Self::If => "If",

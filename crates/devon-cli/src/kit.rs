@@ -333,6 +333,36 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         }
     }
 
+    // Conversions between Int, Decimal and Money.
+    let n = kit.param(0, 0, Type::Int);
+    let as_decimal = kit.add(Kind::ToDecimal, &[n]);
+    let back = kit.add(Kind::ToInt, &[as_decimal]);
+    for (body, result) in [(as_decimal, Type::Decimal), (back, Type::Int)] {
+        let program = kit.function(vec![Type::Int], result, body);
+        for arg in ["0", "-7", "9223372036854775807", "-9223372036854775808"] {
+            cases.push((program, vec![arg.into()]));
+        }
+    }
+    let number = kit.param(0, 0, Type::Decimal);
+    let whole = kit.add(Kind::ToInt, &[number]);
+    let whole = kit.function(vec![Type::Decimal], Type::Int, whole);
+    for arg in NUMBERS.into_iter().chain([
+        "9223372036854775807",
+        "-9223372036854775808",
+        "9223372036854775808",
+    ]) {
+        cases.push((whole, vec![arg.into()]));
+    }
+    let money = kit.param(0, 0, Type::Money);
+    let amount = kit.add(Kind::Amount, &[money]);
+    let amount = kit.function(vec![Type::Money], Type::Decimal, amount);
+    let currency = kit.add(Kind::Currency, &[money]);
+    let currency = kit.function(vec![Type::Money], Type::Text, currency);
+    for arg in ["12.50 USD", "-0.001 JPY", "0 EUR"] {
+        cases.push((amount, vec![arg.into()]));
+        cases.push((currency, vec![arg.into()]));
+    }
+
     // Parts of dates, the day of a moment, and dates moved by months.
     let day = kit.param(0, 0, Type::Date);
     for kind in [Kind::Year, Kind::Month, Kind::Day, Kind::Weekday] {
@@ -691,7 +721,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("19 of 2173 cases differ:\nFn "),
+            error.starts_with("19 of 2204 cases differ:\nFn "),
             "{error}"
         );
     }
