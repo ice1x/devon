@@ -41,6 +41,8 @@ type Duration struct{ millis int64 }
 
 type List []Value
 
+type Tuple []Value
+
 // The data of Round and Div.
 type Round struct {
 	places int
@@ -450,13 +452,19 @@ func text(value Value) string {
 	case Money:
 		return v.amount.String() + " " + v.currency
 	case List:
-		items := make([]string, len(v))
-		for at, item := range v {
-			items[at] = text(item)
-		}
-		return "[" + strings.Join(items, ", ") + "]"
+		return "[" + texts(v) + "]"
+	case Tuple:
+		return "(" + texts(v) + ")"
 	}
 	return fmt.Sprint(value)
+}
+
+func texts(items []Value) string {
+	parts := make([]string, len(items))
+	for at, item := range items {
+		parts[at] = text(item)
+	}
+	return strings.Join(parts, ", ")
 }
 
 func equal(a, b Value) bool {
@@ -472,6 +480,8 @@ func equal(a, b Value) bool {
 	case *Fn:
 		y := b.(*Fn)
 		return x.site == y.site && x.env == y.env
+	case Tuple:
+		return equal(List(x), List(b.(Tuple)))
 	case List:
 		y := b.(List)
 		if len(x) != len(y) {
@@ -624,6 +634,10 @@ func (s *Site) strict(inputs []Value) Value {
 		return !inputs[0].(bool)
 	case "List":
 		return List(inputs)
+	case "Tuple":
+		return Tuple(inputs)
+	case "Field":
+		return inputs[0].(Tuple)[s.data.(int)]
 	case "Size":
 		return int64(len(inputs[0].(List)))
 	case "Get":

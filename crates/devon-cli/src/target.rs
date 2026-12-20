@@ -143,6 +143,10 @@ impl Target {
             Type::Fn(_) => return None,
             Type::Option(inner) => ("Option".into(), vec![self.shape(key, inner)?]),
             Type::List(inner) => ("List".into(), vec![self.shape(key, inner)?]),
+            Type::Tuple(items) => {
+                let items = items.iter().map(|item| self.shape(key, item));
+                ("Tuple".into(), items.collect::<Option<_>>()?)
+            }
             Type::Result(ok, error) => (
                 "Result".into(),
                 vec![self.shape(key, ok)?, self.shape(key, error)?],
@@ -150,8 +154,12 @@ impl Target {
             ty => (ty.to_string(), vec![]),
         };
         let template = self.get(&format!("{key} {base}"))?;
-        let inner = |at: usize| inner.get(at).map_or("", String::as_str);
-        Some(fill(template, &[("0", inner(0)), ("1", inner(1))]))
+        let at = |at: usize| inner.get(at).map_or("", String::as_str);
+        let items = inner.join(", ");
+        Some(fill(
+            template,
+            &[("0", at(0)), ("1", at(1)), ("items", &items)],
+        ))
     }
 
     /// A type that a binding of this target can give and take.
@@ -356,6 +364,7 @@ impl Target {
             }
             Kind::Duration(duration) => vec![("millis", duration.0.to_string())],
             Kind::Parse(ty) => vec![("type", ty.to_string())],
+            Kind::Field(index) => vec![("index", index.to_string())],
             Kind::Money(currency) => vec![("currency", currency.to_string())],
             Kind::Round { places, mode } | Kind::Div { places, mode } => {
                 vec![("places", places.to_string()), ("mode", mode.to_string())]

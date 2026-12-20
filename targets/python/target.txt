@@ -48,6 +48,8 @@ Date({days})
 DateTime({millis}, {offset})
 == data Duration
 Duration({millis})
+== data Field
+{index}
 == data Parse
 "{type}"
 == data Money
@@ -108,6 +110,8 @@ T[{i}].framed(e, {depth}, lambda: {body})
 ("Result", {0}, {1})
 == type List
 ("List", {0})
+== type Tuple
+("Tuple", {items})
 == plain
 Int Bool Text Option Result
 == program

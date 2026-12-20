@@ -25,6 +25,8 @@ pub enum Type {
     Result(Box<Type>, Box<Type>),
     /// Values of one type, in order.
     List(Box<Type>),
+    /// Values of these types, read by place.
+    Tuple(Vec<Type>),
 }
 
 /// The contract of a function: parameter types and a result type.
@@ -62,6 +64,13 @@ impl fmt::Display for Type {
             Self::Fn(signature) => signature.fmt(f),
             Self::Option(value) => write!(f, "Option<{value}>"),
             Self::List(item) => write!(f, "List<{item}>"),
+            Self::Tuple(items) => {
+                f.write_str("(")?;
+                for (i, item) in items.iter().enumerate() {
+                    write!(f, "{}{item}", if i == 0 { "" } else { ", " })?;
+                }
+                f.write_str(")")
+            }
             Self::Result(ok, error) => write!(f, "Result<{ok}, {error}>"),
             // The other types are printed by their names.
             simple => fmt::Debug::fmt(simple, f),
@@ -107,6 +116,10 @@ mod tests {
         assert_eq!(simple.map(|ty| ty.to_string()), names);
         assert_eq!(Type::option(Money).to_string(), "Option<Money>");
         assert_eq!(Type::list(Type::list(Int)).to_string(), "List<List<Int>>");
+        assert_eq!(
+            Tuple(vec![Int, Type::list(Text)]).to_string(),
+            "(Int, List<Text>)"
+        );
         let result = Type::result(Type::option(Int), Text);
         assert_eq!(result.to_string(), "Result<Option<Int>, Text>");
         assert_eq!(

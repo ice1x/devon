@@ -335,6 +335,8 @@ def text(value):
         return "true" if value else "false"
     if isinstance(value, Fn):
         return "fn " + value.site.hash
+    if isinstance(value, tuple) and value[0] == "Tuple":
+        return "(" + ", ".join(map(text, value[1:])) + ")"
     if isinstance(value, tuple):
         return value[0] + "".join(f"({text(inner)})" for inner in value[1:])
     if isinstance(value, list):
@@ -370,8 +372,8 @@ def to_python(value):
 
 
 class Site:
-    """A node inside the code. Option and Result values are tuples:
-    ("Some", x), ("None",), ("Ok", x), ("Err", x)."""
+    """A node inside the code. Option, Result and tuple values are tuples:
+    ("Some", x), ("None",), ("Ok", x), ("Err", x), ("Tuple", x, y)."""
 
     def __init__(self, kind, hash, data):
         self.kind, self.hash, self.data = kind, hash, data
@@ -391,6 +393,10 @@ class Site:
             return not inputs[0]
         if kind == "List":
             return list(inputs)
+        if kind == "Tuple":
+            return ("Tuple", *inputs)
+        if kind == "Field":
+            return inputs[0][1 + self.data]
         if kind == "Size":
             return len(inputs[0])
         if kind == "Get":

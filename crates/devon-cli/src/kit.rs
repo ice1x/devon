@@ -501,6 +501,58 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
     let join = kit.add(Kind::Add, &[joined, word]);
     let join = kit.function(vec![Type::Text; 2], Type::Text, join);
     closed(&mut cases, kit.add(Kind::Fold, &[other, texts[2], join]));
+    // Tuples: made, read by place, nested, compared, and order lines
+    // (quantity, price) summed by a fold.
+    let (n, word) = (kit.param(0, 0, int.clone()), kit.param(0, 1, Type::Text));
+    let maybe = kit.add(Kind::Some, &[n]);
+    let triple = kit.add(Kind::Tuple, &[n, word, maybe]);
+    let pair = kit.add(Kind::Tuple, &[n, word]);
+    let fixed = kit.add(Kind::Tuple, &[n, texts[1]]);
+    let twice = kit.add(Kind::List(int.clone()), &[n, n]);
+    let nested = kit.add(Kind::Tuple, &[pair, twice]);
+    let price = kit.add(Kind::Int(3), &[]);
+    let line_a = kit.add(Kind::Tuple, &[n, price]);
+    let line_b = kit.add(Kind::Tuple, &[two, n]);
+    let line = Type::Tuple(vec![int.clone(), int.clone()]);
+    let lines = kit.add(Kind::List(line.clone()), &[line_a, line_b]);
+    let (total, item) = (kit.param(0, 0, int.clone()), kit.param(0, 1, line.clone()));
+    let (quantity, price) = (
+        kit.add(Kind::Field(0), &[item]),
+        kit.add(Kind::Field(1), &[item]),
+    );
+    let cost = kit.add(Kind::Mul, &[quantity, price]);
+    let next = kit.add(Kind::Add, &[total, cost]);
+    let add_line = kit.function(vec![int.clone(), line], int.clone(), next);
+    let pair_type = Type::Tuple(vec![int.clone(), Type::Text]);
+    for (body, result) in [
+        (
+            triple,
+            Type::Tuple(vec![int.clone(), Type::Text, Type::option(int.clone())]),
+        ),
+        (kit.add(Kind::Field(0), &[triple]), int.clone()),
+        (kit.add(Kind::Field(1), &[triple]), Type::Text),
+        (
+            kit.add(Kind::Field(2), &[triple]),
+            Type::option(int.clone()),
+        ),
+        (kit.add(Kind::Equal, &[pair, fixed]), Type::Bool),
+        (nested, Type::Tuple(vec![pair_type, list.clone()])),
+        (kit.add(Kind::Fold, &[lines, zero, add_line]), int.clone()),
+    ] {
+        let program = kit.function(vec![int.clone(), Type::Text], result, body);
+        for (n, word) in [
+            ("5", "abc"),
+            ("-7", ""),
+            ("9223372036854775807", "привет"),
+            ("0", "a, b"),
+        ] {
+            cases.push((program, vec![n.into(), word.into()]));
+        }
+    }
+    let unit = kit.add(Kind::Tuple, &[]);
+    closed(&mut cases, unit);
+    closed(&mut cases, kit.add(Kind::Equal, &[unit, unit]));
+
     // A loop makes the list 0, 1, ..., n - 1.
     let (value, step) = (kit.param(0, 0, list.clone()), kit.param(0, 1, int.clone()));
     let next = kit.add(Kind::Append, &[value, step]);
@@ -639,7 +691,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("19 of 2143 cases differ:\nFn "),
+            error.starts_with("19 of 2173 cases differ:\nFn "),
             "{error}"
         );
     }
