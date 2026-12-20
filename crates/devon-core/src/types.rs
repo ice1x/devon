@@ -23,6 +23,8 @@ pub enum Type {
     Option(Box<Type>),
     /// A good value, or an error value.
     Result(Box<Type>, Box<Type>),
+    /// Values of one type, in order.
+    List(Box<Type>),
 }
 
 /// The contract of a function: parameter types and a result type.
@@ -36,6 +38,10 @@ pub struct Signature {
 impl Type {
     pub fn option(value: Type) -> Self {
         Self::Option(Box::new(value))
+    }
+
+    pub fn list(item: Type) -> Self {
+        Self::List(Box::new(item))
     }
 
     pub fn result(ok: Type, error: Type) -> Self {
@@ -55,6 +61,7 @@ impl fmt::Display for Type {
         match self {
             Self::Fn(signature) => signature.fmt(f),
             Self::Option(value) => write!(f, "Option<{value}>"),
+            Self::List(item) => write!(f, "List<{item}>"),
             Self::Result(ok, error) => write!(f, "Result<{ok}, {error}>"),
             // The other types are printed by their names.
             simple => fmt::Debug::fmt(simple, f),
@@ -99,6 +106,7 @@ mod tests {
         let names = ["Text", "Decimal", "Money", "Date", "DateTime", "Duration"];
         assert_eq!(simple.map(|ty| ty.to_string()), names);
         assert_eq!(Type::option(Money).to_string(), "Option<Money>");
+        assert_eq!(Type::list(Type::list(Int)).to_string(), "List<List<Int>>");
         let result = Type::result(Type::option(Int), Text);
         assert_eq!(result.to_string(), "Result<Option<Int>, Text>");
         assert_eq!(

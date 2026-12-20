@@ -401,6 +401,69 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
             cases.push((program, vec![arg.into()]));
         }
     }
+    // Lists: made from inputs, read by place, made longer, compared.
+    let (int, list) = (Type::Int, Type::list(Type::Int));
+    let (a, b, at) = (
+        kit.param(0, 0, int.clone()),
+        kit.param(0, 1, int.clone()),
+        kit.param(0, 2, int.clone()),
+    );
+    let three = kit.add(Kind::List(int.clone()), &[a, b, a]);
+    let empty = kit.add(Kind::List(int.clone()), &[]);
+    let longer = kit.add(Kind::Append, &[three, at]);
+    let again = kit.add(Kind::List(int.clone()), &[a, b, at]);
+    for (body, result) in [
+        (three, list.clone()),
+        (kit.add(Kind::Get, &[three, at]), Type::option(int.clone())),
+        (kit.add(Kind::Get, &[empty, at]), Type::option(int.clone())),
+        (longer, list.clone()),
+        (kit.add(Kind::Size, &[longer]), int.clone()),
+        (kit.add(Kind::Equal, &[three, again]), Type::Bool),
+        (
+            kit.add(Kind::List(list.clone()), &[three, empty, longer]),
+            Type::list(list.clone()),
+        ),
+    ] {
+        let program = kit.function(vec![int.clone(); 3], result, body);
+        for args in [
+            ["1", "2", "0"],
+            ["1", "2", "2"],
+            ["1", "2", "3"],
+            ["-7", "0", "-1"],
+            ["5", "5", "5"],
+            ["0", "0", "9223372036854775807"],
+            ["0", "0", "-9223372036854775808"],
+        ] {
+            cases.push((program, args.map(String::from).to_vec()));
+        }
+    }
+    let words = kit.add(Kind::List(Type::Text), &texts);
+    let some = kit.add(Kind::Some, &[ints[1]]);
+    let none = kit.add(Kind::None(int.clone()), &[]);
+    let options = kit.add(Kind::List(Type::option(int.clone())), &[some, none, some]);
+    let numbers = kit.add(Kind::List(Type::Decimal), &decimals[..4]);
+    for list in [words, options, numbers] {
+        closed(&mut cases, list);
+        closed(&mut cases, kit.add(Kind::Size, &[list]));
+        closed(&mut cases, kit.add(Kind::Get, &[list, ints[1]]));
+        closed(&mut cases, kit.add(Kind::Equal, &[list, list]));
+    }
+    let other = kit.add(
+        Kind::List(Type::Text),
+        &[texts[0], texts[1], texts[3], texts[2]],
+    );
+    closed(&mut cases, kit.add(Kind::Equal, &[words, other]));
+    // A loop makes the list 0, 1, ..., n - 1.
+    let (value, step) = (kit.param(0, 0, list.clone()), kit.param(0, 1, int.clone()));
+    let next = kit.add(Kind::Append, &[value, step]);
+    let body = kit.function(vec![list.clone(), int.clone()], list.clone(), next);
+    let n = kit.param(0, 0, int.clone());
+    let counted = kit.add(Kind::Loop, &[n, empty, body]);
+    let counted = kit.function(vec![int.clone()], list.clone(), counted);
+    for arg in ["0", "1", "30"] {
+        cases.push((counted, vec![arg.into()]));
+    }
+
     // sum_to(n): a loop whose body reads a parameter of the outer function.
     let (value, step, outer) = (
         kit.param(0, 0, Type::Int),
@@ -528,7 +591,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("12 of 1905 cases differ:\nFn "),
+            error.starts_with("12 of 1970 cases differ:\nFn "),
             "{error}"
         );
     }

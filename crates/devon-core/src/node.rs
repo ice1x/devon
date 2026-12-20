@@ -75,6 +75,14 @@ pub enum Kind {
     /// Read a value of this type from its text form: `None` if the
     /// text is not one.
     Parse(Type),
+    /// A list of this item type, of the inputs in order.
+    List(Type),
+    /// The number of items of a list.
+    Size,
+    /// The item of a list at a place from 0, or `None` if there is none.
+    Get,
+    /// A list with one more item at the end.
+    Append,
     /// Are two values of one type the same?
     Equal,
     /// An `Option` with a value.
@@ -162,6 +170,10 @@ impl Kind {
             Self::Contains => "Contains",
             Self::Show => "Show",
             Self::Parse(_) => "Parse",
+            Self::List(_) => "List",
+            Self::Size => "Size",
+            Self::Get => "Get",
+            Self::Append => "Append",
             Self::Mul => "Mul",
             Self::Less => "Less",
             Self::If => "If",

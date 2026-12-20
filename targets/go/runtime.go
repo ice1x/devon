@@ -39,6 +39,8 @@ type DateTime struct{ millis, offset int64 }
 
 type Duration struct{ millis int64 }
 
+type List []Value
+
 // The data of Round and Div.
 type Round struct {
 	places int
@@ -447,6 +449,12 @@ func text(value Value) string {
 		return v.tag + "(" + text(v.value) + ")"
 	case Money:
 		return v.amount.String() + " " + v.currency
+	case List:
+		items := make([]string, len(v))
+		for at, item := range v {
+			items[at] = text(item)
+		}
+		return "[" + strings.Join(items, ", ") + "]"
 	}
 	return fmt.Sprint(value)
 }
@@ -464,6 +472,17 @@ func equal(a, b Value) bool {
 	case *Fn:
 		y := b.(*Fn)
 		return x.site == y.site && x.env == y.env
+	case List:
+		y := b.(List)
+		if len(x) != len(y) {
+			return false
+		}
+		for at := range x {
+			if !equal(x[at], y[at]) {
+				return false
+			}
+		}
+		return true
 	}
 	return a == b
 }
@@ -603,6 +622,18 @@ func (s *Site) strict(inputs []Value) Value {
 		return Money{inputs[0].(Dec), s.data.(string)}
 	case "Not":
 		return !inputs[0].(bool)
+	case "List":
+		return List(inputs)
+	case "Size":
+		return int64(len(inputs[0].(List)))
+	case "Get":
+		items, at := inputs[0].(List), inputs[1].(int64)
+		if at < 0 || at >= int64(len(items)) {
+			return Opt{"None", nil}
+		}
+		return Opt{"Some", items[at]}
+	case "Append":
+		return append(append(List{}, inputs[0].(List)...), inputs[1])
 	case "Show":
 		return text(inputs[0])
 	case "Parse":

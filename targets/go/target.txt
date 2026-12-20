@@ -127,6 +127,8 @@ T[{i}].framed(e, {depth}, func() Value { return {body} })
 []Value{"Option", {0}}
 == type Result
 []Value{"Result", {0}, {1}}
+== type List
+[]Value{"List", {0}}
 == plain
 Int Bool Text Option Result
 == program

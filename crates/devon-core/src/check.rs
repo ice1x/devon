@@ -165,8 +165,12 @@ impl<'a> Checker<'a> {
                 };
                 let (want, got) = (signature.params.len(), route.values());
                 // A request is text, so only simple values can be read from it.
-                let hard =
-                    |ty: &&Type| matches!(ty, Type::Fn(_) | Type::Option(_) | Type::Result(..));
+                let hard = |ty: &&Type| {
+                    matches!(
+                        ty,
+                        Type::Fn(_) | Type::Option(_) | Type::Result(..) | Type::List(_)
+                    )
+                };
                 match signature.params.iter().find(hard) {
                     _ if want != got => fail(Problem::Values { want, got }),
                     Some(got) => fail(Problem::NoRule { got: got.clone() }),
@@ -352,6 +356,20 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         Kind::Length => expect(inputs, &[Text]).and(Ok(Int)),
         Kind::Slice => expect(inputs, &[Text, Int, Int]).and(Ok(Text)),
         Kind::Contains => expect(inputs, &[Text, Text]).and(Ok(Bool)),
+        Kind::List(item) => {
+            let want = vec![item.clone(); inputs.len()];
+            expect(inputs, &want).and(Ok(Type::list(item.clone())))
+        }
+        Kind::Size | Kind::Get | Kind::Append => match &first {
+            Type::List(item) => match kind {
+                Kind::Size => expect(inputs, std::slice::from_ref(&first)).and(Ok(Int)),
+                Kind::Get => {
+                    expect(inputs, &[first.clone(), Int]).and(Ok(Type::option(*item.clone())))
+                }
+                _ => expect(inputs, &[first.clone(), *item.clone()]).and(Ok(first.clone())),
+            },
+            _ => Err(Problem::NoRule { got: first }),
+        },
         // Only the types with a text form of their own.
         Kind::Show if shown(&first) => expect(inputs, &[first]).and(Ok(Text)),
         Kind::Show => Err(Problem::NoRule { got: first }),
@@ -723,6 +741,35 @@ mod tests {
         assert_eq!(
             g.problem(g.add(Kind::Contains, &[text, one])),
             wrong(1, Text, Int)
+        );
+    }
+
+    #[test]
+    fn lists_hold_items_of_one_type() {
+        let g = Graph::default();
+        let (one, yes) = (g.int(1), g.add(Kind::Equal, &[g.int(1), g.int(1)]));
+        let list = g.add(Kind::List(Int), &[one, one]);
+        let ints = Type::list(Int);
+        assert_eq!(g.check(list), Ok(ints.clone()));
+        assert_eq!(g.check(g.add(Kind::List(Bool), &[])), Ok(Type::list(Bool)));
+        assert_eq!(g.check(g.add(Kind::Size, &[list])), Ok(Int));
+        let get = g.add(Kind::Get, &[list, one]);
+        assert_eq!(g.check(get), Ok(Type::option(Int)));
+        assert_eq!(g.check(g.add(Kind::Append, &[list, one])), Ok(ints.clone()));
+        let wrong = |index, want, got| Problem::Input { index, want, got };
+        let mixed = g.add(Kind::List(Int), &[one, yes]);
+        assert_eq!(g.problem(mixed), wrong(1, Int, Bool));
+        assert_eq!(
+            g.problem(g.add(Kind::Append, &[list, yes])),
+            wrong(1, Int, Bool)
+        );
+        assert_eq!(
+            g.problem(g.add(Kind::Get, &[list, list])),
+            wrong(1, Int, ints)
+        );
+        assert_eq!(
+            g.problem(g.add(Kind::Size, &[one])),
+            Problem::NoRule { got: Int }
         );
     }
 

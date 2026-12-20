@@ -23,7 +23,7 @@
 //! "body": false, "inputs": ["<handler>"]}`
 //!
 //! A type is a name like `"Int"`, or `{"params": [...], "result": ...}`
-//! for a function, `{"option": ...}`, or `{"ok": ..., "error": ...}`.
+//! for a function, `{"option": ...}`, `{"list": ...}`, or `{"ok": ..., "error": ...}`.
 
 use devon_core::{External, Hash, Kind, Node, Route, Signature, Type};
 use devon_store::Result;
@@ -60,6 +60,10 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
         "Contains" => Kind::Contains,
         "Show" => Kind::Show,
         "Parse" => Kind::Parse(to_type(&json["type"])?),
+        "List" => Kind::List(to_type(&json["type"])?),
+        "Size" => Kind::Size,
+        "Get" => Kind::Get,
+        "Append" => Kind::Append,
         "Some" => Kind::Some,
         "Match" => Kind::Match,
         "Text" => Kind::Text(text(json, "value")?.into()),
@@ -164,6 +168,9 @@ fn to_type(json: &Value) -> Result<Type> {
         Value::Object(parts) if parts.contains_key("option") => {
             Ok(Type::option(to_type(&json["option"])?))
         }
+        Value::Object(parts) if parts.contains_key("list") => {
+            Ok(Type::list(to_type(&json["list"])?))
+        }
         Value::Object(parts) if parts.contains_key("ok") => Ok(Type::result(
             to_type(&json["ok"])?,
             to_type(&json["error"])?,
@@ -204,7 +211,7 @@ pub fn from_node(node: &Node, show: impl Fn(Hash) -> String) -> Value {
             "query": route.query,
             "body": route.body,
         }),
-        Kind::None(ty) | Kind::Parse(ty) => json!({ "type": from_type(ty) }),
+        Kind::None(ty) | Kind::Parse(ty) | Kind::List(ty) => json!({ "type": from_type(ty) }),
         Kind::Ok(error) => json!({ "error": from_type(error) }),
         Kind::Err(ok) => json!({ "ok": from_type(ok) }),
         _ => json!({}),
@@ -226,6 +233,7 @@ fn from_type(ty: &Type) -> Value {
     match ty {
         Type::Fn(signature) => from_signature(signature),
         Type::Option(value) => json!({ "option": from_type(value) }),
+        Type::List(item) => json!({ "list": from_type(item) }),
         Type::Result(ok, error) => json!({ "ok": from_type(ok), "error": from_type(error) }),
         simple => simple.to_string().into(),
     }
