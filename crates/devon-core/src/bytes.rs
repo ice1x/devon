@@ -204,6 +204,8 @@ impl Node {
             44 => Kind::Get,
             45 => Kind::Append,
             46 => Kind::Fold,
+            47 => Kind::Split,
+            48 => Kind::Join,
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -263,6 +265,8 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Get => 44,
         Kind::Append => 45,
         Kind::Fold => 46,
+        Kind::Split => 47,
+        Kind::Join => 48,
     }
 }
 
@@ -406,6 +410,8 @@ mod tests {
                 Kind::Get,
                 Kind::Append,
                 Kind::Fold,
+                Kind::Split,
+                Kind::Join,
                 Kind::Show,
                 Kind::If,
                 Kind::Loop,
@@ -579,7 +585,7 @@ mod tests {
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(19, &[12]), Err(DecodeError::Type(12)));
         assert_eq!(node(27, &[2, 3]), Err(DecodeError::Data));
-        assert_eq!(node(47, &[]), Err(DecodeError::Kind(47)));
+        assert_eq!(node(49, &[]), Err(DecodeError::Kind(49)));
         let route = Route {
             method: "GET".into(),
             path: "/a".into(),

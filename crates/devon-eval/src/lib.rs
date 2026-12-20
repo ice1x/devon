@@ -368,6 +368,8 @@ impl<'a> Interpreter<'a> {
             | Kind::Size
             | Kind::Get
             | Kind::Append
+            | Kind::Split
+            | Kind::Join
             | Kind::Show
             | Kind::Parse(_)
             | Kind::Mul
@@ -571,6 +573,19 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
             Some(Option(item.cloned().map(Rc::new)))
         }
         (Kind::Append, [List(a), b]) => Some(List(a.iter().chain([b]).cloned().collect())),
+        // An empty separator cuts the text into characters.
+        (Kind::Split, [Text(a), Text(by)]) => Some(List(if by.is_empty() {
+            a.chars().map(|c| Text(c.to_string().into())).collect()
+        } else {
+            a.split(&**by).map(|part| Text(part.into())).collect()
+        })),
+        (Kind::Join, [List(parts), Text(by)]) => {
+            let parts = parts.iter().map(|part| match part {
+                Text(part) => &**part,
+                _ => "",
+            });
+            Some(Text(parts.collect::<Vec<_>>().join(by).into()))
+        }
         (Kind::Show, [a]) => Some(Text(a.to_string().into())),
         (Kind::Parse(ty), [Text(a)]) => Some(Option(Value::parse(ty, a).ok().map(Rc::new))),
         (Kind::Mul, [Int(a), Int(b)]) => a.checked_mul(*b).map(Int),
@@ -1166,6 +1181,26 @@ mod tests {
         assert_eq!(show(&g, longer), "[1, 2, 1]");
         let same = g.add(Kind::Equal, &[list, longer]);
         assert_eq!(show(&g, same), "false");
+    }
+
+    #[test]
+    fn split_and_join_go_between_text_and_lists() {
+        let mut g = Graph::default();
+        for (text, by, want) in [
+            ("a,b,,c", ",", "[a, b, , c]"),
+            ("", ",", "[]"),
+            ("мир", "", "[м, и, р]"),
+            ("", "", "[]"),
+            ("abab", "ab", "[, , ]"),
+        ] {
+            let (text, by) = (g.text(text), g.text(by));
+            assert_eq!(g.two(Kind::Split, text, by), want);
+            let parts = g.add(Kind::Split, &[text, by]);
+            assert_eq!(
+                g.two(Kind::Join, parts, by),
+                g.eval(text).unwrap().to_string()
+            );
+        }
     }
 
     #[test]

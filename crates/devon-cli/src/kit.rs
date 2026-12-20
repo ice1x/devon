@@ -308,6 +308,31 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         }
     }
 
+    // Split and Join: the parts, their number, and joined back.
+    let (text, by) = (kit.param(0, 0, Type::Text), kit.param(0, 1, Type::Text));
+    let parts = kit.add(Kind::Split, &[text, by]);
+    let bar = kit.add(Kind::Text("|".into()), &[]);
+    for (body, result) in [
+        (parts, Type::list(Type::Text)),
+        (kit.add(Kind::Size, &[parts]), Type::Int),
+        (kit.add(Kind::Join, &[parts, by]), Type::Text),
+        (kit.add(Kind::Join, &[parts, bar]), Type::Text),
+    ] {
+        let program = kit.function(vec![Type::Text; 2], result, body);
+        for word in [
+            "",
+            "a,b,,c",
+            "Привет, мир",
+            "a😀b😀",
+            "nana banana",
+            "e\u{301}",
+        ] {
+            for by in ["", ",", ", ", "😀", "na", "\u{301}"] {
+                cases.push((program, vec![word.into(), by.into()]));
+            }
+        }
+    }
+
     // Parts of dates, the day of a moment, and dates moved by months.
     let day = kit.param(0, 0, Type::Date);
     for kind in [Kind::Year, Kind::Month, Kind::Day, Kind::Weekday] {
@@ -614,7 +639,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("19 of 1999 cases differ:\nFn "),
+            error.starts_with("19 of 2143 cases differ:\nFn "),
             "{error}"
         );
     }
