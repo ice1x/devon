@@ -318,10 +318,19 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         Kind::Duration(_) => literal(Duration),
         Kind::Param { ty, .. } => literal(ty.clone()),
         Kind::None(ty) => literal(Type::option(ty.clone())),
-        // A moment plus a duration; else two values of one type. Text is joined.
-        Kind::Add if first == DateTime => expect(inputs, &[DateTime, Duration]).and(Ok(first)),
+        // The time between two moments or days; a moment moved by a duration,
+        // a day by days; else two values of one type. Text is joined.
+        Kind::Sub if first == DateTime && inputs.get(1) == Some(&DateTime) => {
+            expect(inputs, &[DateTime, DateTime]).and(Ok(Duration))
+        }
+        Kind::Sub if first == Date && inputs.get(1) == Some(&Date) => {
+            expect(inputs, &[Date, Date]).and(Ok(Int))
+        }
+        Kind::Add | Kind::Sub if first == DateTime => {
+            expect(inputs, &[DateTime, Duration]).and(Ok(first))
+        }
+        Kind::Add | Kind::Sub if first == Date => expect(inputs, &[Date, Int]).and(Ok(first)),
         Kind::Add => same(inputs, &[Int, Decimal, Money, Duration, Text]),
-        Kind::Sub if first == DateTime => expect(inputs, &[DateTime, Duration]).and(Ok(first)),
         Kind::Sub => same(inputs, &[Int, Decimal, Money, Duration]),
         // Money times a decimal; else two numbers of one type.
         Kind::Mul if first == Money => expect(inputs, &[Money, Decimal]).and(Ok(first)),
@@ -585,8 +594,9 @@ mod tests {
                 (Kind::Equal, true, Bool),
             ];
             for (kind, known, result) in cases {
-                // A moment and money have their own rules, tested below.
-                let moment = matches!(kind, Kind::Add | Kind::Sub) && ty == DateTime;
+                // Time and money have their own rules, tested below.
+                let moment =
+                    matches!(kind, Kind::Add | Kind::Sub) && [Date, DateTime].contains(&ty);
                 if moment || (kind == Kind::Mul && ty == Money) {
                     continue;
                 }
@@ -622,11 +632,20 @@ mod tests {
                 g.check(two(kind.clone(), &DateTime, &Duration)),
                 Ok(DateTime)
             );
-            assert_eq!(
-                g.problem(two(kind, &DateTime, &DateTime)),
-                wrong(Duration, DateTime)
-            );
+            assert_eq!(g.check(two(kind.clone(), &Date, &Int)), Ok(Date));
+            assert_eq!(g.problem(two(kind, &Date, &Duration)), wrong(Int, Duration));
         }
+        assert_eq!(g.check(two(Kind::Sub, &DateTime, &DateTime)), Ok(Duration));
+        assert_eq!(g.check(two(Kind::Sub, &Date, &Date)), Ok(Int));
+        assert_eq!(
+            g.problem(two(Kind::Add, &DateTime, &DateTime)),
+            wrong(Duration, DateTime)
+        );
+        assert_eq!(g.problem(two(Kind::Add, &Date, &Date)), wrong(Int, Date));
+        assert_eq!(
+            g.problem(two(Kind::Sub, &Date, &DateTime)),
+            wrong(Int, DateTime)
+        );
         assert_eq!(g.check(two(Kind::Mul, &Money, &Decimal)), Ok(Money));
         assert_eq!(
             g.problem(two(Kind::Mul, &Money, &Money)),

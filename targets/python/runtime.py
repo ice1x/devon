@@ -254,6 +254,12 @@ def add(a, b, sign=1):
     if isinstance(a, Money):
         amount = a.amount.add(b.amount, sign)
         return amount and Money(amount, a.currency)
+    if isinstance(b, (Date, DateTime)):
+        key = "days" if isinstance(a, Date) else "millis"
+        between = getattr(a, key) - getattr(b, key)
+        return between if key == "days" else Duration(between)
+    if isinstance(a, Date):
+        return Date.new(a.days + sign * b)
     if isinstance(a, DateTime):
         return a.plus(Duration(sign * b.millis))
     if isinstance(a, Duration):

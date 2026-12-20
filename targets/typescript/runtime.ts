@@ -341,6 +341,9 @@ function add(a: Value, b: Value, sign = 1n): Value | null {
     const amount = a.amount.add(b.amount, sign);
     return amount && new Money(amount, a.currency);
   }
+  if (b instanceof Day) return a.days - b.days;
+  if (b instanceof Moment) return new Span(a.millis - b.millis);
+  if (a instanceof Day) return Day.make(a.days + sign * b);
   if (a instanceof Moment) return a.plus(new Span(sign * b.millis));
   if (a instanceof Span) {
     const millis = a.millis + sign * b.millis;

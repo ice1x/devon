@@ -242,6 +242,50 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
     let before = kit.add(Kind::Less, &[a, b]);
     let before = kit.function(vec![Type::Date; 2], Type::Bool, before);
     cases.push((before, vec!["2026-12-18".into(), "2027-01-01".into()]));
+    let between = kit.add(Kind::Sub, &[a, b]);
+    let between = kit.function(vec![Type::Date; 2], Type::Int, between);
+    for (a, b) in [
+        ("2027-01-01", "2026-12-18"),
+        ("2024-02-28", "2024-03-01"),
+        ("9999-12-31", "0001-01-01"),
+        ("0001-01-01", "9999-12-31"),
+    ] {
+        cases.push((between, vec![a.into(), b.into()]));
+    }
+    let (day, days) = (kit.param(0, 0, Type::Date), kit.param(0, 1, Type::Int));
+    let (later, earlier) = (
+        kit.add(Kind::Add, &[day, days]),
+        kit.add(Kind::Sub, &[day, days]),
+    );
+    let later = kit.function(vec![Type::Date, Type::Int], Type::Date, later);
+    let earlier = kit.function(vec![Type::Date, Type::Int], Type::Date, earlier);
+    for (at, by) in [
+        ("2026-12-18", "14"),
+        ("2024-02-28", "1"),
+        ("2027-01-01", "-365"),
+        ("9999-12-31", "1"),
+        ("0001-01-01", "1"),
+        ("2026-12-18", "3652058"),
+        ("2026-12-18", "9223372036854775807"),
+        ("2026-12-18", "-9223372036854775808"),
+    ] {
+        cases.push((later, vec![at.into(), by.into()]));
+        cases.push((earlier, vec![at.into(), by.into()]));
+    }
+    let (a, b) = (
+        kit.param(0, 0, Type::DateTime),
+        kit.param(0, 1, Type::DateTime),
+    );
+    let between = kit.add(Kind::Sub, &[a, b]);
+    let between = kit.function(vec![Type::DateTime; 2], Type::Duration, between);
+    for (a, b) in [
+        ("2026-12-18T09:30:00+03:00", "2026-12-18T06:30:00Z"),
+        ("2026-12-18T09:30:00.250-05:30", "2026-12-18T09:30:00Z"),
+        ("9999-12-31T23:59:59.999-23:59", "0001-01-01T00:00:00+00:01"),
+        ("0001-01-01T00:00:00+00:01", "9999-12-31T23:59:59.999-23:59"),
+    ] {
+        cases.push((between, vec![a.into(), b.into()]));
+    }
 
     // Options, results, Match, If, Loop, Call and a closure.
     let x = kit.param(0, 0, Type::Int);
@@ -403,7 +447,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("12 of 1664 cases differ:\nFn "),
+            error.starts_with("12 of 1688 cases differ:\nFn "),
             "{error}"
         );
     }
