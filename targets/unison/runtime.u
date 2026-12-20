@@ -489,6 +489,8 @@ strict kind hash data inputs =
           Some v -> Op "Some" v
           None -> No
     ("Append", [L vs, v]) -> L (vs :+ v)
+    ("Split", [T t, T by]) -> L (splitText by t)
+    ("Join", [L vs, T by]) -> T (joinText by vs)
     ("Length", [T t]) -> I (Nat.toInt (Text.size t))
     ("Contains", [T t, T part]) -> B (not (Text.indexOf part t == None))
     ("Show", [v]) -> T (show v)
@@ -627,6 +629,27 @@ loop count value body =
       I n -> if step < n then go (step Int.+ +1) (apply body [value, I step]) else value
       _ -> value
   go +0 value
+
+-- An empty separator cuts the text into characters.
+splitText : Text -> Text -> [V]
+splitText by t =
+  if by == "" then charTexts (Text.toCharList t)
+  else
+    match Text.indexOf by t with
+      Some at -> T (Text.take at t) +: splitText by (Text.drop (at Nat.+ Text.size by) t)
+      None -> [T t]
+
+charTexts : [Char] -> [V]
+charTexts = cases
+  [] -> []
+  c +: rest -> T (Char.toText c) +: charTexts rest
+
+joinText : Text -> [V] -> Text
+joinText by = cases
+  [] -> ""
+  [T t] -> t
+  T t +: rest -> t Text.++ by Text.++ joinText by rest
+  _ +: rest -> joinText by rest
 
 -- Fold: the body gets the value so far and each item.
 fold : V -> V -> V ->{Fail} V

@@ -105,6 +105,8 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `Get` | `List<T>`, place: `Int` | `Option<T>` |
 | `Append` | `List<T>`, item: `T` | `List<T>` |
 | `Fold` | `List<T>`, `init: R`, `body: Fn(R, T) -> R` | `R` |
+| `Split` | `Text`, separator: `Text` | `List<Text>` |
+| `Join` | `List<Text>`, separator: `Text` | `Text` |
 | `Some` | `value: T` | `Option<T>` |
 | `None` | data: `T` | `Option<T>` |
 | `Ok` | data: `E`; `value: T` | `Result<T, E>` |
@@ -126,6 +128,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - `DateOf` gives the day of a moment in its own offset. `Weekday` is 1 for Monday to 7 for Sunday. `AddMonths` keeps the day of the month; a day the month does not have becomes its last day (2026-01-31 plus 1 month is 2026-02-28).
 - Text functions count characters (Unicode code points), not bytes. `Slice` gives the characters from `start` up to `end`, without `end`; a place outside the text moves to its nearest end, and `end` before `start` gives empty text.
 - `Get` counts places from 0; a place outside the list gives `None`. A list cannot be an argument of a program yet.
+- `Split` cuts a text at each separator, so `Join` with the same separator gives the text back. Empty text gives one empty part. An empty separator cuts the text into characters.
 - `Fold` runs its body on each item, from the first, like `Loop`: the body gets the value so far and the item.
 - `Show` and `Parse` work on `Int`, `Bool` and the types above but `Option`, `Result` and `List`. They use the text forms of the table, the same as for arguments. `Parse` gives `None` if the text is not a value of the type.
 
@@ -457,7 +460,7 @@ Do not start before the PoC is done.
 - [x] 00056 - Text forms: `Show` gives the text form of a value; `Parse` reads it back as `Option<T>`; in every target and in the kit
 - [x] 00057 - Lists: type `List<T>`, text form `[1, 2]`; `List` makes one from its inputs, `Size`, `Get` (gives `Option<T>`), `Append`; in every target and in the kit
 - [x] 00058 - Fold: run `Fn(R, T) -> R` over a list, like `Loop`; in every target and in the kit
-- [ ] 00059 - Text and lists: `Split` text by a separator, `Join` a list of text; in every target and in the kit
+- [x] 00059 - Text and lists: `Split` text by a separator, `Join` a list of text; in every target and in the kit
 - [ ] 00060 - Tuples: type `(T1, ..., Tn)` with fields by place, not by name; `Tuple` makes one, `Field` reads one; field names are labels outside the hash; in every target and in the kit
 - [ ] 00061 - Conversions: `Int` to `Decimal`, `Decimal` to `Int` (only whole numbers, else an error), `Amount` and `Currency` of `Money`; in every target and in the kit
 

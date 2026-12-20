@@ -356,6 +356,8 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         Kind::Length => expect(inputs, &[Text]).and(Ok(Int)),
         Kind::Slice => expect(inputs, &[Text, Int, Int]).and(Ok(Text)),
         Kind::Contains => expect(inputs, &[Text, Text]).and(Ok(Bool)),
+        Kind::Split => expect(inputs, &[Text, Text]).and(Ok(Type::list(Text))),
+        Kind::Join => expect(inputs, &[Type::list(Text), Text]).and(Ok(Text)),
         Kind::List(item) => {
             let want = vec![item.clone(); inputs.len()];
             expect(inputs, &want).and(Ok(Type::list(item.clone())))
@@ -774,11 +776,20 @@ mod tests {
         );
         assert_eq!(
             g.problem(g.add(Kind::Get, &[list, list])),
-            wrong(1, Int, ints)
+            wrong(1, Int, ints.clone())
         );
         assert_eq!(
             g.problem(g.add(Kind::Size, &[one])),
             Problem::NoRule { got: Int }
+        );
+        let text = literal(&g, &Type::Text);
+        let words = g.add(Kind::Split, &[text, text]);
+        assert_eq!(g.check(words), Ok(Type::list(Type::Text)));
+        assert_eq!(g.check(g.add(Kind::Join, &[words, text])), Ok(Type::Text));
+        let texts = Type::list(Type::Text);
+        assert_eq!(
+            g.problem(g.add(Kind::Join, &[list, text])),
+            wrong(0, texts, ints)
         );
     }
 

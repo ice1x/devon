@@ -398,6 +398,11 @@ class Site:
             return ("Some", items[at]) if 0 <= at < len(items) else ("None",)
         if kind == "Append":
             return inputs[0] + [inputs[1]]
+        if kind == "Split":
+            word, by = inputs
+            return word.split(by) if by else list(word)
+        if kind == "Join":
+            return inputs[1].join(inputs[0])
         if kind == "Show":
             return text(inputs[0])
         if kind == "Parse":
