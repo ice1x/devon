@@ -434,6 +434,8 @@ class Site {
       return at >= 0n && at < BigInt(items.length) ? new Opt("Some", items[Number(at)]) : new Opt("None");
     }
     if (kind === "Append") return [...inputs[0], inputs[1]];
+    if (kind === "Split") return inputs[1] === "" ? [...inputs[0]] : inputs[0].split(inputs[1]);
+    if (kind === "Join") return inputs[0].join(inputs[1]);
     if (kind === "Show") return text(inputs[0]);
     if (kind === "Parse") {
       try {

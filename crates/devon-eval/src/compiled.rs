@@ -394,6 +394,8 @@ fn functions(
             | Kind::Size
             | Kind::Get
             | Kind::Append
+            | Kind::Split
+            | Kind::Join
             | Kind::Show
             | Kind::Parse(_)
             | Kind::Mul

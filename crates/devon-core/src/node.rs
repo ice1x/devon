@@ -83,6 +83,11 @@ pub enum Kind {
     Get,
     /// A list with one more item at the end.
     Append,
+    /// Cut a text at each place of a separator. An empty separator
+    /// cuts it into characters.
+    Split,
+    /// Join a list of texts, with a separator between them.
+    Join,
     /// Run a function on each item of a list, from the first: it gets
     /// the value so far and the item, and gives the next value.
     Fold,
@@ -178,6 +183,8 @@ impl Kind {
             Self::Get => "Get",
             Self::Append => "Append",
             Self::Fold => "Fold",
+            Self::Split => "Split",
+            Self::Join => "Join",
             Self::Mul => "Mul",
             Self::Less => "Less",
             Self::If => "If",

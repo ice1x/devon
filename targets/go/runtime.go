@@ -634,6 +634,18 @@ func (s *Site) strict(inputs []Value) Value {
 		return Opt{"Some", items[at]}
 	case "Append":
 		return append(append(List{}, inputs[0].(List)...), inputs[1])
+	case "Split":
+		parts := List{}
+		for _, part := range strings.Split(inputs[0].(string), inputs[1].(string)) {
+			parts = append(parts, part)
+		}
+		return parts
+	case "Join":
+		parts := []string{}
+		for _, part := range inputs[0].(List) {
+			parts = append(parts, part.(string))
+		}
+		return strings.Join(parts, inputs[1].(string))
 	case "Show":
 		return text(inputs[0])
 	case "Parse":
