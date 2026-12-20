@@ -209,6 +209,10 @@ impl Node {
             48 => Kind::Join,
             49 => Kind::Tuple,
             50 => Kind::Field(u32::from_le_bytes(take(b)?)),
+            51 => Kind::ToDecimal,
+            52 => Kind::ToInt,
+            53 => Kind::Amount,
+            54 => Kind::Currency,
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -272,6 +276,10 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Join => 48,
         Kind::Tuple => 49,
         Kind::Field(_) => 50,
+        Kind::ToDecimal => 51,
+        Kind::ToInt => 52,
+        Kind::Amount => 53,
+        Kind::Currency => 54,
     }
 }
 
@@ -429,6 +437,10 @@ mod tests {
                 Kind::Split,
                 Kind::Join,
                 Kind::Tuple,
+                Kind::ToDecimal,
+                Kind::ToInt,
+                Kind::Amount,
+                Kind::Currency,
                 Kind::Show,
                 Kind::If,
                 Kind::Loop,
@@ -603,7 +615,7 @@ mod tests {
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(19, &[13]), Err(DecodeError::Type(13)));
         assert_eq!(node(27, &[2, 3]), Err(DecodeError::Data));
-        assert_eq!(node(51, &[]), Err(DecodeError::Kind(51)));
+        assert_eq!(node(55, &[]), Err(DecodeError::Kind(55)));
         let route = Route {
             method: "GET".into(),
             path: "/a".into(),

@@ -398,6 +398,10 @@ fn functions(
             | Kind::Join
             | Kind::Tuple
             | Kind::Field(_)
+            | Kind::ToDecimal
+            | Kind::ToInt
+            | Kind::Amount
+            | Kind::Currency
             | Kind::Show
             | Kind::Parse(_)
             | Kind::Mul

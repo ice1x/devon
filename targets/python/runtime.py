@@ -393,6 +393,19 @@ class Site:
             return not inputs[0]
         if kind == "List":
             return list(inputs)
+        if kind == "ToDecimal":
+            return Dec(inputs[0], 0)
+        if kind == "ToInt":
+            number = inputs[0]
+            if number.scale > 0:
+                raise self.fail("the number is not whole")
+            if not fits(number.units):
+                raise self.fail("the result does not fit in its type")
+            return number.units
+        if kind == "Amount":
+            return inputs[0].amount
+        if kind == "Currency":
+            return inputs[0].currency
         if kind == "Tuple":
             return ("Tuple", *inputs)
         if kind == "Field":

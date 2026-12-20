@@ -360,6 +360,10 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         Kind::Length => expect(inputs, &[Text]).and(Ok(Int)),
         Kind::Slice => expect(inputs, &[Text, Int, Int]).and(Ok(Text)),
         Kind::Contains => expect(inputs, &[Text, Text]).and(Ok(Bool)),
+        Kind::ToDecimal => expect(inputs, &[Int]).and(Ok(Decimal)),
+        Kind::ToInt => expect(inputs, &[Decimal]).and(Ok(Int)),
+        Kind::Amount => expect(inputs, &[Money]).and(Ok(Decimal)),
+        Kind::Currency => expect(inputs, &[Money]).and(Ok(Text)),
         Kind::Tuple => Ok(Type::Tuple(inputs.to_vec())),
         Kind::Field(index) => match &first {
             Type::Tuple(items) if (*index as usize) < items.len() => {
@@ -801,6 +805,27 @@ mod tests {
         assert_eq!(
             g.problem(g.add(Kind::Join, &[list, text])),
             wrong(0, texts, ints)
+        );
+    }
+
+    #[test]
+    fn conversions_go_between_numbers_and_money() {
+        use Type::{Decimal, Money};
+        let g = Graph::default();
+        let (int, decimal, money) = (g.int(1), literal(&g, &Decimal), literal(&g, &Money));
+        assert_eq!(g.check(g.add(Kind::ToDecimal, &[int])), Ok(Decimal));
+        assert_eq!(g.check(g.add(Kind::ToInt, &[decimal])), Ok(Int));
+        assert_eq!(g.check(g.add(Kind::Amount, &[money])), Ok(Decimal));
+        assert_eq!(g.check(g.add(Kind::Currency, &[money])), Ok(Type::Text));
+        let wrong = |want, got| Problem::Input {
+            index: 0,
+            want,
+            got,
+        };
+        assert_eq!(g.problem(g.add(Kind::ToInt, &[int])), wrong(Decimal, Int));
+        assert_eq!(
+            g.problem(g.add(Kind::Amount, &[decimal])),
+            wrong(Money, Decimal)
         );
     }
 

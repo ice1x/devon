@@ -201,6 +201,8 @@ pub enum Fault {
     Unchecked,
     /// A number is divided by zero.
     Zero,
+    /// A number with a fraction where a whole number is needed.
+    Fraction,
     /// A target language cannot run this node yet.
     Target(String),
 }
@@ -231,6 +233,7 @@ impl fmt::Display for Fault {
             }
             Self::Unchecked => "the node does not type-check",
             Self::Zero => "division by zero",
+            Self::Fraction => "the number is not whole",
         })
     }
 }
@@ -377,6 +380,10 @@ impl<'a> Interpreter<'a> {
             | Kind::Split
             | Kind::Join
             | Kind::Field(_)
+            | Kind::ToDecimal
+            | Kind::ToInt
+            | Kind::Amount
+            | Kind::Currency
             | Kind::Show
             | Kind::Parse(_)
             | Kind::Mul
@@ -574,6 +581,11 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
         }
         (Kind::Contains, [Text(a), Text(b)]) => Some(Bool(a.contains(&**b))),
         (Kind::List(_), items) => Some(List(items.into())),
+        (Kind::ToDecimal, [Int(a)]) => devon_core::Decimal::new((*a).into(), 0).map(Decimal),
+        (Kind::ToInt, [Decimal(a)]) if a.scale() > 0 => return Err(Fault::Fraction),
+        (Kind::ToInt, [Decimal(a)]) => i64::try_from(a.units()).ok().map(Int),
+        (Kind::Amount, [Money(amount, _)]) => Some(Decimal(*amount)),
+        (Kind::Currency, [Money(_, currency)]) => Some(Text(currency.to_string().into())),
         (Kind::Tuple, items) => Some(Tuple(items.into())),
         (Kind::Field(at), [Tuple(items)]) => {
             return items.get(*at as usize).cloned().ok_or(Fault::Unchecked);
@@ -1212,6 +1224,32 @@ mod tests {
                 g.eval(text).unwrap().to_string()
             );
         }
+    }
+
+    #[test]
+    fn conversions_keep_the_value_or_fail() {
+        let mut g = Graph::default();
+        let max = g.int(i64::MAX);
+        let decimal = g.add(Kind::ToDecimal, &[max]);
+        let back = g.add(Kind::ToInt, &[decimal]);
+        assert_eq!(g.eval(back), Ok(Value::Int(i64::MAX)));
+        let half = g.decimal("2.5");
+        let whole = g.add(Kind::ToInt, &[half]);
+        assert!(
+            g.eval(whole)
+                .unwrap_err()
+                .to_string()
+                .ends_with("the number is not whole")
+        );
+        let big = g.decimal("9223372036854775808");
+        let big = g.add(Kind::ToInt, &[big]);
+        let error = g.eval(big).unwrap_err().to_string();
+        assert!(error.ends_with("the result does not fit in its type"));
+        let money = g.add(Kind::Money("EUR".parse().unwrap()), &[half]);
+        let amount = g.add(Kind::Amount, &[money]);
+        assert_eq!(g.eval(amount).unwrap().to_string(), "2.5");
+        let currency = g.add(Kind::Currency, &[money]);
+        assert_eq!(g.eval(currency).unwrap().to_string(), "EUR");
     }
 
     #[test]

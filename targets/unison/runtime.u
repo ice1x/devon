@@ -485,6 +485,15 @@ strict kind hash data inputs =
     ("Not", [B b]) -> B (not b)
     ("List", vs) -> L vs
     ("Tuple", vs) -> Tu vs
+    ("ToDecimal", [I n]) -> D (Dec (big n) 0)
+    ("ToInt", [D (Dec u s)]) ->
+      if s > 0 then failed "the number is not whole"
+      else
+        match checked u with
+          Some n -> I n
+          None -> failed "the result does not fit in its type"
+    ("Amount", [M d _]) -> D d
+    ("Currency", [M _ c]) -> T c
     ("Field", [Tu vs]) ->
       match data with
         I at ->
