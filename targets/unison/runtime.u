@@ -628,6 +628,17 @@ loop count value body =
       _ -> value
   go +0 value
 
+-- Fold: the body gets the value so far and each item.
+fold : V -> V -> V ->{Fail} V
+fold list value body =
+  go items value =
+    match items with
+      item +: rest -> go rest (apply body [value, item])
+      _ -> value
+  match list with
+    L items -> go items value
+    _ -> value
+
 -- A program called with its arguments.
 invoke : (Optional Frame ->{Fail} V) -> [V] ->{Fail} V
 invoke program values =

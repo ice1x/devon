@@ -412,7 +412,26 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
     let empty = kit.add(Kind::List(int.clone()), &[]);
     let longer = kit.add(Kind::Append, &[three, at]);
     let again = kit.add(Kind::List(int.clone()), &[a, b, at]);
+    // Fold: a sum, value * 10 + item (the order shows), and the items
+    // above the third argument (the body reads the outer function).
+    let (value, item) = (kit.param(0, 0, int.clone()), kit.param(0, 1, int.clone()));
+    let sum = kit.add(Kind::Add, &[value, item]);
+    let sum = kit.function(vec![int.clone(); 2], int.clone(), sum);
+    let ten = kit.add(Kind::Int(10), &[]);
+    let shifted = kit.add(Kind::Mul, &[value, ten]);
+    let digits = kit.add(Kind::Add, &[shifted, item]);
+    let digits = kit.function(vec![int.clone(); 2], int.clone(), digits);
+    let (kept, outer) = (kit.param(0, 0, list.clone()), kit.param(1, 2, int.clone()));
+    let above = kit.add(Kind::Less, &[outer, item]);
+    let added = kit.add(Kind::Append, &[kept, item]);
+    let pick = kit.add(Kind::If, &[above, added, kept]);
+    let filter = kit.function(vec![list.clone(), int.clone()], list.clone(), pick);
+    let all = kit.add(Kind::Append, &[longer, b]);
     for (body, result) in [
+        (kit.add(Kind::Fold, &[three, at, sum]), int.clone()),
+        (kit.add(Kind::Fold, &[all, zero, digits]), int.clone()),
+        (kit.add(Kind::Fold, &[all, empty, filter]), list.clone()),
+        (kit.add(Kind::Fold, &[empty, at, digits]), int.clone()),
         (three, list.clone()),
         (kit.add(Kind::Get, &[three, at]), Type::option(int.clone())),
         (kit.add(Kind::Get, &[empty, at]), Type::option(int.clone())),
@@ -453,6 +472,10 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         &[texts[0], texts[1], texts[3], texts[2]],
     );
     closed(&mut cases, kit.add(Kind::Equal, &[words, other]));
+    let (joined, word) = (kit.param(0, 0, Type::Text), kit.param(0, 1, Type::Text));
+    let join = kit.add(Kind::Add, &[joined, word]);
+    let join = kit.function(vec![Type::Text; 2], Type::Text, join);
+    closed(&mut cases, kit.add(Kind::Fold, &[other, texts[2], join]));
     // A loop makes the list 0, 1, ..., n - 1.
     let (value, step) = (kit.param(0, 0, list.clone()), kit.param(0, 1, int.clone()));
     let next = kit.add(Kind::Append, &[value, step]);
@@ -591,7 +614,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("12 of 1970 cases differ:\nFn "),
+            error.starts_with("19 of 1999 cases differ:\nFn "),
             "{error}"
         );
     }

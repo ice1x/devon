@@ -83,6 +83,9 @@ pub enum Kind {
     Get,
     /// A list with one more item at the end.
     Append,
+    /// Run a function on each item of a list, from the first: it gets
+    /// the value so far and the item, and gives the next value.
+    Fold,
     /// Are two values of one type the same?
     Equal,
     /// An `Option` with a value.
@@ -174,6 +177,7 @@ impl Kind {
             Self::Size => "Size",
             Self::Get => "Get",
             Self::Append => "Append",
+            Self::Fold => "Fold",
             Self::Mul => "Mul",
             Self::Less => "Less",
             Self::If => "If",

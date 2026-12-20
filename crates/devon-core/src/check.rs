@@ -420,6 +420,15 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
             Some(got) => Err(Problem::NotFunction { got: got.clone() }),
             None => Err(Problem::Inputs { want: 1, got: 0 }),
         },
+        Kind::Fold => {
+            // list, start value, body(value so far, item) -> next value
+            let Type::List(item) = &first else {
+                return Err(Problem::NoRule { got: first });
+            };
+            let value = inputs.get(1).unwrap_or(&Int).clone();
+            let body = Type::function([value.clone(), *item.clone()], value.clone());
+            expect(inputs, &[first.clone(), value.clone(), body]).and(Ok(value))
+        }
         Kind::Loop => {
             // count, start value, body(value so far, step number) -> next value
             let value = inputs.get(1).unwrap_or(&Int).clone();
@@ -769,6 +778,30 @@ mod tests {
         );
         assert_eq!(
             g.problem(g.add(Kind::Size, &[one])),
+            Problem::NoRule { got: Int }
+        );
+    }
+
+    #[test]
+    fn fold_runs_a_function_on_each_item() {
+        let g = Graph::default();
+        let (one, list) = (g.int(1), g.add(Kind::List(Int), &[g.int(1)]));
+        let item = g.param(0, 1, Int);
+        let body = g.function(&[Bool, Int], Bool, g.add(Kind::Less, &[item, item]));
+        let yes = g.add(Kind::Equal, &[one, one]);
+        assert_eq!(g.check(g.add(Kind::Fold, &[list, yes, body])), Ok(Bool));
+        let want = Type::function([Int, Int], Int);
+        let got = Type::function([Bool, Int], Bool);
+        assert_eq!(
+            g.problem(g.add(Kind::Fold, &[list, one, body])),
+            Problem::Input {
+                index: 2,
+                want,
+                got
+            }
+        );
+        assert_eq!(
+            g.problem(g.add(Kind::Fold, &[one, one, body])),
             Problem::NoRule { got: Int }
         );
     }
