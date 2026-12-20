@@ -377,6 +377,9 @@ fn functions(
             | Kind::Day
             | Kind::Weekday
             | Kind::AddMonths
+            | Kind::Length
+            | Kind::Slice
+            | Kind::Contains
             | Kind::Mul
             | Kind::Less
             | Kind::Equal

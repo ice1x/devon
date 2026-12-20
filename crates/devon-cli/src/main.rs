@@ -825,11 +825,20 @@ mod tests {
         let later = add(&format!(
             r#"{{"kind": "AddMonths", "inputs": ["{day}", "{one}"]}}"#
         ));
+        let word = add(r#"{"kind": "Text", "value": "мир"}"#);
+        let length = add(&format!(r#"{{"kind": "Length", "inputs": ["{word}"]}}"#));
+        let slice = add(&format!(
+            r#"{{"kind": "Slice", "inputs": ["{word}", "{one}", "{length}"]}}"#
+        ));
+        let contains = add(&format!(
+            r#"{{"kind": "Contains", "inputs": ["{word}", "{slice}"]}}"#
+        ));
         let parts = ["Year", "Month", "Day", "Weekday"]
             .map(|kind| add(&format!(r#"{{"kind": "{kind}", "inputs": ["{later}"]}}"#)));
 
         for hash in [
             value, n, body, one, less, call, mul, pick, looped, signature, function, day, later,
+            length, slice, contains,
         ]
         .into_iter()
         .chain(parts)

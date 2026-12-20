@@ -272,6 +272,33 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         cases.push((later, vec![at.into(), by.into()]));
         cases.push((earlier, vec![at.into(), by.into()]));
     }
+    // Text functions count characters (code points), not bytes.
+    let words = ["", "abc", "Привет, мир", "a😀b", "e\u{301}", "nana banana"];
+    let (text, other) = (kit.param(0, 0, Type::Text), kit.param(0, 1, Type::Text));
+    let length = kit.add(Kind::Length, &[text]);
+    let length = kit.function(vec![Type::Text], Type::Int, length);
+    let contains = kit.add(Kind::Contains, &[text, other]);
+    let contains = kit.function(vec![Type::Text; 2], Type::Bool, contains);
+    let (start, end) = (kit.param(0, 1, Type::Int), kit.param(0, 2, Type::Int));
+    let slice = kit.add(Kind::Slice, &[text, start, end]);
+    let slice = kit.function(vec![Type::Text, Type::Int, Type::Int], Type::Text, slice);
+    for word in words {
+        cases.push((length, vec![word.into()]));
+        for part in ["", "a", "мир", "😀", "\u{301}", "nana"] {
+            cases.push((contains, vec![word.into(), part.into()]));
+        }
+        for (start, end) in [
+            ("0", "1"),
+            ("1", "3"),
+            ("-2", "2"),
+            ("3", "1"),
+            ("2", "100"),
+            ("-9223372036854775808", "9223372036854775807"),
+        ] {
+            cases.push((slice, vec![word.into(), start.into(), end.into()]));
+        }
+    }
+
     // Parts of dates, the day of a moment, and dates moved by months.
     let day = kit.param(0, 0, Type::Date);
     for kind in [Kind::Year, Kind::Month, Kind::Day, Kind::Weekday] {
@@ -492,7 +519,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("12 of 1727 cases differ:\nFn "),
+            error.starts_with("12 of 1805 cases differ:\nFn "),
             "{error}"
         );
     }

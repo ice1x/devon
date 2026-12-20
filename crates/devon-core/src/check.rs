@@ -349,6 +349,9 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
             expect(inputs, &[Date]).and(Ok(Int))
         }
         Kind::AddMonths => expect(inputs, &[Date, Int]).and(Ok(Date)),
+        Kind::Length => expect(inputs, &[Text]).and(Ok(Int)),
+        Kind::Slice => expect(inputs, &[Text, Int, Int]).and(Ok(Text)),
+        Kind::Contains => expect(inputs, &[Text, Text]).and(Ok(Bool)),
         Kind::And | Kind::Or => expect(inputs, &[Bool, Bool]).and(Ok(Bool)),
         Kind::Equal => match first {
             Type::Fn(_) => Err(Problem::NoRule { got: first }),
@@ -687,6 +690,26 @@ mod tests {
             got: Int,
         };
         assert_eq!(g.problem(g.add(Kind::Not, &[one])), wrong);
+    }
+
+    #[test]
+    fn text_functions_work_on_text() {
+        use Type::Text;
+        let g = Graph::default();
+        let (text, one) = (literal(&g, &Text), g.int(1));
+        assert_eq!(g.check(g.add(Kind::Length, &[text])), Ok(Int));
+        assert_eq!(g.check(g.add(Kind::Slice, &[text, one, one])), Ok(Text));
+        assert_eq!(g.check(g.add(Kind::Contains, &[text, text])), Ok(Bool));
+        let wrong = |index, want, got| Problem::Input { index, want, got };
+        assert_eq!(g.problem(g.add(Kind::Length, &[one])), wrong(0, Text, Int));
+        assert_eq!(
+            g.problem(g.add(Kind::Slice, &[text, one, text])),
+            wrong(2, Int, Text)
+        );
+        assert_eq!(
+            g.problem(g.add(Kind::Contains, &[text, one])),
+            wrong(1, Text, Int)
+        );
     }
 
     #[test]

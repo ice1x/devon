@@ -425,6 +425,16 @@ class Site {
     if (["Some", "None", "Ok", "Err"].includes(kind)) return new Opt(kind, inputs[0]);
     if (kind === "Money") return new Money(inputs[0], this.data);
     if (kind === "Not") return !inputs[0];
+    // Text is counted in code points, not in UTF-16 units.
+    if (kind === "Length") return BigInt([...inputs[0]].length);
+    if (kind === "Contains") return inputs[0].includes(inputs[1]);
+    if (kind === "Slice") {
+      const chars = [...inputs[0]];
+      const size = BigInt(chars.length);
+      const start = inputs[1] < 0n ? 0n : inputs[1] > size ? size : inputs[1];
+      const end = inputs[2] < start ? start : inputs[2] > size ? size : inputs[2];
+      return chars.slice(Number(start), Number(end)).join("");
+    }
     if (kind === "DateOf") return new Day(floorDiv(inputs[0].millis + inputs[0].offset * 60_000n, DAY));
     if (kind === "Weekday") return floorMod(inputs[0].days + 3n, 7n) + 1n;
     const part = ["Year", "Month", "Day"].indexOf(kind);

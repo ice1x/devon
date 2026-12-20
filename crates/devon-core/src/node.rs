@@ -63,6 +63,13 @@ pub enum Kind {
     /// A date moved by a number of months. A day the month does not
     /// have becomes the last day of the month.
     AddMonths,
+    /// The number of characters (Unicode code points) of a text.
+    Length,
+    /// The characters of a text from `start` up to `end`, not with `end`.
+    /// Both are counted in characters and kept inside the text.
+    Slice,
+    /// Is the second text inside the first?
+    Contains,
     /// Are two values of one type the same?
     Equal,
     /// An `Option` with a value.
@@ -145,6 +152,9 @@ impl Kind {
             Self::Day => "Day",
             Self::Weekday => "Weekday",
             Self::AddMonths => "AddMonths",
+            Self::Length => "Length",
+            Self::Slice => "Slice",
+            Self::Contains => "Contains",
             Self::Mul => "Mul",
             Self::Less => "Less",
             Self::If => "If",
