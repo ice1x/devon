@@ -471,6 +471,12 @@ class Site:
             value = body([value, step])
         return value
 
+    def fold(self, items, value, body):
+        """Fold: the body gets the value so far and each item."""
+        for item in items:
+            value = body([value, item])
+        return value
+
     def framed(self, env, depth, run):
         """Keep one result for each frame at this depth."""
         cache = frame(env, depth).cache

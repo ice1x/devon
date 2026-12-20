@@ -203,6 +203,7 @@ impl Node {
             43 => Kind::Size,
             44 => Kind::Get,
             45 => Kind::Append,
+            46 => Kind::Fold,
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -261,6 +262,7 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Size => 43,
         Kind::Get => 44,
         Kind::Append => 45,
+        Kind::Fold => 46,
     }
 }
 
@@ -403,6 +405,7 @@ mod tests {
                 Kind::Size,
                 Kind::Get,
                 Kind::Append,
+                Kind::Fold,
                 Kind::Show,
                 Kind::If,
                 Kind::Loop,
@@ -576,7 +579,7 @@ mod tests {
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(19, &[12]), Err(DecodeError::Type(12)));
         assert_eq!(node(27, &[2, 3]), Err(DecodeError::Data));
-        assert_eq!(node(46, &[]), Err(DecodeError::Kind(46)));
+        assert_eq!(node(47, &[]), Err(DecodeError::Kind(47)));
         let route = Route {
             method: "GET".into(),
             path: "/a".into(),

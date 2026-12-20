@@ -226,7 +226,8 @@ impl Target {
                 | Kind::Or
                 | Kind::Match
                 | Kind::Call
-                | Kind::Loop => {
+                | Kind::Loop
+                | Kind::Fold => {
                     format!("code {kind}")
                 }
                 Kind::External(_) => {

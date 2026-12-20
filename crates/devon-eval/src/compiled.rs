@@ -122,6 +122,16 @@ impl Site {
         })
     }
 
+    /// `Fold`: the body gets the value so far and each item, from the first.
+    pub fn fold(&self, list: Value, start: Value, body: Value) -> R {
+        let (Value::List(items), Value::Fn(body)) = (list, body) else {
+            return Err(self.fail(Fault::Unchecked));
+        };
+        items
+            .iter()
+            .try_fold(start, |value, item| apply(&body, vec![value, item.clone()]))
+    }
+
     /// Keep one result for each frame at this depth.
     pub fn framed(&self, env: &Env, depth: u32, run: impl FnOnce() -> R) -> R {
         let Some(frame) = frame(env, depth) else {
@@ -411,6 +421,7 @@ fn functions(
             Kind::Param { .. } => format!("T[{i}].param(e)"),
             Kind::Call => format!("T[{i}].call({}(e)?, vec![{}])", code(0), run(1)),
             Kind::Loop => format!("T[{i}].repeat({})", run(0)),
+            Kind::Fold => format!("T[{i}].fold({})", run(0)),
             Kind::External(_) => match bound(*hash) {
                 Some(function) => format!("T[{i}].bound({function:?})"),
                 None => format!("T[{i}].unbound()"),

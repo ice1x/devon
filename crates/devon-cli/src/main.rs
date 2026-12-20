@@ -848,12 +848,22 @@ mod tests {
         let longer = add(&format!(
             r#"{{"kind": "Append", "inputs": ["{list}", "{empty}"]}}"#
         ));
+        let lists = add(
+            r#"{"kind": "Signature", "params": [{"list": "Int"}, {"list": "Int"}], "result": {"list": "Int"}}"#,
+        );
+        let kept = add(r#"{"kind": "Param", "depth": 0, "index": 0, "type": {"list": "Int"}}"#);
+        let keep = add(&format!(
+            r#"{{"kind": "Fn", "inputs": ["{lists}", "{kept}"]}}"#
+        ));
+        let fold = add(&format!(
+            r#"{{"kind": "Fold", "inputs": ["{longer}", "{empty}", "{keep}"]}}"#
+        ));
         let parts = ["Year", "Month", "Day", "Weekday"]
             .map(|kind| add(&format!(r#"{{"kind": "{kind}", "inputs": ["{later}"]}}"#)));
 
         for hash in [
             value, n, body, one, less, call, mul, pick, looped, signature, function, day, later,
-            length, slice, contains, shown, parse, list, size, first, longer,
+            length, slice, contains, shown, parse, list, size, first, longer, fold,
         ]
         .into_iter()
         .chain(parts)

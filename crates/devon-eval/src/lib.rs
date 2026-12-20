@@ -453,6 +453,17 @@ impl<'a> Interpreter<'a> {
                     self.apply(&body, vec![value, Value::Int(step)])
                 })
             }
+            // Run the body on each item, from the first.
+            Kind::Fold => {
+                let (list, start) = (self.input(node, 0, env)?, self.input(node, 1, env)?);
+                let (Value::List(items), Value::Fn(body)) = (list, self.input(node, 2, env)?)
+                else {
+                    return Err(fail(Fault::Unchecked));
+                };
+                items.iter().try_fold(start, |value, item| {
+                    self.apply(&body, vec![value, item.clone()])
+                })
+            }
             Kind::Signature(_) => Err(fail(Fault::Unchecked)),
             Kind::External(_) => match self.bindings.and_then(|bindings| bindings(hash)) {
                 Some(host) => {
@@ -1155,6 +1166,25 @@ mod tests {
         assert_eq!(show(&g, longer), "[1, 2, 1]");
         let same = g.add(Kind::Equal, &[list, longer]);
         assert_eq!(show(&g, same), "false");
+    }
+
+    #[test]
+    fn fold_runs_the_body_on_each_item() {
+        let mut g = Graph::default();
+        let list = [3, 4, 5].map(|n| g.int(n));
+        let list = g.add(Kind::List(Type::Int), &list);
+        let (value, item) = (g.param(0, 0), g.param(0, 1));
+        // value * 10 + item, so the order of the items shows.
+        let ten = g.int(10);
+        let shifted = g.add(Kind::Mul, &[value, ten]);
+        let next = g.add(Kind::Add, &[shifted, item]);
+        let body = g.function(2, Type::Int, next);
+        let start = g.int(1);
+        let fold = g.add(Kind::Fold, &[list, start, body]);
+        assert_eq!(g.eval(fold), Ok(Value::Int(1345)));
+        let empty = g.add(Kind::List(Type::Int), &[]);
+        let fold = g.add(Kind::Fold, &[empty, start, body]);
+        assert_eq!(g.eval(fold), Ok(Value::Int(1)));
     }
 
     #[test]
