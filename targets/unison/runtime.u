@@ -214,13 +214,6 @@ pad width n = Text.alignRightWith width ?0 (Int.toText n)
 clamp : Int -> Int -> Int -> Int
 clamp n low high = if n < low then low else if n > high then high else n
 
--- Is part inside t?
-contains : Text -> Text -> Boolean
-contains t part =
-  if Text.size part > Text.size t then false
-  else if Text.take (Text.size part) t == part then true
-  else contains (Text.drop 1 t) part
-
 floorDiv : Int -> Int -> Int
 floorDiv a b = (a Int.- Int.mod a b) Int./ b
 
@@ -404,20 +397,27 @@ Optional.map f = cases
 -- A value of a type from its show form.
 parse : Ty -> Text ->{Fail} V
 parse ty value =
-  bad = do fail ("argument \"" Text.++ value Text.++ "\" is not a value of type " Text.++ tyText ty)
-  got =
-    match ty with
-      Ty "Text" _ -> Some (T value)
-      Ty "Bool" _ ->
+  match ty with
+    Ty name _ ->
+      match read name value with
+        Some v -> v
+        None -> fail ("argument \"" Text.++ value Text.++ "\" is not a value of type " Text.++ tyText ty)
+
+-- A value of the type with this name, if the text is one.
+read : Text -> Text -> Optional V
+read name value =
+    match name with
+      "Text" -> Some (T value)
+      "Bool" ->
         if value == "true" then Some (B true) else if value == "false" then Some (B false) else None
-      Ty "Int" _ ->
+      "Int" ->
         sign = charAt 0 value
         number = if (sign == "+") || (sign == "-") then Text.drop 1 value else value
         if (Text.size number > 0) && isDigits number then
           n = Integer.unsafeFromText number
           Optional.map I (checked (if sign == "-" then Integer.neg n else n))
         else None
-      Ty "Money" _ ->
+      "Money" ->
         match Text.indexOf " " value with
           Some space ->
             currency = Text.drop (space Nat.+ 1) value
@@ -426,14 +426,11 @@ parse ty value =
               Some amount -> if code then Some (M amount currency) else None
               None -> None
           None -> None
-      Ty "Decimal" _ -> if ascii value then Optional.map D (parseDec value) else None
-      Ty "Date" _ -> if ascii value then Optional.map Dy (parseDay value) else None
-      Ty "DateTime" _ -> if ascii value then parseMoment value else None
-      Ty "Duration" _ -> if ascii value then parseDuration value else None
+      "Decimal" -> if ascii value then Optional.map D (parseDec value) else None
+      "Date" -> if ascii value then Optional.map Dy (parseDay value) else None
+      "DateTime" -> if ascii value then parseMoment value else None
+      "Duration" -> if ascii value then parseDuration value else None
       _ -> None
-  match got with
-    Some v -> v
-    None -> !bad
 
 isLetters : Text -> Boolean
 isLetters show =
@@ -468,7 +465,15 @@ strict kind hash data inputs =
         _ -> failed "bad decRound node"
     ("Not", [B b]) -> B (not b)
     ("Length", [T t]) -> I (Nat.toInt (Text.size t))
-    ("Contains", [T t, T part]) -> B (contains t part)
+    ("Contains", [T t, T part]) -> B (not (Text.indexOf part t == None))
+    ("Show", [v]) -> T (show v)
+    ("Parse", [T t]) ->
+      match data with
+        T name ->
+          match read name t with
+            Some v -> Op "Some" v
+            None -> No
+        _ -> failed "bad parse node"
     ("Slice", [T t, I a, I b]) ->
       size = Nat.toInt (Text.size t)
       start = clamp a +0 size

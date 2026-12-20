@@ -352,6 +352,11 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         Kind::Length => expect(inputs, &[Text]).and(Ok(Int)),
         Kind::Slice => expect(inputs, &[Text, Int, Int]).and(Ok(Text)),
         Kind::Contains => expect(inputs, &[Text, Text]).and(Ok(Bool)),
+        // Only the types with a text form of their own.
+        Kind::Show if shown(&first) => expect(inputs, &[first]).and(Ok(Text)),
+        Kind::Show => Err(Problem::NoRule { got: first }),
+        Kind::Parse(ty) if shown(ty) => expect(inputs, &[Text]).and(Ok(Type::option(ty.clone()))),
+        Kind::Parse(ty) => Err(Problem::NoRule { got: ty.clone() }),
         Kind::And | Kind::Or => expect(inputs, &[Bool, Bool]).and(Ok(Bool)),
         Kind::Equal => match first {
             Type::Fn(_) => Err(Problem::NoRule { got: first }),
@@ -416,6 +421,15 @@ fn same(inputs: &[Type], allowed: &[Type]) -> Result<Type, Problem> {
         return Err(Problem::NoRule { got: first });
     }
     expect(inputs, &[first.clone(), first.clone()]).and(Ok(first))
+}
+
+/// Does the type have a text form of its own?
+fn shown(ty: &Type) -> bool {
+    use Type::*;
+    matches!(
+        ty,
+        Int | Bool | Text | Decimal | Money | Date | DateTime | Duration
+    )
 }
 
 /// The inputs must have exactly these types.
@@ -710,6 +724,31 @@ mod tests {
             g.problem(g.add(Kind::Contains, &[text, one])),
             wrong(1, Text, Int)
         );
+    }
+
+    #[test]
+    fn show_and_parse_work_on_types_with_a_text_form() {
+        use Type::Text;
+        let g = Graph::default();
+        for ty in simple() {
+            let value = literal(&g, &ty);
+            assert_eq!(g.check(g.add(Kind::Show, &[value])), Ok(Text));
+            let text = literal(&g, &Text);
+            let parse = g.add(Kind::Parse(ty.clone()), &[text]);
+            assert_eq!(g.check(parse), Ok(Type::option(ty)));
+        }
+        let some = g.add(Kind::Some, &[g.int(1)]);
+        let got = Type::option(Int);
+        let no_rule = Problem::NoRule { got: got.clone() };
+        assert_eq!(g.problem(g.add(Kind::Show, &[some])), no_rule);
+        let text = literal(&g, &Text);
+        assert_eq!(g.problem(g.add(Kind::Parse(got), &[text])), no_rule);
+        let wrong = Problem::Input {
+            index: 0,
+            want: Text,
+            got: Int,
+        };
+        assert_eq!(g.problem(g.add(Kind::Parse(Int), &[g.int(1)])), wrong);
     }
 
     #[test]

@@ -54,6 +54,8 @@ Date{{days}}
 DateTime{{millis}, {offset}}
 == data Duration
 Duration{{millis}}
+== data Parse
+"{type}"
 == data Money
 "{currency}"
 == data Round

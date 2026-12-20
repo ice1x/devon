@@ -425,6 +425,15 @@ class Site {
     if (["Some", "None", "Ok", "Err"].includes(kind)) return new Opt(kind, inputs[0]);
     if (kind === "Money") return new Money(inputs[0], this.data);
     if (kind === "Not") return !inputs[0];
+    if (kind === "Show") return text(inputs[0]);
+    if (kind === "Parse") {
+      try {
+        return new Opt("Some", read(this.data, inputs[0]));
+      } catch (error) {
+        if (error instanceof Fault) return new Opt("None");
+        throw error;
+      }
+    }
     // Text is counted in code points, not in UTF-16 units.
     if (kind === "Length") return BigInt([...inputs[0]].length);
     if (kind === "Contains") return inputs[0].includes(inputs[1]);

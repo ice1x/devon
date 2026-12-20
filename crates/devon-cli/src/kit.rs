@@ -199,9 +199,18 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
             ],
         ),
     ];
+    // Each text is read as an argument, by Parse, and shown again by Show.
     for (ty, texts) in read {
-        let same = kit.same(ty);
-        cases.extend(texts.iter().map(|text| (same, vec![text.to_string()])));
+        let same = kit.same(ty.clone());
+        let text = kit.param(0, 0, Type::Text);
+        let parse = kit.add(Kind::Parse(ty.clone()), &[text]);
+        let parse = kit.function(vec![Type::Text], Type::option(ty.clone()), parse);
+        let x = kit.param(0, 0, ty.clone());
+        let show = kit.add(Kind::Show, &[x]);
+        let show = kit.function(vec![ty], Type::Text, show);
+        for program in [same, parse, show] {
+            cases.extend(texts.iter().map(|text| (program, vec![text.to_string()])));
+        }
     }
 
     // A moment plus and minus a duration, and durations at their limits.
@@ -519,7 +528,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("12 of 1805 cases differ:\nFn "),
+            error.starts_with("12 of 1905 cases differ:\nFn "),
             "{error}"
         );
     }
