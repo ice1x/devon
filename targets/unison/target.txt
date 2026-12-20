@@ -84,6 +84,8 @@ param {data} e
 apply ({0} e) {inputs1}
 == code Loop
 loop ({0} e) ({1} e) ({2} e)
+== code Fold
+fold ({0} e) ({1} e) ({2} e)
 == import
 -- load {path}
 == global

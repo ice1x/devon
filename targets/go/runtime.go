@@ -731,6 +731,14 @@ func (s *Site) repeat(count, value, body Value) Value {
 	return value
 }
 
+// Fold: the body gets the value so far and each item.
+func (s *Site) fold(items, value, body Value) Value {
+	for _, item := range items.(List) {
+		value = body.(*Fn).call([]Value{value, item})
+	}
+	return value
+}
+
 // Keep one result for each frame at this depth.
 func (s *Site) framed(env *Frame, depth int, run func() Value) Value {
 	cache := frame(env, depth).cache

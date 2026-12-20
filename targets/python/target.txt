@@ -76,6 +76,8 @@ T[{i}].param(e)
 T[{i}].call({0}(e), {inputs1})
 == code Loop
 T[{i}].repeat({0}(e), {1}(e), {2}(e))
+== code Fold
+T[{i}].fold({0}(e), {1}(e), {2}(e))
 == code bound
 T[{i}].bound({function}, {result})
 == code unbound

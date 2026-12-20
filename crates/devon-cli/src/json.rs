@@ -64,6 +64,7 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
         "Size" => Kind::Size,
         "Get" => Kind::Get,
         "Append" => Kind::Append,
+        "Fold" => Kind::Fold,
         "Some" => Kind::Some,
         "Match" => Kind::Match,
         "Text" => Kind::Text(text(json, "value")?.into()),

@@ -511,6 +511,12 @@ class Site {
     return value;
   }
 
+  // Fold: the body gets the value so far and each item.
+  fold(items: Value[], value: Value, body: Fn): Value {
+    for (const item of items) value = body.call([value, item]);
+    return value;
+  }
+
   // Keep one result for each frame at this depth.
   framed(env: Frame, depth: number, run: () => Value): Value {
     const cache = frame(env, depth).cache;
