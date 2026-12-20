@@ -387,6 +387,14 @@ class Site:
             return Money(inputs[0], self.data)
         if kind == "Not":
             return not inputs[0]
+        if kind == "Length":
+            return len(inputs[0])
+        if kind == "Slice":
+            text, start, end = inputs
+            start = min(max(start, 0), len(text))
+            return text[start:min(max(end, start), len(text))]
+        if kind == "Contains":
+            return inputs[1] in inputs[0]
         if kind == "DateOf":
             return Date((inputs[0].millis + inputs[0].offset * 60_000) // DAY)
         if kind == "Weekday":

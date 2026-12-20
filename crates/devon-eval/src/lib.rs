@@ -354,6 +354,9 @@ impl<'a> Interpreter<'a> {
             | Kind::Day
             | Kind::Weekday
             | Kind::AddMonths
+            | Kind::Length
+            | Kind::Slice
+            | Kind::Contains
             | Kind::Mul
             | Kind::Less
             | Kind::Equal
@@ -363,7 +366,7 @@ impl<'a> Interpreter<'a> {
             | Kind::None(_)
             | Kind::Ok(_)
             | Kind::Err(_) => {
-                let mut args = [Value::Bool(false), Value::Bool(false)];
+                let mut args = [Value::Bool(false), Value::Bool(false), Value::Bool(false)];
                 if node.inputs.len() > args.len() {
                     return Err(fail(Fault::Unchecked));
                 }
@@ -522,6 +525,16 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
         (Kind::Day, [Date(a)]) => Some(Int(a.parts().2)),
         (Kind::Weekday, [Date(a)]) => Some(Int(a.weekday())),
         (Kind::AddMonths, [Date(a), Int(b)]) => a.plus_months(*b).map(Date),
+        (Kind::Length, [Text(a)]) => Some(Int(a.chars().count() as i64)),
+        // Out of the text, a place is moved to its nearest end.
+        (Kind::Slice, [Text(a), Int(start), Int(end)]) => {
+            let length = a.chars().count() as i64;
+            let start = (*start).clamp(0, length);
+            let end = (*end).clamp(start, length);
+            let part = a.chars().skip(start as usize).take((end - start) as usize);
+            Some(Text(part.collect::<String>().into()))
+        }
+        (Kind::Contains, [Text(a), Text(b)]) => Some(Bool(a.contains(&**b))),
         (Kind::Mul, [Int(a), Int(b)]) => a.checked_mul(*b).map(Int),
         (Kind::Mul, [Decimal(a), Decimal(b)]) => a.checked_mul(*b).map(Decimal),
         (Kind::Mul, [Money(a, c), Decimal(b)]) => a.checked_mul(*b).map(|amount| Money(amount, *c)),
@@ -1141,6 +1154,22 @@ mod tests {
         let (hello, world) = (g.text("Привет, "), g.text("мир"));
         assert_eq!(g.two(Kind::Add, hello, world), "Привет, мир");
         let (apple, banana) = (g.text("apple"), g.text("banana"));
+        let length = g.add(Kind::Length, &[world]);
+        assert_eq!(g.eval(length).unwrap().to_string(), "3");
+        let slice = |g: &mut Graph, start, end| {
+            let (start, end) = (g.int(start), g.int(end));
+            let node = g.add(Kind::Slice, &[hello, start, end]);
+            g.eval(node).unwrap().to_string()
+        };
+        assert_eq!(slice(&mut g, 0, 6), "Привет");
+        assert_eq!(slice(&mut g, 3, 100), "вет, ");
+        assert_eq!(slice(&mut g, -5, 2), "Пр");
+        assert_eq!(slice(&mut g, 4, 1), "");
+        assert_eq!(slice(&mut g, i64::MIN, i64::MAX), "Привет, ");
+        let (nana, empty) = (g.text("nana"), g.text(""));
+        assert_eq!(g.two(Kind::Contains, banana, nana), "true");
+        assert_eq!(g.two(Kind::Contains, nana, banana), "false");
+        assert_eq!(g.two(Kind::Contains, apple, empty), "true");
         assert_eq!(g.two(Kind::Less, apple, banana), "true");
         assert_eq!(g.two(Kind::Equal, apple, apple), "true");
     }
