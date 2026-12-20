@@ -316,11 +316,19 @@ class Fn {
   }
 }
 
+class Tuple {
+  items: Value[];
+  constructor(items: Value[]) {
+    this.items = items;
+  }
+}
+
 // The text form of a value, the same as in the interpreter.
 function text(value: Value): string {
   if (value instanceof Fn) return "fn " + value.site.hash;
   if (value instanceof Opt) return value.tag === "None" ? "None" : `${value.tag}(${text(value.value)})`;
   if (Array.isArray(value)) return "[" + value.map(text).join(", ") + "]";
+  if (value instanceof Tuple) return "(" + value.items.map(text).join(", ") + ")";
   return String(value);
 }
 
@@ -333,6 +341,7 @@ function equal(a: Value, b: Value): boolean {
   if (a instanceof Moment) return a.millis === b.millis && a.offset === b.offset;
   if (a instanceof Span) return a.millis === b.millis;
   if (Array.isArray(a)) return a.length === b.length && a.every((item, at) => equal(item, b[at]));
+  if (a instanceof Tuple) return equal(a.items, b.items);
   return a === b;
 }
 
@@ -428,6 +437,8 @@ class Site {
     if (kind === "Money") return new Money(inputs[0], this.data);
     if (kind === "Not") return !inputs[0];
     if (kind === "List") return inputs;
+    if (kind === "Tuple") return new Tuple(inputs);
+    if (kind === "Field") return inputs[0].items[this.data];
     if (kind === "Size") return BigInt(inputs[0].length);
     if (kind === "Get") {
       const [items, at] = inputs;

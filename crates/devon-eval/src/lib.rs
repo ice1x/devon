@@ -26,6 +26,7 @@ pub enum Value {
     Option(Option<Rc<Value>>),
     Result(Result<Rc<Value>, Rc<Value>>),
     List(Rc<[Value]>),
+    Tuple(Rc<[Value]>),
 }
 
 impl Value {
@@ -40,7 +41,9 @@ impl Value {
             Self::Date(_) => Type::Date,
             Self::DateTime(_) => Type::DateTime,
             Self::Duration(_) => Type::Duration,
-            Self::Fn(_) | Self::Option(_) | Self::Result(_) | Self::List(_) => return None,
+            Self::Fn(_) | Self::Option(_) | Self::Result(_) | Self::List(_) | Self::Tuple(_) => {
+                return None;
+            }
         })
     }
 
@@ -58,7 +61,7 @@ impl Value {
             Type::Money => text.split_once(' ').and_then(|(amount, currency)| {
                 Some(Self::Money(amount.parse().ok()?, currency.parse().ok()?))
             }),
-            Type::Fn(_) | Type::Option(_) | Type::Result(..) | Type::List(_) => {
+            Type::Fn(_) | Type::Option(_) | Type::Result(..) | Type::List(_) | Type::Tuple(_) => {
                 return Err(format!("a value of type {ty} cannot be an argument here"));
             }
         };
@@ -151,15 +154,18 @@ impl fmt::Display for Value {
             Self::Option(None) => f.write_str("None"),
             Self::Result(Ok(value)) => write!(f, "Ok({value})"),
             Self::Result(Err(error)) => write!(f, "Err({error})"),
-            Self::List(items) => {
-                f.write_str("[")?;
-                for (i, item) in items.iter().enumerate() {
-                    write!(f, "{}{item}", if i == 0 { "" } else { ", " })?;
-                }
-                f.write_str("]")
-            }
+            Self::List(items) => write_items(f, "[", items, "]"),
+            Self::Tuple(items) => write_items(f, "(", items, ")"),
         }
     }
+}
+
+fn write_items(f: &mut fmt::Formatter, open: &str, items: &[Value], close: &str) -> fmt::Result {
+    f.write_str(open)?;
+    for (i, item) in items.iter().enumerate() {
+        write!(f, "{}{item}", if i == 0 { "" } else { ", " })?;
+    }
+    f.write_str(close)
 }
 
 /// Why a run failed.
@@ -370,6 +376,7 @@ impl<'a> Interpreter<'a> {
             | Kind::Append
             | Kind::Split
             | Kind::Join
+            | Kind::Field(_)
             | Kind::Show
             | Kind::Parse(_)
             | Kind::Mul
@@ -390,8 +397,8 @@ impl<'a> Interpreter<'a> {
                 }
                 strict(&node.kind, &args[..node.inputs.len()]).map_err(fail)
             }
-            // A list can have any number of inputs.
-            Kind::List(_) => {
+            // A list or a tuple can have any number of inputs.
+            Kind::List(_) | Kind::Tuple => {
                 let items = node.inputs.iter().map(|input| self.run(*input, env));
                 strict(&node.kind, &items.collect::<Result<Vec<_>, _>>()?).map_err(fail)
             }
@@ -567,6 +574,10 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
         }
         (Kind::Contains, [Text(a), Text(b)]) => Some(Bool(a.contains(&**b))),
         (Kind::List(_), items) => Some(List(items.into())),
+        (Kind::Tuple, items) => Some(Tuple(items.into())),
+        (Kind::Field(at), [Tuple(items)]) => {
+            return items.get(*at as usize).cloned().ok_or(Fault::Unchecked);
+        }
         (Kind::Size, [List(a)]) => Some(Int(a.len() as i64)),
         (Kind::Get, [List(a), Int(at)]) => {
             let item = usize::try_from(*at).ok().and_then(|at| a.get(at));
@@ -1201,6 +1212,20 @@ mod tests {
                 g.eval(text).unwrap().to_string()
             );
         }
+    }
+
+    #[test]
+    fn a_tuple_is_read_by_place() {
+        let mut g = Graph::default();
+        let (one, word) = (g.int(1), g.text("a"));
+        let pair = g.add(Kind::Tuple, &[one, word]);
+        let nested = g.add(Kind::Tuple, &[pair, pair]);
+        let show = |g: &Graph, hash| g.eval(hash).unwrap().to_string();
+        assert_eq!(show(&g, nested), "((1, a), (1, a))");
+        let second = g.add(Kind::Field(1), &[pair]);
+        assert_eq!(show(&g, second), "a");
+        let empty = g.add(Kind::Tuple, &[]);
+        assert_eq!(show(&g, empty), "()");
     }
 
     #[test]

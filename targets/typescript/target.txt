@@ -51,6 +51,8 @@ new Day({days}n)
 new Moment({millis}n, {offset}n)
 == data Duration
 new Span({millis}n)
+== data Field
+{index}
 == data Parse
 "{type}"
 == data Money
@@ -115,6 +117,8 @@ T[{i}].framed(e, {depth}, () => {body})
 ["Result", {0}, {1}]
 == type List
 ["List", {0}]
+== type Tuple
+["Tuple", {items}]
 == plain
 Int Bool Text Option Result
 == program

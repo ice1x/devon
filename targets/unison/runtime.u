@@ -27,6 +27,7 @@ type V
   | R Nat Text
   | P Nat Nat
   | L [V]
+  | Tu [V]
 
 type Frame = Frame [V] (Optional Frame)
 
@@ -331,6 +332,7 @@ show = cases
   Op tag v -> tag Text.++ "(" Text.++ show v Text.++ ")"
   F shown _ _ -> shown
   L vs -> "[" Text.++ showItems vs Text.++ "]"
+  Tu vs -> "(" Text.++ showItems vs Text.++ ")"
   _ -> "?"
 
 showItems : [V] -> Text
@@ -346,6 +348,7 @@ vEqual a b =
     (F x _ _, F y _ _) -> x == y
     (Op x v, Op y w) -> (x == y) && vEqual v w
     (L xs, L ys) -> listEqual xs ys
+    (Tu xs, Tu ys) -> listEqual xs ys
     _ -> a == b
 
 listEqual : [V] -> [V] -> Boolean
@@ -481,6 +484,14 @@ strict kind hash data inputs =
         _ -> failed "bad decRound node"
     ("Not", [B b]) -> B (not b)
     ("List", vs) -> L vs
+    ("Tuple", vs) -> Tu vs
+    ("Field", [Tu vs]) ->
+      match data with
+        I at ->
+          match List.at (Int.toRepresentation at) vs with
+            Some v -> v
+            None -> failed "no such field"
+        _ -> failed "bad field node"
     ("Size", [L vs]) -> I (Nat.toInt (List.size vs))
     ("Get", [L vs, I at]) ->
       if at < +0 then No
