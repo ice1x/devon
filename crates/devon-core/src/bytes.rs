@@ -99,7 +99,9 @@ impl Node {
             Kind::Round { places, mode } | Kind::Div { places, mode } => {
                 out.extend([*places, *mode as u8])
             }
-            Kind::None(ty) | Kind::Ok(ty) | Kind::Err(ty) => write_type(&mut out, ty),
+            Kind::None(ty) | Kind::Ok(ty) | Kind::Err(ty) | Kind::Parse(ty) => {
+                write_type(&mut out, ty)
+            }
             _ => {}
         }
         out
@@ -195,6 +197,8 @@ impl Node {
             37 => Kind::Length,
             38 => Kind::Slice,
             39 => Kind::Contains,
+            40 => Kind::Show,
+            41 => Kind::Parse(read_type(b)?),
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -247,6 +251,8 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Length => 37,
         Kind::Slice => 38,
         Kind::Contains => 39,
+        Kind::Show => 40,
+        Kind::Parse(_) => 41,
     }
 }
 
@@ -380,6 +386,7 @@ mod tests {
                 Kind::Length,
                 Kind::Slice,
                 Kind::Contains,
+                Kind::Show,
                 Kind::If,
                 Kind::Loop,
                 Kind::Call,
@@ -406,6 +413,7 @@ mod tests {
                 mode: Rounding::ALL[mode].0
             }),
             ty().prop_map(Kind::None),
+            ty().prop_map(Kind::Parse),
             ty().prop_map(Kind::Ok),
             ty().prop_map(Kind::Err),
             (
@@ -550,7 +558,7 @@ mod tests {
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(19, &[11]), Err(DecodeError::Type(11)));
         assert_eq!(node(27, &[2, 3]), Err(DecodeError::Data));
-        assert_eq!(node(40, &[]), Err(DecodeError::Kind(40)));
+        assert_eq!(node(42, &[]), Err(DecodeError::Kind(42)));
         let route = Route {
             method: "GET".into(),
             path: "/a".into(),

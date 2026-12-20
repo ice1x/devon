@@ -542,8 +542,15 @@ func mul(a, b Value) (Value, bool) {
 
 // A value of a type from its text form.
 func read(ty Value, value string) Value {
-	var got Value
-	ok := false
+	got, ok := parse(ty, value)
+	if !ok {
+		panic(fault(fmt.Sprintf("argument \"%s\" is not a value of type %v", value, ty)))
+	}
+	return got
+}
+
+// A value of a type from its text form, and whether the text is one.
+func parse(ty Value, value string) (got Value, ok bool) {
 	switch ty {
 	case "Text":
 		got, ok = value, true
@@ -569,10 +576,7 @@ func read(ty Value, value string) Value {
 	case "Duration":
 		got, ok = parseDuration(value)
 	}
-	if !ok {
-		panic(fault(fmt.Sprintf("argument \"%s\" is not a value of type %v", value, ty)))
-	}
-	return got
+	return got, ok
 }
 
 // A node inside the code.
@@ -599,6 +603,13 @@ func (s *Site) strict(inputs []Value) Value {
 		return Money{inputs[0].(Dec), s.data.(string)}
 	case "Not":
 		return !inputs[0].(bool)
+	case "Show":
+		return text(inputs[0])
+	case "Parse":
+		if got, ok := parse(s.data, inputs[0].(string)); ok {
+			return Opt{"Some", got}
+		}
+		return Opt{"None", nil}
 	case "Length":
 		return int64(len([]rune(inputs[0].(string))))
 	case "Contains":

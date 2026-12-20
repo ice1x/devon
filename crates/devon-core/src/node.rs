@@ -70,6 +70,11 @@ pub enum Kind {
     Slice,
     /// Is the second text inside the first?
     Contains,
+    /// The text form of a value, as in the table of types.
+    Show,
+    /// Read a value of this type from its text form: `None` if the
+    /// text is not one.
+    Parse(Type),
     /// Are two values of one type the same?
     Equal,
     /// An `Option` with a value.
@@ -155,6 +160,8 @@ impl Kind {
             Self::Length => "Length",
             Self::Slice => "Slice",
             Self::Contains => "Contains",
+            Self::Show => "Show",
+            Self::Parse(_) => "Parse",
             Self::Mul => "Mul",
             Self::Less => "Less",
             Self::If => "If",

@@ -51,6 +51,8 @@ new Day({days}n)
 new Moment({millis}n, {offset}n)
 == data Duration
 new Span({millis}n)
+== data Parse
+"{type}"
 == data Money
 "{currency}"
 == data Round
