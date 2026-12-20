@@ -447,6 +447,11 @@ Do not start before the PoC is done.
 - [x] 00054 - Date parts: `DateOf` (the day of a moment, in its own offset); `Year`, `Month`, `Day`, `Weekday` of a `Date` as `Int`; `AddMonths` keeps the day or takes the last day of the month; in every target and in the kit
 - [x] 00055 - Text functions: `Length`, `Slice`, `Contains`, counted in Unicode code points, not bytes; in every target and in the kit
 - [x] 00056 - Text forms: `Show` gives the text form of a value; `Parse` reads it back as `Option<T>`; in every target and in the kit
+- [ ] 00057 - Lists: type `List<T>`, text form `[1, 2]`; `List` makes one from its inputs, `Size`, `Get` (gives `Option<T>`), `Append`; in every target and in the kit
+- [ ] 00058 - Fold: run `Fn(R, T) -> R` over a list, like `Loop`; in every target and in the kit
+- [ ] 00059 - Text and lists: `Split` text by a separator, `Join` a list of text; in every target and in the kit
+- [ ] 00060 - Tuples: type `(T1, ..., Tn)` with fields by place, not by name; `Tuple` makes one, `Field` reads one; field names are labels outside the hash; in every target and in the kit
+- [ ] 00061 - Conversions: `Int` to `Decimal`, `Decimal` to `Int` (only whole numbers, else an error), `Amount` and `Currency` of `Money`; in every target and in the kit
 
 Rules for this stage:
 
