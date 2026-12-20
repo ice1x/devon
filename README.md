@@ -98,8 +98,8 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `Match` | `Option<T>`, `Fn(T) -> R`, `R` | `R` |
 | `Match` | `Result<T, E>`, `Fn(T) -> R`, `Fn(E) -> R` | `R` |
 
-- `Add` works on two `Int`, `Decimal`, `Money`, `Duration` or `Text` (it joins text), and on `DateTime` + `Duration`.
-- `Sub` works on two `Int`, `Decimal`, `Money` or `Duration`, and on `DateTime` - `Duration`.
+- `Add` works on two `Int`, `Decimal`, `Money`, `Duration` or `Text` (it joins text), on `DateTime` + `Duration` and on `Date` + days (`Int`).
+- `Sub` works on two `Int`, `Decimal`, `Money` or `Duration`, on `DateTime` - `Duration` and on `Date` - days. `Date` - `Date` gives the days between them (`Int`); `DateTime` - `DateTime` gives the `Duration` between them, whatever their offsets.
 - `Mul` works on two `Int` or `Decimal`, and on `Money` * `Decimal`.
 - `Div` works on two `Int` or `Decimal`, and on `Money` / `Decimal`. The result keeps `places` fraction digits and is rounded with `mode`, as in `Round`; for `Int`, `places` is 0. Both sides are first made whole numbers of 128 bits; if one does not fit, it is an error. Division by zero is an error.
 - `Less` works on two `Int`, `Decimal`, `Money`, `Date`, `DateTime`, `Duration` or `Text`. Text is compared by its UTF-8 bytes, moments by time.
@@ -109,7 +109,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - `Round` keeps `places` fraction digits. Modes: `half_even` (usual for money), `half_up`, `down`.
 - A moment always has an offset. Named time zones are not supported: their rules change, so two machines could give two answers.
 - `Match` runs only the branch of the case that happened.
-- Not here yet: date arithmetic (tasks 00053, 00054), text functions (00055, 00056).
+- Not here yet: date parts (task 00054), text functions (00055, 00056).
 
 ### External nodes
 
@@ -433,7 +433,7 @@ Do not start before the PoC is done.
 - [x] 00050 - Sub: subtraction of `Int`, `Decimal`, `Money`, `Duration`, and `DateTime` - `Duration`; in every target and in the kit
 - [x] 00051 - Div: division of `Int` and `Decimal`; division by zero is an error; in every target and in the kit
 - [x] 00052 - Not, And, Or: logic on `Bool`; in every target and in the kit
-- [ ] 00053 - Date arithmetic: `Date` + or - days (`Int`); `Date` - `Date` gives days; `DateTime` - `DateTime` gives a `Duration`; in every target and in the kit
+- [x] 00053 - Date arithmetic: `Date` + or - days (`Int`); `Date` - `Date` gives days; `DateTime` - `DateTime` gives a `Duration`; in every target and in the kit
 - [ ] 00054 - Date parts: `DateOf` (the day of a moment, in its own offset); `Year`, `Month`, `Day`, `Weekday` of a `Date` as `Int`; `AddMonths` keeps the day or takes the last day of the month; in every target and in the kit
 - [ ] 00055 - Text functions: `Length`, `Slice`, `Contains`, counted in Unicode code points, not bytes; in every target and in the kit
 - [ ] 00056 - Text forms: `Show` gives the text form of a value; `Parse` reads it back as `Option<T>`; in every target and in the kit
