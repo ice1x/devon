@@ -272,6 +272,51 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         cases.push((later, vec![at.into(), by.into()]));
         cases.push((earlier, vec![at.into(), by.into()]));
     }
+    // Parts of dates, the day of a moment, and dates moved by months.
+    let day = kit.param(0, 0, Type::Date);
+    for kind in [Kind::Year, Kind::Month, Kind::Day, Kind::Weekday] {
+        let part = kit.add(kind, &[day]);
+        let part = kit.function(vec![Type::Date], Type::Int, part);
+        for at in [
+            "2026-12-18",
+            "1970-01-01",
+            "0001-01-01",
+            "9999-12-31",
+            "2024-02-29",
+            "1969-12-31",
+        ] {
+            cases.push((part, vec![at.into()]));
+        }
+    }
+    let moment = kit.param(0, 0, Type::DateTime);
+    let date_of = kit.add(Kind::DateOf, &[moment]);
+    let date_of = kit.function(vec![Type::DateTime], Type::Date, date_of);
+    for at in [
+        "2026-12-18T23:30:00-05:00",
+        "2026-12-19T04:30:00Z",
+        "0001-01-01T00:00:00+00:01",
+        "9999-12-31T23:59:59.999-23:59",
+        "1969-12-31T23:59:59.999Z",
+    ] {
+        cases.push((date_of, vec![at.into()]));
+    }
+    let months = kit.param(0, 1, Type::Int);
+    let moved = kit.add(Kind::AddMonths, &[day, months]);
+    let moved = kit.function(vec![Type::Date, Type::Int], Type::Date, moved);
+    for (at, by) in [
+        ("2026-01-31", "1"),
+        ("2024-01-31", "1"),
+        ("2026-03-31", "-1"),
+        ("2026-12-18", "-24"),
+        ("2026-12-18", "1"),
+        ("9999-12-31", "1"),
+        ("0001-01-01", "-1"),
+        ("0001-01-31", "119987"),
+        ("2026-12-18", "9223372036854775807"),
+        ("2026-12-18", "-9223372036854775808"),
+    ] {
+        cases.push((moved, vec![at.into(), by.into()]));
+    }
     let (a, b) = (
         kit.param(0, 0, Type::DateTime),
         kit.param(0, 1, Type::DateTime),
@@ -447,7 +492,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("12 of 1688 cases differ:\nFn "),
+            error.starts_with("12 of 1727 cases differ:\nFn "),
             "{error}"
         );
     }
