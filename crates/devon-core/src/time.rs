@@ -60,6 +60,12 @@ impl Date {
     pub fn days(self) -> i32 {
         self.0
     }
+
+    /// The day later by a number of days (earlier if it is negative).
+    pub fn plus(self, days: i64) -> Option<Self> {
+        let days = i64::from(self.0).checked_add(days)?;
+        Self::new(i32::try_from(days).ok()?)
+    }
 }
 
 /// Written as `2026-12-18`.
@@ -318,6 +324,18 @@ mod tests {
         assert_eq!(later.plus(length("-3600s")), Some(start));
         assert_eq!(at("9999-12-31T23:59:59Z").plus(length("1s")), None);
         assert_eq!(start.plus(Duration(i64::MAX)), None);
+    }
+
+    #[test]
+    fn days_move_a_date() {
+        let day = |text: &str| text.parse::<Date>().unwrap();
+        assert_eq!(day("2024-02-28").plus(1), Some(day("2024-02-29")));
+        assert_eq!(day("2026-12-31").plus(1), Some(day("2027-01-01")));
+        assert_eq!(day("2027-01-01").plus(-365), Some(day("2026-01-01")));
+        assert_eq!(day("9999-12-31").plus(1), None);
+        assert_eq!(day("0001-01-01").plus(-1), None);
+        assert_eq!(day("2026-12-18").plus(i64::MAX), None);
+        assert_eq!(day("2026-12-18").plus(i64::MIN), None);
     }
 
     proptest! {

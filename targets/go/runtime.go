@@ -478,7 +478,17 @@ func add(a, b Value, sub bool) (Value, bool) {
 	case Money:
 		amount, ok := x.amount.add(b.(Money).amount, sub)
 		return Money{amount, x.currency}, ok
+	case Date:
+		if y, ok := b.(Date); ok {
+			return x.days - y.days, true
+		}
+		days, ok := plus(x.days, b.(int64), sub)
+		date, fine := newDate(days)
+		return date, ok && fine
 	case DateTime:
+		if y, ok := b.(DateTime); ok {
+			return Duration{x.millis - y.millis}, true
+		}
 		return x.plus(b.(Duration), sub)
 	case Duration:
 		millis, ok := plus(x.millis, b.(Duration).millis, sub)

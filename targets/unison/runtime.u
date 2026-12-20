@@ -342,6 +342,12 @@ vAdd op a b =
         Some sum -> moment sum o
         None -> None
     (Du x, Du y) -> Optional.map Du (checked (op (big x) (big y)))
+    (Dy x, Dy y) -> Some (I (x Int.- y))
+    (Tm x _, Tm y _) -> Some (Du (x Int.- y))
+    (Dy x, I n) ->
+      match checked (op (big x) (big n)) with
+        Some day -> if goodDay day then Some (Dy day) else None
+        None -> None
     _ -> None
 
 vDiv : Nat -> Text -> V -> V -> Optional V

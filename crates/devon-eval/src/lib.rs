@@ -491,6 +491,12 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
             rest.map(|rest| Duration(devon_core::Duration(rest)))
         }
         (Kind::Sub, [DateTime(a), Duration(b)]) => a.minus(*b).map(DateTime),
+        (Kind::Sub, [DateTime(a), DateTime(b)]) => {
+            Some(Duration(devon_core::Duration(a.millis() - b.millis())))
+        }
+        (Kind::Add, [Date(a), Int(b)]) => a.plus(*b).map(Date),
+        (Kind::Sub, [Date(a), Int(b)]) => b.checked_neg().and_then(|b| a.plus(b)).map(Date),
+        (Kind::Sub, [Date(a), Date(b)]) => Some(Int(i64::from(a.days() - b.days()))),
         (Kind::Div { .. }, [_, Int(0)]) => return Err(Fault::Zero),
         (Kind::Div { .. }, [_, Decimal(zero)]) if zero.units() == 0 => return Err(Fault::Zero),
         (Kind::Div { mode, .. }, [Int(a), Int(b)]) => {
@@ -1095,6 +1101,17 @@ mod tests {
         let (a, b) = (day(&mut g, "2026-12-18"), day(&mut g, "2027-01-01"));
         assert_eq!(g.two(Kind::Less, a, b), "true");
         assert_eq!(g.eval(a).unwrap().to_string(), "2026-12-18");
+        let (week, big) = (g.int(14), g.int(i64::MIN));
+        assert_eq!(g.two(Kind::Add, a, week), "2027-01-01");
+        assert_eq!(g.two(Kind::Sub, b, week), "2026-12-18");
+        assert_eq!(g.two(Kind::Sub, b, a), "14");
+        assert_eq!(g.two(Kind::Sub, a, b), "-14");
+        let overflow = "the result does not fit in its type";
+        assert!(g.two(Kind::Add, a, big).ends_with(overflow));
+        assert!(g.two(Kind::Sub, a, big).ends_with(overflow));
+        // The time between two moments does not depend on their offsets.
+        assert_eq!(g.two(Kind::Sub, start, other), "0s");
+        assert_eq!(g.two(Kind::Sub, later, start), "0.001s");
 
         let (hello, world) = (g.text("Привет, "), g.text("мир"));
         assert_eq!(g.two(Kind::Add, hello, world), "Привет, мир");
