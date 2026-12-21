@@ -502,7 +502,7 @@ impl Target {
     pub fn kit(&self, get: Lookup, cases: &[(Hash, Vec<String>)], bound: Bound) -> Result<String> {
         let programs: Vec<_> = cases.iter().map(|(program, _)| *program).collect();
         self.file(get, &programs, bound, |roots| {
-            let mut lines = String::new();
+            let mut lines = vec![];
             for ((_, args), (root, params)) in cases.iter().zip(roots) {
                 let args = self.list(
                     args.iter()
@@ -510,9 +510,25 @@ impl Target {
                         .collect::<Result<Vec<_>>>()?,
                 )?;
                 let values = [("root", &**root), ("params", params), ("args", &args)];
-                lines += &(fill(self.need("case")?, &values) + "\n");
+                lines.push(fill(self.need("case")?, &values) + "\n");
             }
-            Ok(fill(self.need("kit")?, &[("cases", &lines)]))
+            // A target with a `chunk` template gets the cases in parts of
+            // 100, each part its own definition, as one huge one can be
+            // too big to build (Unison).
+            let Some(chunk) = self.get("chunk") else {
+                return Ok(fill(self.need("kit")?, &[("cases", &lines.concat())]));
+            };
+            let mut chunks = String::new();
+            for (at, part) in lines.chunks(100).enumerate() {
+                let (i, before) = ((at + 1).to_string(), at.to_string());
+                let values = [("i", &*i), ("before", &before), ("cases", &part.concat())];
+                chunks += &(fill(chunk, &values) + "\n");
+            }
+            let last = lines.len().div_ceil(100).to_string();
+            Ok(fill(
+                self.need("kit")?,
+                &[("cases", &chunks), ("last", &last)],
+            ))
         })
     }
 

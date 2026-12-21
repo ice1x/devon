@@ -154,8 +154,15 @@ Int Bool Text Option Result
 main : '{IO, Exception} ()
 main = do runMain {params} {root}
 == kit
+cases0 : [Case]
+cases0 = []
+
+{cases}
 main : '{IO, Exception} ()
-main = do kit ([]
+main = do kit cases{last}
+== chunk
+cases{i} : [Case]
+cases{i} = cases{before} List.++ ([]
 {cases}  )
 == app
 main : '{IO, Exception} ()

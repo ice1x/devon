@@ -289,6 +289,7 @@ Unison is the fifth target.
 
 - It needs `ucm` and only its builtins (`builtins.mergeio`), no library to download. Each program is built in a new codebase with a transcript, compiled, and run with `ucm run.compiled`.
 - Values are one Unison type `V`; decimal units are the builtin `Integer`. A fault is a user ability `Fail`, so the kit goes on after an error.
+- The kit cases are in parts of 100, each its own definition (template `chunk`). As one definition, ucm built an 880 MB program that needed 12 GB to run.
 - Unison code is pure, so results are not kept: a node read twice is computed twice.
 - A Unison web app is a small HTTP/1.1 server on the socket builtins of ucm, with the same routes and errors as the others. Build `app.u` as `devon run` does (a transcript, `compile main`), then `ucm run.compiled app.u.uc -- 8080`.
 - A Unison binding names a builtin (`Int.negate`) or a function in a file (`/path/parse.u:parseInt`); the file is loaded before the program. Unison has types, so the result is not checked on every call: ucm checks the binding when it builds. `Option` is `Optional`, `Result<T, E>` is `Either E T`.
