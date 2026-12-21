@@ -14,6 +14,11 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
+      # The Java target runs Java files from source.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
       # The Unison target needs ucm. The sum is the one Homebrew checks.
       - name: Install ucm
         run: |

@@ -1,0 +1,149 @@
+Java target of Devon. A line "== key" starts a template; it goes to the
+next such line. Devon fills in each {word} it knows. A run command of
+more than one line has one word on each line. The file is run by `java`
+from source (Java 16 or newer).
+
+Java has limits on the size of a method and of a class. So each node is
+one method, each site is a small class of its own, and each case of the
+test kit is a class of its own.
+
+A binding names a public static method as `Class:name`, like
+`java.lang.Math:abs`; a class of `java.lang` may be short: `Math:abs`.
+Values are changed and checked on every call. An exception is an Err for
+`Result<T, Text>`, else an error.
+
+== runtime
+runtime.java
+== extension
+java
+== run
+java
+-XX:TieredStopAtLevel=1
+-XX:+UseSerialGC
+{file}
+== file
+{runtime}
+
+{sites}
+{functions}
+{main}
+}
+== site
+  static final class S{i} { static final Site T = new Site("{kind}", "{hash}", {data}); }
+== function
+  // {kind} {full}
+  static Object {name}(Frame e) {
+    return {body};
+  }
+
+== name
+n{i}
+== call
+{name}(e)
+== list
+new Object[] {{items}}
+== text
+h("{hex}")
+== true
+true
+== false
+false
+== data
+null
+== data Int
+{n}L
+== data Text
+{text}
+== data Decimal
+dec("{units}", {scale})
+== data Date
+new Date({days}L)
+== data DateTime
+new DateTime({millis}L, {offset})
+== data Duration
+new Duration({millis}L)
+== data Field
+{index}
+== data Parse
+"{type}"
+== data Money
+"{currency}"
+== data Round
+new Round({places}, "{mode}")
+== data Div
+new Round({places}, "{mode}")
+== data Param
+new At({depth}, {index})
+== code strict
+S{i}.T.strict({inputs})
+== code If
+(S{i}.T.truth({0}(e)) ? {1}(e) : {2}(e))
+== code And
+(S{i}.T.truth({0}(e)) ? {1}(e) : Boolean.FALSE)
+== code Or
+(S{i}.T.truth({0}(e)) ? Boolean.TRUE : {1}(e))
+== code Match
+S{i}.T.pick({0}(e), () -> {1}(e), () -> {2}(e))
+== code Fn
+S{i}.T.function(Main::{0}, e)
+== code Param
+S{i}.T.param(e)
+== code Call
+S{i}.T.call({0}(e), {inputs1})
+== code Loop
+S{i}.T.repeat({0}(e), {1}(e), {2}(e))
+== code Fold
+S{i}.T.fold({0}(e), {1}(e), {2}(e))
+== code bound
+S{i}.T.bound({function}, {result})
+== code unbound
+S{i}.T.unbound()
+== keep run
+S{i}.T.once(() -> {body})
+== keep frame
+S{i}.T.framed(e, {depth}, () -> {body})
+== type Int
+ty("Int")
+== type Bool
+ty("Bool")
+== type Text
+ty("Text")
+== type Decimal
+ty("Decimal")
+== type Money
+ty("Money")
+== type Date
+ty("Date")
+== type DateTime
+ty("DateTime")
+== type Duration
+ty("Duration")
+== type Option
+ty("Option", {0})
+== type Result
+ty("Result", {0}, {1})
+== type List
+ty("List", {0})
+== type Tuple
+ty("Tuple", new String[] {{items}})
+== plain
+Int Bool Text Option Result
+== program
+  public static void main(String[] args) {
+    start({params}, Main::{root}, args);
+  }
+== kit
+  public static void main(String[] args) {
+    check(new Case[] {
+{cases}    });
+  }
+== case
+      new Case() { void define() { set({params}, Main::{root}, {args}); } },
+== app
+  public static void main(String[] args) throws Exception {
+    ROUTES = new Route[] {
+{routes}    };
+    serve(args[0]);
+  }
+== route
+      new Route({method}, {path}, {keys}, {body}, Main::{root}, {params}),
