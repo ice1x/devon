@@ -711,6 +711,12 @@ mod tests {
     }
 
     #[test]
+    fn the_haskell_target_passes_the_kit() {
+        let target = Target::load(&folder("none"), "haskell").unwrap();
+        assert!(check(Some(&target), &folder("haskell")).unwrap() > 1000);
+    }
+
+    #[test]
     fn the_java_target_passes_the_kit() {
         let target = Target::load(&folder("none"), "java").unwrap();
         assert!(check(Some(&target), &folder("java")).unwrap() > 1000);

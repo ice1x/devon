@@ -493,6 +493,16 @@ fn the_web_server_answers_through_a_route() {
     );
     let run = ["run", "--server=false", "--quiet"];
     answers(Command::new("scala").args(run).arg(app).args(["--", "0"]));
+    // And as a Haskell web app, built as Devon builds Haskell code.
+    let app = std::path::Path::new(&store).with_file_name("app.hs");
+    devon(
+        &store,
+        &["export", app.to_str().unwrap(), "--target", "haskell"],
+    );
+    let target = include_str!("../../../targets/haskell/target.txt");
+    let run = target.split("\n== run\n").nth(1).unwrap();
+    let script = run.lines().nth(2).unwrap();
+    answers(Command::new("sh").args(["-c", script]).arg(app).arg("0"));
 }
 
 /// Run a program in the interpreter and as code in each of these
@@ -867,18 +877,18 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     demo(&store);
     let folder = std::path::Path::new(&store).with_file_name("targets");
     assert!(
-        devon(&store, &["targets"])
-            .starts_with("rust, cpp, csharp, go, java, python, scala, typescript, unison\n")
+        devon(&store, &["targets"]).starts_with(
+            "rust, cpp, csharp, go, haskell, java, python, scala, typescript, unison\n"
+        )
     );
     let said = devon(&store, &["new-target", "loud"]);
     assert_eq!(
         said.trim(),
         format!("python -> {}", folder.join("loud").display())
     );
-    assert!(
-        devon(&store, &["targets"])
-            .starts_with("rust, cpp, csharp, go, java, loud, python, scala, typescript, unison\n")
-    );
+    assert!(devon(&store, &["targets"]).starts_with(
+        "rust, cpp, csharp, go, haskell, java, loud, python, scala, typescript, unison\n"
+    ));
     let text = fail(&store, &["new-target", "loud"]);
     assert!(text.ends_with("loud is there already"), "{text}");
 
@@ -903,7 +913,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
-        "error: no target \"cobol\"; there are: rust, cpp, csharp, go, java, loud, python, scala, typescript, unison"
+        "error: no target \"cobol\"; there are: rust, cpp, csharp, go, haskell, java, loud, python, scala, typescript, unison"
     );
 }
 
@@ -1173,4 +1183,44 @@ fn scala_calls_a_bound_function_and_checks_what_it_gives() {
     let text = fail(&store, &["run", "--target", "scala", &wrong, "5"]);
     let end = r#": the bound function gave "5", which is not a value of type Int"#;
     assert!(text.ends_with(end), "{text}");
+}
+
+#[test]
+fn haskell_calls_a_bound_function_and_checks_its_type_when_it_builds() {
+    let store = store("haskell-bindings");
+    let bound = |name: &str, param: &str, result: &str, function: &str| {
+        let signature =
+            format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
+        let signature = node(&store, &signature);
+        let lock = "00".repeat(32);
+        let json = format!(
+            r#"{{"kind": "External", "package": "base", "version": "4", "symbol": "{name}", "lock": "{lock}", "inputs": ["{signature}"]}}"#
+        );
+        let external = node(&store, &json);
+        devon(
+            &store,
+            &["bind", &external, function, "--target", "haskell"],
+        );
+        external
+    };
+    let hs = |args: &[&str]| devon(&store, &[&["run", "--target", "haskell"], args].concat());
+
+    // A Prelude function needs no module.
+    let abs = bound("abs", "Int", r#""Int""#, "abs");
+    assert_eq!(hs(&[&abs, "-5"]), "5\n");
+    let reverse = bound("reverse", "Text", r#""Text""#, "Data.List:reverse");
+    assert_eq!(hs(&[&reverse, "abc"]), "cba\n");
+    // `Either String a` is a Result.
+    let parse = bound(
+        "parse",
+        "Text",
+        r#"{"ok": "Int", "error": "Text"}"#,
+        "Text.Read:readEither",
+    );
+    assert_eq!(hs(&[&parse, "7"]), "Ok(7)\n");
+    assert!(hs(&[&parse, "x"]).starts_with("Err("));
+    // reverse gives a text, not an Int: ghc says so.
+    let wrong = bound("wrong", "Text", r#""Int""#, "Data.List:reverse");
+    let text = fail(&store, &["run", "--target", "haskell", &wrong, "x"]);
+    assert!(text.contains("error"), "{text}");
 }
