@@ -63,7 +63,7 @@ No
 == data Field
 (I {index})
 == data Parse
-(Ty "{type}")
+(Ty {type})
 == data Money
 (T "{currency}")
 == data Round

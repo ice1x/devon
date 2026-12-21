@@ -306,7 +306,7 @@ static class Devon
     static string Text(object value) => value switch
     {
         Fn fn => "fn " + fn.Site.Hash,
-        Opt o => o.Tag == "None" ? "None" : o.Tag + "(" + Text(o.Value!) + ")",
+        Opt o => o.Tag == "None" ? "None" : o.Tag + "(" + Inner(o.Value!) + ")",
         Money m => m.Amount + " " + m.Currency,
         Date d => ShowDate(d.Days),
         DateTime d => ShowDateTime(d),
@@ -318,7 +318,11 @@ static class Devon
         _ => value.ToString()!,
     };
 
-    static string Texts(IEnumerable<object> items) => string.Join(", ", items.Select(Text));
+    static string Texts(IEnumerable<object> items) => string.Join(", ", items.Select(Inner));
+
+    // A value inside another one: text is quoted, so it can be read back.
+    static string Inner(object value) =>
+        value is string s ? "\"" + s.Replace("\\", "\\\\").Replace("\"", "\\\"") + "\"" : Text(value);
 
     static bool Equal(object a, object b) => (a, b) switch
     {
@@ -406,8 +410,101 @@ static class Devon
             case "Date": return ParseDate(value);
             case "DateTime": return ParseDateTime(value);
             case "Duration": return ParseDuration(value);
-            default: return null;
+            default:
+                string name = (string)type;
+                if (name.IndexOfAny(['<', '(']) < 0) return null;
+                return Inside(name, value, 0) is (object got, int at) && at == value.Length ? got : null;
         }
+    }
+
+    static bool Has(string s, int at, string part) =>
+        at <= s.Length && s.AsSpan(at).StartsWith(part, StringComparison.Ordinal);
+
+    // The types inside "List<A>" or "(A, B)": split at commas outside < > and ( ).
+    static List<string> TypeArgs(string type)
+    {
+        int open = type.IndexOfAny(['<', '(']);
+        string inner = type[(open + 1)..^1];
+        var output = new List<string>();
+        int depth = 0, start = 0;
+        for (int i = 0; i <= inner.Length; i++)
+        {
+            char c = i < inner.Length ? inner[i] : ',';
+            if (c == '<' || c == '(') depth++;
+            if (c == '>' || c == ')') depth--;
+            if (c == ',' && depth == 0)
+            {
+                if (i > start) output.Add(inner[start..i]);
+                start = i + 2;
+            }
+        }
+        return output;
+    }
+
+    // `tag(value)`, as in Some(5).
+    static (object, int)? Wrapped(string tag, string type, string s, int at)
+    {
+        if (!Has(s, at, tag + "(")) return null;
+        return Inside(type, s, at + tag.Length + 1) is (object got, int end) && Has(s, end, ")")
+            ? (new Opt(tag, got), end + 1) : null;
+    }
+
+    // Values between `open` and `close`, with ", " between them.
+    static (List<object>, int)? ItemsIn(string s, int at, char open, char close, List<string> types, bool list)
+    {
+        if (at >= s.Length || s[at] != open) return null;
+        var values = new List<object>();
+        for (at++; !(at < s.Length && s[at] == close);)
+        {
+            if (values.Count > 0)
+            {
+                if (!Has(s, at, ", ")) return null;
+                at += 2;
+            }
+            int n = list ? 0 : values.Count;
+            if (n >= types.Count || Inside(types[n], s, at) is not (object got, int end)) return null;
+            values.Add(got);
+            at = end;
+        }
+        return (values, at + 1);
+    }
+
+    // A value inside a compound text form and where it ends. Text is
+    // quoted; other simple values end before ",", ")" or "]".
+    static (object, int)? Inside(string type, string s, int at)
+    {
+        if (type == "Text")
+        {
+            if (at >= s.Length || s[at] != '"') return null;
+            var word = new StringBuilder();
+            for (at++; at < s.Length; at++)
+            {
+                char c = s[at];
+                if (c == '"') return (word.ToString(), at + 1);
+                if (c == '\\')
+                {
+                    if (++at == s.Length || (s[at] != '"' && s[at] != '\\')) return null;
+                    c = s[at];
+                }
+                word.Append(c);
+            }
+            return null;
+        }
+        if (type.IndexOfAny(['<', '(']) < 0)
+        {
+            int found = s.IndexOfAny([',', ')', ']'], at);
+            int end = found < 0 ? s.Length : found;
+            return Parse(type, s[at..end]) is object got ? (got, end) : null;
+        }
+        var types = TypeArgs(type);
+        if (type.StartsWith('('))
+            return ItemsIn(s, at, '(', ')', types, false) is (List<object> items, int end) && items.Count == types.Count
+                ? (new Tuple(items), end) : null;
+        if (type.StartsWith("Option<", StringComparison.Ordinal))
+            return Has(s, at, "None") ? (NONE, at + 4) : Wrapped("Some", types[0], s, at);
+        if (type.StartsWith("Result<", StringComparison.Ordinal))
+            return Wrapped("Ok", types[0], s, at) ?? Wrapped("Err", types[1], s, at);
+        return ItemsIn(s, at, '[', ']', types, true) is (List<object> list, int stop) ? (list, stop) : null;
     }
 
     static object Read(object type, string value) =>

@@ -467,13 +467,15 @@ fn same(inputs: &[Type], allowed: &[Type]) -> Result<Type, Problem> {
     expect(inputs, &[first.clone(), first.clone()]).and(Ok(first))
 }
 
-/// Does the type have a text form of its own?
+/// Does the type have a text form? Every type but a function has one.
 fn shown(ty: &Type) -> bool {
-    use Type::*;
-    matches!(
-        ty,
-        Int | Bool | Text | Decimal | Money | Date | DateTime | Duration
-    )
+    match ty {
+        Type::Fn(_) => false,
+        Type::Option(inner) | Type::List(inner) => shown(inner),
+        Type::Result(ok, error) => shown(ok) && shown(error),
+        Type::Tuple(items) => items.iter().all(shown),
+        _ => true,
+    }
 }
 
 /// The inputs must have exactly these types.
@@ -885,10 +887,13 @@ mod tests {
             assert_eq!(g.check(parse), Ok(Type::option(ty)));
         }
         let some = g.add(Kind::Some, &[g.int(1)]);
-        let got = Type::option(Int);
-        let no_rule = Problem::NoRule { got: got.clone() };
-        assert_eq!(g.problem(g.add(Kind::Show, &[some])), no_rule);
+        assert_eq!(g.check(g.add(Kind::Show, &[some])), Ok(Text));
         let text = literal(&g, &Text);
+        let nested = Type::list(Type::Tuple(vec![Type::option(Int), Text]));
+        let parse = g.add(Kind::Parse(nested.clone()), &[text]);
+        assert_eq!(g.check(parse), Ok(Type::option(nested)));
+        let got = Type::list(Type::function([], Int));
+        let no_rule = Problem::NoRule { got: got.clone() };
         assert_eq!(g.problem(g.add(Kind::Parse(got), &[text])), no_rule);
         let wrong = Problem::Input {
             index: 0,

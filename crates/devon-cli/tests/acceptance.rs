@@ -909,7 +909,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
         "5\n"
     );
     let said = devon(&store, &["kit", "loud"]);
-    assert!(said.starts_with("loud: 2204 cases, all the same"), "{said}");
+    assert!(said.starts_with("loud: 2324 cases, all the same"), "{said}");
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
@@ -1042,7 +1042,7 @@ fn cpp_calls_a_bound_function_and_checks_its_type_when_it_builds() {
     );
     assert_eq!(cpp(&[&parse, "7"]), "Ok(7)\n");
     // The text of the exception comes from the C++ library.
-    assert!(cpp(&[&parse, "x"]).starts_with("Err(stoll"));
+    assert!(cpp(&[&parse, "x"]).starts_with("Err(\"stoll"));
     let number = bound("number", "Text", r#""Int""#, "string:stoll");
     let text = fail(&store, &["run", "--target", "cpp", &number, "x"]);
     assert!(
@@ -1082,7 +1082,10 @@ fn java_calls_a_bound_function_and_checks_what_it_gives() {
         "Integer:parseInt",
     );
     assert_eq!(java(&[&parse, "7"]), "Ok(7)\n");
-    assert_eq!(java(&[&parse, "x"]), "Err(For input string: \"x\")\n");
+    assert_eq!(
+        java(&[&parse, "x"]),
+        r#"Err("For input string: \"x\"")"#.to_owned() + "\n"
+    );
     // null is None.
     let env = bound("env", "Text", r#"{"option": "Text"}"#, "System:getenv");
     assert_eq!(java(&[&env, "DEVON_NO_SUCH_NAME"]), "None\n");
@@ -1126,7 +1129,7 @@ fn csharp_calls_a_bound_function_and_checks_what_it_gives() {
         "Int64:Parse",
     );
     assert_eq!(cs(&[&parse, "7"]), "Ok(7)\n");
-    assert!(cs(&[&parse, "x"]).starts_with("Err(The input string 'x'"));
+    assert!(cs(&[&parse, "x"]).starts_with("Err(\"The input string 'x'"));
     // null is None.
     let env = bound(
         "env",
@@ -1174,7 +1177,10 @@ fn scala_calls_a_bound_function_and_checks_what_it_gives() {
         r#"{"ok": "Int", "error": "Text"}"#,
         "Integer:parseInt",
     );
-    assert_eq!(scala(&[&parse, "x"]), "Err(For input string: \"x\")\n");
+    assert_eq!(
+        scala(&[&parse, "x"]),
+        r#"Err("For input string: \"x\"")"#.to_owned() + "\n"
+    );
     // null is None.
     let env = bound("env", "Text", r#"{"option": "Text"}"#, "System:getenv");
     assert_eq!(scala(&[&env, "DEVON_NO_SUCH_NAME"]), "None\n");

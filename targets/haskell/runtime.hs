@@ -9,7 +9,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Data.Char (chr, digitToInt, isDigit, isHexDigit)
 import Data.Bits (shiftL, testBit)
-import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf)
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, stripPrefix)
 import qualified Data.Text as Tx
 import qualified Data.Text.Encoding as Te
 import Data.Word (Word8)
@@ -275,9 +275,9 @@ text' value = case value of
   Tm millis offset -> showDateTime millis offset
   Du millis -> showDec (normal millis 3) ++ "s"
   O tag Nothing -> tag
-  O tag (Just v) -> tag ++ "(" ++ text' v ++ ")"
-  L items -> "[" ++ intercalate ", " (map text' items) ++ "]"
-  Tu items -> "(" ++ intercalate ", " (map text' items) ++ ")"
+  O tag (Just v) -> tag ++ "(" ++ inner v ++ ")"
+  L vs -> "[" ++ intercalate ", " (map inner vs) ++ "]"
+  Tu vs -> "(" ++ intercalate ", " (map inner vs) ++ ")"
   F site _ _ -> "fn " ++ hash site
   Ty t -> t
   _ -> ""
@@ -343,7 +343,67 @@ parse t value = case t of
   "Date" -> Dy <$> parseDate value
   "DateTime" -> parseDateTime value
   "Duration" -> parseDuration value
+  _ | any (`elem` "<(") t, Just (v, "") <- inside t value -> Just v
   _ -> Nothing
+
+-- A value inside another one: text is quoted, so it can be read back.
+inner :: V -> String
+inner (T t) = "\"" ++ concatMap (\c -> if c `elem` "\"\\" then ['\\', c] else [c]) t ++ "\""
+inner v = text' v
+
+-- The types inside "List<A>" or "(A, B)": split at commas outside < > and ( ).
+typeArgs :: String -> [String]
+typeArgs t = go (0 :: Int) "" (init (drop 1 (dropWhile (`notElem` "<(") t)))
+  where
+    go _ acc [] = [reverse acc | not (null acc)]
+    go 0 acc (',' : ' ' : rest) = reverse acc : go 0 "" rest
+    go d acc (c : rest) = go (d + delta c) (c : acc) rest
+    delta c
+      | c `elem` "<(" = 1
+      | c `elem` ">)" = -1
+      | otherwise = 0
+
+-- A value inside a compound text form and the rest of the text. Text
+-- is quoted; other simple values end before ",", ")" or "]".
+inside :: String -> String -> Maybe (V, String)
+inside "Text" ('"' : s) = quoted "" s
+  where
+    quoted acc ('"' : rest) = Just (T (reverse acc), rest)
+    quoted acc ('\\' : c : rest) | c `elem` "\"\\" = quoted (c : acc) rest
+    quoted _ ('\\' : _) = Nothing
+    quoted acc (c : rest) = quoted (c : acc) rest
+    quoted _ [] = Nothing
+inside "Text" _ = Nothing
+inside t s
+  | all (`notElem` "<(") t = let (word, rest) = break (`elem` ",)]") s in (\v -> (v, rest)) <$> parse t word
+  | "(" `isPrefixOf` t = do
+      (vs, rest) <- items '(' ')' (\n -> if n < length types then Just (types !! n) else Nothing) s
+      if length vs == length types then Just (Tu vs, rest) else Nothing
+  | "Option<" `isPrefixOf` t = maybe (wrapped "Some" (head types) s) (\rest -> Just (none, rest)) (stripPrefix "None" s)
+  | "Result<" `isPrefixOf` t = maybe (wrapped "Err" (types !! 1) s) Just (wrapped "Ok" (head types) s)
+  | otherwise = (\(vs, rest) -> (L vs, rest)) <$> items '[' ']' (const (Just (head types))) s
+  where
+    types = typeArgs t
+
+-- `tag(value)`, as in Some(5).
+wrapped :: String -> String -> String -> Maybe (V, String)
+wrapped tag t s = do
+  rest <- stripPrefix (tag ++ "(") s
+  (v, after) <- inside t rest
+  end <- stripPrefix ")" after
+  Just (O tag (Just v), end)
+
+-- Values between `open` and `close`, with ", " between them.
+items :: Char -> Char -> (Int -> Maybe String) -> String -> Maybe ([V], String)
+items open close typeAt (c : s) | c == open = go [] s
+  where
+    go vs (x : rest) | x == close = Just (reverse vs, rest)
+    go vs rest = do
+      after <- if null vs then Just rest else stripPrefix ", " rest
+      t <- typeAt (length vs)
+      (v, next) <- inside t after
+      go (v : vs) next
+items _ _ _ _ = Nothing
 
 readArg :: String -> String -> IO V
 readArg t value = maybe (throwIO (Fault ("argument \"" ++ value ++ "\" is not a value of type " ++ t))) pure (parse t value)

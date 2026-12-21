@@ -134,12 +134,14 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - `Match` runs only the branch of the case that happened.
 - `DateOf` gives the day of a moment in its own offset. `Weekday` is 1 for Monday to 7 for Sunday. `AddMonths` keeps the day of the month; a day the month does not have becomes its last day (2026-01-31 plus 1 month is 2026-02-28).
 - Text functions count characters (Unicode code points), not bytes. `Slice` gives the characters from `start` up to `end`, without `end`; a place outside the text moves to its nearest end, and `end` before `start` gives empty text.
-- `Get` counts places from 0; a place outside the list gives `None`. A list or a tuple cannot be an argument of a program yet.
+- `Get` counts places from 0; a place outside the list gives `None`.
 - `ToInt` works only on a whole number: a fraction is an error, so nothing is rounded without a `Round`.
 - A tuple has no field names in its hash, like a function has no parameter names. `Field` reads a place from 0; a place outside the tuple is a type error.
 - `Split` cuts a text at each separator, so `Join` with the same separator gives the text back. Empty text gives one empty part. An empty separator cuts the text into characters.
 - `Fold` runs its body on each item, from the first, like `Loop`: the body gets the value so far and the item.
-- `Show` and `Parse` work on `Int`, `Bool` and the types above but `Option`, `Result`, `List` and tuples. They use the text forms of the table, the same as for arguments. `Parse` gives `None` if the text is not a value of the type.
+- `Show` and `Parse` work on every type but a function. They use the text forms of the table, the same as for arguments. `Parse` gives `None` if the text is not a value of the type.
+- Text inside an `Option`, `Result`, `List` or tuple is in quotes, with `\"` and `\\` inside: `["a, b", "say \"hi\""]`. Text alone has no quotes. So every text form can be read back. The form is strict: one space after each comma, no other spaces.
+- Any type but a function can be an argument of a program: `devon run count '(["a", "b"], 7)'`. A web route still takes only simple values.
 
 ### External nodes
 
@@ -509,7 +511,7 @@ Do not start before the PoC is done.
 - [x] 00064 - C# target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [x] 00065 - Scala target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [x] 00066 - Haskell target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
-- [ ] 00067 - Text forms of `Option`, `Result`, `List` and tuples: `Show` and `Parse` work on them; a list or a tuple can be an argument of a program; in every target and in the kit
+- [x] 00067 - Text forms of `Option`, `Result`, `List` and tuples: `Show` and `Parse` work on them; a list or a tuple can be an argument of a program; in every target and in the kit
 - [ ] 00068 - Sort: `Sort` a `List<T>` of a type that `Less` works on, in `Less` order, keeping the order of equal items; in every target and in the kit
 - [ ] 00069 - Maps: type `Map<K, V>` with keys in `Less` order, text form `{a: 1, b: 2}`; `Map` makes an empty one, `Put`, `Lookup` (gives `Option<V>`), `Keys`; in every target and in the kit
 - [ ] 00070 - Text syntax: `devon add <file>` reads functions written as short text and saves them as nodes with names; `devon print <name>` writes a function back as the same text; text -> nodes -> text gives the same text and the same hashes

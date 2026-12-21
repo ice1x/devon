@@ -250,14 +250,20 @@ object Main {
   // The text form of a value, the same as in the interpreter.
   def text(value: Any): String = value match {
     case fn: Fn => "fn " + fn.site.hash
-    case Opt(tag, inner) => if (tag == "None") "None" else s"$tag(${text(inner)})"
+    case Opt(tag, value) => if (tag == "None") "None" else s"$tag(${inner(value)})"
     case Money(amount, currency) => s"$amount $currency"
     case Date(days) => showDate(days)
     case d: DateTime => showDateTime(d)
     case Duration(millis) => s"${Dec.normal(BigInt(millis), 3)}s"
-    case list: Vector[?] => list.map(text).mkString("[", ", ", "]")
-    case Tup(items) => items.map(text).mkString("(", ", ", ")")
+    case list: Vector[?] => list.map(inner).mkString("[", ", ", "]")
+    case Tup(items) => items.map(inner).mkString("(", ", ", ")")
     case other => other.toString
+  }
+
+  // A value inside another one: text is quoted, so it can be read back.
+  def inner(value: Any): String = value match {
+    case word: String => "\"" + word.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
+    case other => text(other)
   }
 
   def equal(a: Any, b: Any): Boolean = (a, b) match {
@@ -334,7 +340,86 @@ object Main {
     case "Date" => parseDate(value)
     case "DateTime" => parseDateTime(value)
     case "Duration" => parseDuration(value)
+    case name: String if name.exists("<(".contains(_)) =>
+      inside(name, value, 0).collect { case (got, at) if at == value.length => got }
     case _ => None
+  }
+
+  type Got = Option[(Any, Int)]
+
+  // The types inside "List<A>" or "(A, B)": split at commas outside < > and ( ).
+  def typeArgs(ty: String): Vector[String] = {
+    val inner = ty.substring(ty.indexWhere("<(".contains(_)) + 1, ty.length - 1)
+    var (depth, start, out) = (0, 0, Vector.empty[String])
+    for (i <- 0 to inner.length) {
+      val c = if (i < inner.length) inner(i) else ','
+      if (c == '<' || c == '(') depth += 1
+      if (c == '>' || c == ')') depth -= 1
+      if (c == ',' && depth == 0) {
+        if (i > start) out :+= inner.substring(start, i)
+        start = i + 2
+      }
+    }
+    out
+  }
+
+  // `tag(value)`, as in Some(5).
+  def wrapped(tag: String, ty: String, s: String, at: Int): Got =
+    if (!s.startsWith(tag + "(", at)) None
+    else inside(ty, s, at + tag.length + 1).collect {
+      case (got, end) if s.startsWith(")", end) => (Opt(tag, got), end + 1)
+    }
+
+  // Values between `open` and `close`, with ", " between them.
+  def itemsIn(s: String, start: Int, open: Char, close: Char, types: Int => Option[String]): Option[(Vector[Any], Int)] = {
+    if (start >= s.length || s(start) != open) return None
+    var (at, values) = (start + 1, Vector.empty[Any])
+    while (!(at < s.length && s(at) == close)) {
+      if (values.nonEmpty) {
+        if (!s.startsWith(", ", at)) return None
+        at += 2
+      }
+      types(values.length).flatMap(inside(_, s, at)) match {
+        case Some((got, end)) => values :+= got; at = end
+        case None => return None
+      }
+    }
+    Some((values, at + 1))
+  }
+
+  // A value inside a compound text form and where it ends. Text is
+  // quoted; other simple values end before ",", ")" or "]".
+  def inside(ty: String, s: String, start: Int): Got = {
+    if (ty == "Text") {
+      if (start >= s.length || s(start) != '"') return None
+      val word = new StringBuilder
+      var at = start + 1
+      while (at < s.length) {
+        var c = s(at)
+        if (c == '"') return Some((word.toString, at + 1))
+        if (c == '\\') {
+          at += 1
+          if (at == s.length || (s(at) != '"' && s(at) != '\\')) return None
+          c = s(at)
+        }
+        word += c
+        at += 1
+      }
+      return None
+    }
+    if (!ty.exists("<(".contains(_))) {
+      val found = s.indexWhere(",)]".contains(_), start)
+      val end = if (found < 0) s.length else found
+      return parse(ty, s.substring(start, end)).map((_, end))
+    }
+    val types = typeArgs(ty)
+    if (ty.startsWith("(")) itemsIn(s, start, '(', ')', types.lift).collect {
+      case (values, end) if values.length == types.length => (Tup(values), end)
+    }
+    else if (ty.startsWith("Option<")) {
+      if (s.startsWith("None", start)) Some((NONE, start + 4)) else wrapped("Some", types(0), s, start)
+    } else if (ty.startsWith("Result<")) wrapped("Ok", types(0), s, start).orElse(wrapped("Err", types(1), s, start))
+    else itemsIn(s, start, '[', ']', _ => Some(types(0)))
   }
 
   def read(ty: Any, value: String): Any =

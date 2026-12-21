@@ -538,9 +538,20 @@ auto toResult(auto inner, auto) {
 
 string text(const Value &value);
 
+// A value inside another one: text is quoted, so it can be read back.
+string inner(const Value &value) {
+  if (!value.is<string>()) return text(value);
+  string out = "\"";
+  for (char c : value.as<string>()) {
+    if (c == '"' || c == '\\') out += '\\';
+    out += c;
+  }
+  return out + "\"";
+}
+
 string texts(const Values &values) {
   string out;
-  for (size_t i = 0; i < values.size(); i++) out += (i ? ", " : "") + text(values[i]);
+  for (size_t i = 0; i < values.size(); i++) out += (i ? ", " : "") + inner(values[i]);
   return out;
 }
 
@@ -558,7 +569,7 @@ string text(const Value &value) {
   if (value.is<Tuple>()) return "(" + texts(*value.as<Tuple>().items) + ")";
   if (value.is<Opt>()) {
     const Opt &o = value.as<Opt>();
-    return o.tag == "None" ? "None" : o.tag + "(" + text(*o.value) + ")";
+    return o.tag == "None" ? "None" : o.tag + "(" + inner(*o.value) + ")";
   }
   return "fn " + value.as<std::shared_ptr<Fn>>()->site->hash;
 }
@@ -650,6 +661,9 @@ std::optional<Value> mul(const Value &a, const Value &b) {
   return Value(out);
 }
 
+using Got = std::optional<std::pair<Value, size_t>>;
+Got inside(const string &type, const string &s, size_t at);
+
 // A value of a type from its text form, or none.
 std::optional<Value> parse(const Value &type, const string &value) {
   const string &name = type.as<string>();
@@ -681,7 +695,100 @@ std::optional<Value> parse(const Value &type, const string &value) {
   if (name == "Date") return some(parseDate(value));
   if (name == "DateTime") return some(parseDateTime(value));
   if (name == "Duration") return some(parseDuration(value));
+  if (name.find_first_of("<(") != string::npos) {
+    Got got = inside(name, value, 0);
+    if (got && got->second == value.size()) return got->first;
+  }
   return {};
+}
+
+// The types inside "List<A>" or "(A, B)": split at commas outside < > and ( ).
+std::vector<string> typeArgs(const string &type) {
+  size_t open = type.find_first_of("<(");
+  string inner = type.substr(open + 1, type.size() - open - 2);
+  std::vector<string> out;
+  int depth = 0;
+  size_t start = 0;
+  for (size_t i = 0; i <= inner.size(); i++) {
+    char c = i < inner.size() ? inner[i] : ',';
+    if (c == '<' || c == '(') depth++;
+    if (c == '>' || c == ')') depth--;
+    if (c == ',' && depth == 0) {
+      if (i > start) out.push_back(inner.substr(start, i - start));
+      start = i + 2;
+    }
+  }
+  return out;
+}
+
+// `tag(value)`, as in Some(5).
+Got wrapped(const string &tag, const string &type, const string &s, size_t at) {
+  if (s.compare(at, tag.size() + 1, tag + "(") != 0) return {};
+  Got got = inside(type, s, at + tag.size() + 1);
+  if (!got || s.compare(got->second, 1, ")") != 0) return {};
+  return std::pair{opt(tag, got->first), got->second + 1};
+}
+
+// Values between `open` and `close`, with ", " between them.
+std::optional<std::pair<Values, size_t>> itemsIn(const string &s, size_t at, char open, char close,
+                                                 const std::vector<string> &types, bool list) {
+  if (at >= s.size() || s[at] != open) return {};
+  Values values;
+  for (at++; !(at < s.size() && s[at] == close);) {
+    if (!values.empty()) {
+      if (s.compare(at, 2, ", ") != 0) return {};
+      at += 2;
+    }
+    size_t n = list ? 0 : values.size();
+    if (n >= types.size()) return {};
+    Got got = inside(types[n], s, at);
+    if (!got) return {};
+    values.push_back(got->first);
+    at = got->second;
+  }
+  return std::pair{values, at + 1};
+}
+
+// A value inside a compound text form and where it ends. Text is
+// quoted; other simple values end before ",", ")" or "]".
+Got inside(const string &type, const string &s, size_t at) {
+  if (type == "Text") {
+    if (at >= s.size() || s[at] != '"') return {};
+    string word;
+    for (at++; at < s.size(); at++) {
+      char c = s[at];
+      if (c == '"') return std::pair{Value(word), at + 1};
+      if (c == '\\') {
+        if (++at == s.size() || (s[at] != '"' && s[at] != '\\')) return {};
+        c = s[at];
+      }
+      word += c;
+    }
+    return {};
+  }
+  if (type.find_first_of("<(") == string::npos) {
+    size_t end = std::min(s.find_first_of(",)]", at), s.size());
+    auto got = parse(type, s.substr(at, end - at));
+    if (!got) return {};
+    return std::pair{*got, end};
+  }
+  std::vector<string> types = typeArgs(type);
+  if (type[0] == '(') {
+    auto got = itemsIn(s, at, '(', ')', types, false);
+    if (!got || got->first.size() != types.size()) return {};
+    return std::pair{Value(Tuple{std::make_shared<Values>(got->first)}), got->second};
+  }
+  if (type.starts_with("Option<")) {
+    if (s.compare(at, 4, "None") == 0) return std::pair{opt("None"), at + 4};
+    return wrapped("Some", types[0], s, at);
+  }
+  if (type.starts_with("Result<")) {
+    Got got = wrapped("Ok", types[0], s, at);
+    return got ? got : wrapped("Err", types[1], s, at);
+  }
+  auto got = itemsIn(s, at, '[', ']', types, true);
+  if (!got) return {};
+  return std::pair{items(got->first), got->second};
 }
 
 Value read(const Value &type, const string &value) {

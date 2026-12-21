@@ -71,7 +71,7 @@ mod tests {
         assert_eq!(call("int.parse", text("-42")), "Ok(-42)");
         assert_eq!(
             call("int.parse", text("4x")),
-            "Err(\"4x\" is not a whole number)"
+            r#"Err("\"4x\" is not a whole number")"#
         );
         assert_eq!(call("decimal.from_int", Value::Int(-7)), "-7");
         let (signature, _) = host("int.parse").unwrap();
