@@ -251,7 +251,7 @@ Code: `crates/devon-eval/src/compiled.rs` (generator and runtime), `crates/devon
 
 A target language is data, not code in Devon: a folder with `target.txt` and a runtime file. `target.txt` is a list of templates. A line `== key` starts one; Devon fills in each `{word}` it knows. There is one template for each kind of node that needs its own code, one for the data of a node, one for the file, and the run command. All targets get the same plan as the Rust code: one function for each node, results kept in the same places.
 
-- Rust is built in, as code (see Compiled mode). Python, Go, TypeScript, Unison and C++ come with Devon as data, in `targets/`.
+- Rust is built in, as code (see Compiled mode). Python, Go, TypeScript, Unison, C++ and Java come with Devon as data, in `targets/`.
 - A user target lives in `targets/` next to the store. `devon new-target mine` copies Python there to start from; a folder with the name of a built-in target wins over it, so any target can be tuned. `devon targets` lists them.
 - `devon kit <target>` is the test kit every target must pass: more than 1000 small programs (limits, rounding, money, text, dates, options, loops, closures, bad arguments) run in the interpreter and in the target, and every line must be the same. A program prints one line for each case, with `\` and a new line written as two characters. `devon kit rust` runs it as generated Rust.
 - A bound function is `path:symbol`. The `import` template is filled for each package and put where the runtime has `{imports}`; `code bound` gets the package as `{package}` (or the `global` template if the name has no path), the rest as `{symbol}` and the whole name as text as `{function}`.
@@ -290,6 +290,13 @@ C++ is the sixth target.
 - The file is built with `c++ -std=c++20`, then run. Decimal units are `__int128`.
 - `devon export app.cpp --target cpp` writes a web app: a small HTTP/1.1 server on POSIX sockets. Build it with `c++ -std=c++20 -o app app.cpp`, then `./app 8080`.
 - A C++ binding names a function as `header:name`: `devon bind parse string:stoll --target cpp`. The file includes the header; the name is found with `using namespace std`. The compiler checks the types when it builds. An exception is an `Err` for `Result<T, Text>`, else an error.
+
+Java is the seventh target.
+
+- The file is run from source with `java` (Java 16 or newer). Decimals use `BigInteger`.
+- Java limits the size of a method and of a class, so each node is one method, and each site and each kit case is a small class of its own.
+- `devon export app.java --target java` writes a web app on `com.sun.net.httpserver`: `java app.java 8080`.
+- A Java binding names a public static method as `Class:name`: `devon bind parse java.lang.Long:parseLong --target java`. A class of `java.lang` may be short: `Math:abs`. What it gives is checked on every call, as in Python: `null` and an empty `Optional` are `None`, and an exception is an `Err` for `Result<T, Text>`.
 
 Code: `crates/devon-cli/src/target.rs` (templates), `kit.rs` (test kit), `targets/`.
 
@@ -479,7 +486,7 @@ Do not start before the PoC is done.
 - [x] 00060 - Tuples: type `(T1, ..., Tn)` with fields by place, not by name; `Tuple` makes one, `Field` reads one; field names are labels outside the hash; in every target and in the kit
 - [x] 00061 - Conversions: `Int` to `Decimal`, `Decimal` to `Int` (only whole numbers, else an error), `Amount` and `Currency` of `Money`; in every target and in the kit
 - [x] 00062 - C++ target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
-- [ ] 00063 - Java target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
+- [x] 00063 - Java target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [ ] 00064 - C# target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [ ] 00065 - Scala target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [ ] 00066 - Haskell target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
