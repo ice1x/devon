@@ -238,7 +238,7 @@ fn line(store: &(impl NodeStore + NameStore), known: &Hashes, hash: Hash) -> Res
             );
         }
         Kind::Round { places, mode } => line += &format!(" {places} {mode}"),
-        Kind::None(ty) | Kind::Ok(ty) | Kind::Err(ty) => line += &format!(" {ty}"),
+        Kind::None(ty) | Kind::Ok(ty) | Kind::Err(ty) | Kind::Map(ty) => line += &format!(" {ty}"),
         Kind::Param { depth, index, ty } => line += &format!(" {depth}.{index}: {ty}"),
         Kind::Signature(signature) => line += &format!(" {}", Type::Fn(Box::new(signature))),
         _ => {}

@@ -148,6 +148,8 @@ failAt s{i} "an external node needs a binding to run"
 (ty "List" [{0}])
 == type Tuple
 (ty "Tuple" [{items}])
+== type Map
+(ty "Map" [{0}, {1}])
 == plain
 Int Bool Text Option Result
 == program

@@ -358,6 +358,11 @@ struct Tuple {
   std::shared_ptr<Values> items;
 };
 
+// Pairs of a key and a value, with the keys in order.
+struct Dict {
+  std::shared_ptr<Values> keys, values;
+};
+
 struct Fn {
   Site *site;
   Code code;
@@ -376,7 +381,7 @@ struct At {
 };
 
 using Variant = std::variant<std::monostate, i64, bool, string, Dec, Money, Date, DateTime,
-                             Duration, Opt, List, Tuple, std::shared_ptr<Fn>, Round, At>;
+                             Duration, Opt, List, Tuple, Dict, std::shared_ptr<Fn>, Round, At>;
 
 struct Value : Variant {
   Value() = default;
@@ -393,6 +398,7 @@ struct Value : Variant {
   Value(Opt o) : Variant(std::move(o)) {}
   Value(List l) : Variant(std::move(l)) {}
   Value(Tuple t) : Variant(std::move(t)) {}
+  Value(Dict d) : Variant(std::move(d)) {}
   Value(std::shared_ptr<Fn> f) : Variant(std::move(f)) {}
   Value(Round r) : Variant(std::move(r)) {}
   Value(At a) : Variant(a) {}
@@ -567,6 +573,13 @@ string text(const Value &value) {
   if (value.is<Duration>()) return showDuration(value.as<Duration>());
   if (value.is<List>()) return "[" + texts(*value.as<List>().items) + "]";
   if (value.is<Tuple>()) return "(" + texts(*value.as<Tuple>().items) + ")";
+  if (value.is<Dict>()) {
+    const Dict &d = value.as<Dict>();
+    string out;
+    for (size_t i = 0; i < d.keys->size(); i++)
+      out += (i ? ", " : "") + inner((*d.keys)[i]) + ": " + inner((*d.values)[i]);
+    return "{" + out + "}";
+  }
   if (value.is<Opt>()) {
     const Opt &o = value.as<Opt>();
     return o.tag == "None" ? "None" : o.tag + "(" + inner(*o.value) + ")";
@@ -586,6 +599,10 @@ bool equal(const Value &a, const Value &b) {
     const Values &x = a.is<List>() ? *a.as<List>().items : *a.as<Tuple>().items;
     const Values &y = b.is<List>() ? *b.as<List>().items : *b.as<Tuple>().items;
     return std::equal(x.begin(), x.end(), y.begin(), y.end(), equal);
+  }
+  if (a.is<Dict>()) {
+    const Dict &x = a.as<Dict>(), &y = b.as<Dict>();
+    return equal(List{x.keys}, List{y.keys}) && equal(List{x.values}, List{y.values});
   }
   if (a.is<std::shared_ptr<Fn>>()) {
     const Fn &x = *a.as<std::shared_ptr<Fn>>(), &y = *b.as<std::shared_ptr<Fn>>();
@@ -663,6 +680,15 @@ std::optional<Value> mul(const Value &a, const Value &b) {
 
 using Got = std::optional<std::pair<Value, size_t>>;
 Got inside(const string &type, const string &s, size_t at);
+Got pairs(const string &keyType, const string &valueType, const string &s, size_t at);
+
+// The first place whose key is not less than this key, and whether it is this key.
+std::pair<size_t, bool> place(const Dict &d, const Value &key) {
+  const Values &keys = *d.keys;
+  size_t at = 0;
+  while (at < keys.size() && less(keys[at], key)) at++;
+  return {at, at < keys.size() && !less(key, keys[at])};
+}
 
 // A value of a type from its text form, or none.
 std::optional<Value> parse(const Value &type, const string &value) {
@@ -750,7 +776,8 @@ std::optional<std::pair<Values, size_t>> itemsIn(const string &s, size_t at, cha
 }
 
 // A value inside a compound text form and where it ends. Text is
-// quoted; other simple values end before ",", ")" or "]".
+// quoted. Other simple values end before ",", ")", "]", "}" or, but for
+// DateTime, ":".
 Got inside(const string &type, const string &s, size_t at) {
   if (type == "Text") {
     if (at >= s.size() || s[at] != '"') return {};
@@ -767,7 +794,7 @@ Got inside(const string &type, const string &s, size_t at) {
     return {};
   }
   if (type.find_first_of("<(") == string::npos) {
-    size_t end = std::min(s.find_first_of(",)]", at), s.size());
+    size_t end = std::min(s.find_first_of(type == "DateTime" ? ",)]}" : ",)]}:", at), s.size());
     auto got = parse(type, s.substr(at, end - at));
     if (!got) return {};
     return std::pair{*got, end};
@@ -786,9 +813,30 @@ Got inside(const string &type, const string &s, size_t at) {
     Got got = wrapped("Ok", types[0], s, at);
     return got ? got : wrapped("Err", types[1], s, at);
   }
+  if (type.starts_with("Map<")) return pairs(types[0], types[1], s, at);
   auto got = itemsIn(s, at, '[', ']', types, true);
   if (!got) return {};
   return std::pair{items(got->first), got->second};
+}
+
+// `{key: value, ...}`, with each key once and in order.
+Got pairs(const string &keyType, const string &valueType, const string &s, size_t at) {
+  if (at >= s.size() || s[at] != '{') return {};
+  Dict d{std::make_shared<Values>(), std::make_shared<Values>()};
+  for (at++; !(at < s.size() && s[at] == '}');) {
+    if (!d.keys->empty()) {
+      if (s.compare(at, 2, ", ") != 0) return {};
+      at += 2;
+    }
+    Got key = inside(keyType, s, at);
+    if (!key || s.compare(key->second, 2, ": ") != 0) return {};
+    Got value = inside(valueType, s, key->second + 2);
+    if (!value || (!d.keys->empty() && !less(d.keys->back(), key->first))) return {};
+    d.keys->push_back(key->first);
+    d.values->push_back(value->first);
+    at = value->second;
+  }
+  return std::pair{Value(d), at + 1};
 }
 
 Value read(const Value &type, const string &value) {
@@ -831,6 +879,25 @@ Value Site::strict(const Values &inputs) {
   if (kind == "Currency") return inputs[0].as<Money>().currency;
   if (kind == "Field") return (*inputs[0].as<Tuple>().items)[data.as<i64>()];
   if (kind == "Size") return i64(inputs[0].as<List>().items->size());
+  if (kind == "Map") return Dict{std::make_shared<Values>(), std::make_shared<Values>()};
+  if (kind == "Put") {
+    const Dict &d = inputs[0].as<Dict>();
+    auto [at, found] = place(d, inputs[1]);
+    Dict out{std::make_shared<Values>(*d.keys), std::make_shared<Values>(*d.values)};
+    if (found) {
+      (*out.values)[at] = inputs[2];
+    } else {
+      out.keys->insert(out.keys->begin() + at, inputs[1]);
+      out.values->insert(out.values->begin() + at, inputs[2]);
+    }
+    return out;
+  }
+  if (kind == "Lookup") {
+    const Dict &d = inputs[0].as<Dict>();
+    auto [at, found] = place(d, inputs[1]);
+    return found ? opt("Some", (*d.values)[at]) : opt("None");
+  }
+  if (kind == "Keys") return items(*inputs[0].as<Dict>().keys);
   if (kind == "Sort") {
     Values sorted = *inputs[0].as<List>().items;
     for (const Value &item : sorted)
