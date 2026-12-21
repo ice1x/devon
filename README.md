@@ -105,6 +105,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `Size` | `List<T>` | `Int` |
 | `Get` | `List<T>`, place: `Int` | `Option<T>` |
 | `Append` | `List<T>`, item: `T` | `List<T>` |
+| `Sort` | `List<T>` | `List<T>` |
 | `Fold` | `List<T>`, `init: R`, `body: Fn(R, T) -> R` | `R` |
 | `Tuple` | items: `T1`... `Tn` | `(T1, ..., Tn)` |
 | `Field` | data: place; a tuple | the type at that place |
@@ -138,6 +139,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - `ToInt` works only on a whole number: a fraction is an error, so nothing is rounded without a `Round`.
 - A tuple has no field names in its hash, like a function has no parameter names. `Field` reads a place from 0; a place outside the tuple is a type error.
 - `Split` cuts a text at each separator, so `Join` with the same separator gives the text back. Empty text gives one empty part. An empty separator cuts the text into characters.
+- `Sort` works on a list of a type that `Less` works on, in `Less` order. Equal items keep their order, so two equal moments at two offsets stay as they were. Money in two currencies is an error.
 - `Fold` runs its body on each item, from the first, like `Loop`: the body gets the value so far and the item.
 - `Show` and `Parse` work on every type but a function. They use the text forms of the table, the same as for arguments. `Parse` gives `None` if the text is not a value of the type.
 - Text inside an `Option`, `Result`, `List` or tuple is in quotes, with `\"` and `\\` inside: `["a, b", "say \"hi\""]`. Text alone has no quotes. So every text form can be read back. The form is strict: one space after each comma, no other spaces.
@@ -512,7 +514,7 @@ Do not start before the PoC is done.
 - [x] 00065 - Scala target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [x] 00066 - Haskell target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [x] 00067 - Text forms of `Option`, `Result`, `List` and tuples: `Show` and `Parse` work on them; a list or a tuple can be an argument of a program; in every target and in the kit
-- [ ] 00068 - Sort: `Sort` a `List<T>` of a type that `Less` works on, in `Less` order, keeping the order of equal items; in every target and in the kit
+- [x] 00068 - Sort: `Sort` a `List<T>` of a type that `Less` works on, in `Less` order, keeping the order of equal items; in every target and in the kit
 - [ ] 00069 - Maps: type `Map<K, V>` with keys in `Less` order, text form `{a: 1, b: 2}`; `Map` makes an empty one, `Put`, `Lookup` (gives `Option<V>`), `Keys`; in every target and in the kit
 - [ ] 00070 - Text syntax: `devon add <file>` reads functions written as short text and saves them as nodes with names; `devon print <name>` writes a function back as the same text; text -> nodes -> text gives the same text and the same hashes
 

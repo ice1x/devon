@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"reflect"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -769,6 +770,15 @@ func (s *Site) strict(inputs []Value) Value {
 		return inputs[0].(Money).currency
 	case "Field":
 		return inputs[0].(Tuple)[s.data.(int)]
+	case "Sort":
+		items := append(List{}, inputs[0].(List)...)
+		for _, item := range items {
+			if m, ok := item.(Money); ok && m.currency != items[0].(Money).currency {
+				panic(s.fail("the two amounts have different currencies"))
+			}
+		}
+		sort.SliceStable(items, func(i, j int) bool { return less(items[i], items[j]) })
+		return items
 	case "Size":
 		return int64(len(inputs[0].(List)))
 	case "Get":

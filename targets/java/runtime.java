@@ -650,6 +650,13 @@ final class Main {
           return ((Money) inputs[0]).currency;
         case "Field":
           return ((Tuple) inputs[0]).items.get((Integer) data);
+        case "Sort":
+          List<Object> sorted = new ArrayList<>((List<?>) inputs[0]);
+          for (Object item : sorted)
+            if (item instanceof Money m && !m.currency.equals(((Money) sorted.get(0)).currency))
+              throw fail("the two amounts have different currencies");
+          sorted.sort((a, b) -> less(a, b) ? -1 : less(b, a) ? 1 : 0);
+          return sorted;
         case "Size":
           return (long) ((List<?>) inputs[0]).size();
         case "Get":

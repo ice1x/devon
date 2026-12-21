@@ -62,6 +62,7 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
         "Parse" => Kind::Parse(to_type(&json["type"])?),
         "List" => Kind::List(to_type(&json["type"])?),
         "Size" => Kind::Size,
+        "Sort" => Kind::Sort,
         "Get" => Kind::Get,
         "Append" => Kind::Append,
         "Fold" => Kind::Fold,

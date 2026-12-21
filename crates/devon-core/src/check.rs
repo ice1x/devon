@@ -347,10 +347,13 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         Kind::Div { .. } if first == Money => expect(inputs, &[Money, Decimal]).and(Ok(first)),
         Kind::Div { places: 1.., .. } if first == Int => Err(Problem::NoRule { got: Int }),
         Kind::Div { .. } => same(inputs, &[Int, Decimal]),
-        Kind::Less => {
-            let ordered = [Int, Decimal, Money, Date, DateTime, Duration, Text];
-            same(inputs, &ordered).and(Ok(Bool))
-        }
+        Kind::Less => same(inputs, &ORDERED).and(Ok(Bool)),
+        Kind::Sort => match &first {
+            Type::List(item) if ORDERED.contains(item.as_ref()) => {
+                expect(inputs, std::slice::from_ref(&first)).and(Ok(first.clone()))
+            }
+            _ => Err(Problem::NoRule { got: first }),
+        },
         Kind::Not => expect(inputs, &[Bool]).and(Ok(Bool)),
         Kind::DateOf => expect(inputs, &[DateTime]).and(Ok(Date)),
         Kind::Year | Kind::Month | Kind::Day | Kind::Weekday => {
@@ -466,6 +469,17 @@ fn same(inputs: &[Type], allowed: &[Type]) -> Result<Type, Problem> {
     }
     expect(inputs, &[first.clone(), first.clone()]).and(Ok(first))
 }
+
+/// The types that `Less` and `Sort` work on.
+const ORDERED: [Type; 7] = [
+    Type::Int,
+    Type::Decimal,
+    Type::Money,
+    Type::Date,
+    Type::DateTime,
+    Type::Duration,
+    Type::Text,
+];
 
 /// Does the type have a text form? Every type but a function has one.
 fn shown(ty: &Type) -> bool {
@@ -781,6 +795,12 @@ mod tests {
         assert_eq!(g.check(list), Ok(ints.clone()));
         assert_eq!(g.check(g.add(Kind::List(Bool), &[])), Ok(Type::list(Bool)));
         assert_eq!(g.check(g.add(Kind::Size, &[list])), Ok(Int));
+        assert_eq!(g.check(g.add(Kind::Sort, &[list])), Ok(ints.clone()));
+        let flags = g.add(Kind::List(Bool), &[yes]);
+        let no_rule = Problem::NoRule {
+            got: Type::list(Bool),
+        };
+        assert_eq!(g.problem(g.add(Kind::Sort, &[flags])), no_rule);
         let get = g.add(Kind::Get, &[list, one]);
         assert_eq!(g.check(get), Ok(Type::option(Int)));
         assert_eq!(g.check(g.add(Kind::Append, &[list, one])), Ok(ints.clone()));

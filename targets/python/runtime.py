@@ -1,5 +1,6 @@
 # The Devon runtime for Python. Devon puts the code of a program below it.
 import http
+import functools
 import importlib
 import itertools
 import re
@@ -497,6 +498,11 @@ class Site:
             return ("Tuple", *inputs)
         if kind == "Field":
             return inputs[0][1 + self.data]
+        if kind == "Sort":
+            if len({item.currency for item in inputs[0] if isinstance(item, Money)}) > 1:
+                raise self.fail("the two amounts have different currencies")
+            order = functools.cmp_to_key(lambda a, b: -1 if less(a, b) else int(less(b, a)))
+            return sorted(inputs[0], key=order)
         if kind == "Size":
             return len(inputs[0])
         if kind == "Get":
