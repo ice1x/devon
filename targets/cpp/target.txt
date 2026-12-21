@@ -1,0 +1,169 @@
+C++ target of Devon. A line "== key" starts a template; it goes to the
+next such line. Devon fills in each {word} it knows. A run command of
+more than one line has one word on each line. The file is built with
+c++ (C++20), then run.
+
+A binding names a C++ function as `header:name`, like `cstdlib:abs`;
+the file includes the header, and the name is found with
+`using namespace std`. The C++ compiler checks the types when it
+builds. An exception from the function is an Err for
+`Result<T, Text>`, else an error.
+
+== runtime
+runtime.cpp
+== extension
+cpp
+== run
+sh
+-c
+c++ -std=c++20 -O0 -w -o "$0.bin" "$0" >&2 && exec "$0.bin" "$@"
+{file}
+== file
+{runtime}
+
+std::vector<Site> T = {
+{sites}};
+
+{functions}
+{main}
+== site
+    {"{kind}", "{hash}", {data}},
+== function
+// {kind} {full}
+Value {name}(const F &e) {
+  return {body};
+}
+
+== name
+n{i}
+== call
+{name}(e)
+== list
+Values{{items}}
+== text
+h("{hex}")
+== true
+true
+== false
+false
+== data
+Value()
+== data Int
+num("{n}")
+== data Text
+{text}
+== data Decimal
+dec("{units}", {scale})
+== data Date
+Date{num("{days}")}
+== data DateTime
+DateTime{num("{millis}"), {offset}}
+== data Duration
+Duration{num("{millis}")}
+== data Field
+{index}
+== data Parse
+"{type}"
+== data Money
+"{currency}"
+== data Round
+Round{{places}, "{mode}"}
+== data Div
+Round{{places}, "{mode}"}
+== data Param
+At{{depth}, {index}}
+== code strict
+T[{i}].strict({inputs})
+== code If
+(T[{i}].truth({0}(e)) ? {1}(e) : {2}(e))
+== code And
+(T[{i}].truth({0}(e)) ? {1}(e) : Value(false))
+== code Or
+(T[{i}].truth({0}(e)) ? Value(true) : {1}(e))
+== code Match
+T[{i}].pick({0}(e), [&] { return {1}(e); }, [&] { return {2}(e); })
+== code Fn
+T[{i}].function({0}, e)
+== code Param
+T[{i}].param(e)
+== code Call
+T[{i}].call({0}(e), {inputs1})
+== code Loop
+T[{i}].repeat({0}(e), {1}(e), {2}(e))
+== code Fold
+T[{i}].fold({0}(e), {1}(e), {2}(e))
+== import
+#include <{path}>
+== code bound
+T[{i}].bound([](const F &a) -> Value { using namespace std; return {gives}(DEVON_CALL({symbol}{takes})); }, {result})
+== take
+, {from}(a->args[{at}])
+== from Int
+asInt
+== from Bool
+asBool
+== from Text
+asText
+== from Option
+asOption({0})
+== to Int
+toInt
+== to Bool
+toBool
+== to Text
+toText
+== to Option
+toOption({0})
+== to Result
+toResult({0}, {1})
+== code unbound
+T[{i}].unbound()
+== keep run
+T[{i}].once([&] { return {body}; })
+== keep frame
+T[{i}].framed(e, {depth}, [&] { return {body}; })
+== type Int
+ty("Int")
+== type Bool
+ty("Bool")
+== type Text
+ty("Text")
+== type Decimal
+ty("Decimal")
+== type Money
+ty("Money")
+== type Date
+ty("Date")
+== type DateTime
+ty("DateTime")
+== type Duration
+ty("Duration")
+== type Option
+ty("Option", {{0}})
+== type Result
+ty("Result", {{0}, {1}})
+== type List
+ty("List", {{0}})
+== type Tuple
+ty("Tuple", {{items}})
+== plain
+Int Bool Text Option Result
+== program
+int main(int argc, char **argv) {
+  start({params}, {root}, argc, argv);
+}
+== kit
+int main() {
+  check({
+{cases}  });
+}
+== case
+    {{params}, {root}, {args}},
+== app
+int main(int argc, char **argv) {
+  ROUTES = {
+{routes}  };
+  serve(argv[1]);
+}
+== route
+    {{method}, {path}, {keys}, {body}, {root}, {params}},
