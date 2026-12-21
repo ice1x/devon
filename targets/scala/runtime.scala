@@ -452,6 +452,10 @@ object Main {
       case "Amount" => inputs(0).asInstanceOf[Money].amount
       case "Currency" => inputs(0).asInstanceOf[Money].currency
       case "Field" => inputs(0).asInstanceOf[Tup].items(data.asInstanceOf[Int])
+      case "Sort" =>
+        val items = inputs(0).asInstanceOf[Vector[Any]]
+        if (items.collect { case m: Money => m.currency }.distinct.length > 1) throw fail("the two amounts have different currencies")
+        items.sortWith(less)
       case "Size" => inputs(0).asInstanceOf[Vector[Any]].length.toLong
       case "Get" =>
         val items = inputs(0).asInstanceOf[Vector[Any]]

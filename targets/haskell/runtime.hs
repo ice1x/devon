@@ -9,7 +9,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Data.Char (chr, digitToInt, isDigit, isHexDigit)
 import Data.Bits (shiftL, testBit)
-import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, stripPrefix)
+import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sortBy, stripPrefix)
 import qualified Data.Text as Tx
 import qualified Data.Text.Encoding as Te
 import Data.Word (Word8)
@@ -436,6 +436,9 @@ strict site inputs = case (kind site, inputs) of
   ("Amount", [M d _]) -> pure (D d)
   ("Currency", [M _ c]) -> pure (T c)
   ("Field", [Tu items]) -> let I at = sdata site in pure (items !! fromIntegral at)
+  ("Sort", [L vs])
+    | length (nub [c | M _ c <- vs]) > 1 -> failAt site "the two amounts have different currencies"
+    | otherwise -> pure (L (sortBy (\a b -> if less a b then LT else if less b a then GT else EQ) vs))
   ("Size", [L items]) -> pure (I (fromIntegral (length items)))
   ("Get", [L items, I at]) -> pure (if at < 0 || at >= fromIntegral (length items) then none else O "Some" (Just (items !! fromIntegral at)))
   ("Append", [L items, v]) -> pure (L (items ++ [v]))

@@ -544,6 +544,12 @@ static class Devon
                 case "Currency": return ((Money)inputs[0]).Currency;
                 case "Field": return ((Tuple)inputs[0]).Items[(int)data!];
                 case "Size": return (long)((List<object>)inputs[0]).Count;
+                case "Sort":
+                    var list = (List<object>)inputs[0];
+                    if (list.OfType<Money>().Select(m => m.Currency).Distinct().Count() > 1)
+                        throw Fail("the two amounts have different currencies");
+                    // OrderBy keeps equal items in order; List.Sort does not.
+                    return list.OrderBy(x => x, Comparer<object>.Create((a, b) => Less(a, b) ? -1 : Less(b, a) ? 1 : 0)).ToList();
                 case "Get":
                     var items = (List<object>)inputs[0];
                     long at = (long)inputs[1];

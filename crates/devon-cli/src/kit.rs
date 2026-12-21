@@ -299,6 +299,48 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         }
     }
 
+    // Sort keeps equal items in order; text is in UTF-8 byte order.
+    let sorts: [(Type, &[&str]); 7] = [
+        (
+            Type::Int,
+            &[
+                "[]",
+                "[3, -1, 2, -1]",
+                "[9223372036854775807, -9223372036854775808, 0]",
+            ],
+        ),
+        (
+            Type::Text,
+            &[
+                r#"["b", "", "a", "B", "é", "z"]"#,
+                "[\"\u{FF5E}\", \"\u{1F600}\", \"\u{E000}\"]",
+            ],
+        ),
+        (Type::Decimal, &["[1.50, -2, 1.5, 0.001, 1]"]),
+        (
+            Type::Money,
+            &["[2 USD, 1.5 USD, 2.0 USD]", "[2 USD, 1 EUR]", "[1 EUR]"],
+        ),
+        (
+            Type::Date,
+            &["[2026-12-21, 0001-01-01, 9999-12-31, 2026-12-21]"],
+        ),
+        (
+            Type::DateTime,
+            &[
+                "[2026-12-21T12:00:00+03:00, 2026-12-21T09:00:00Z, 2026-12-21T08:00:00-01:00, 2026-12-21T08:59:59.999Z]",
+            ],
+        ),
+        (Type::Duration, &["[90s, -1s, 0.001s, 90s, 0s]"]),
+    ];
+    for (ty, texts) in sorts {
+        let list = Type::list(ty);
+        let items = kit.param(0, 0, list.clone());
+        let sorted = kit.add(Kind::Sort, &[items]);
+        let sort = kit.function(vec![list.clone()], list, sorted);
+        cases.extend(texts.iter().map(|text| (sort, vec![text.to_string()])));
+    }
+
     // A moment plus and minus a duration, and durations at their limits.
     let (moment, duration) = (
         kit.param(0, 0, Type::DateTime),
@@ -837,7 +879,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("19 of 2324 cases differ:\nFn "),
+            error.starts_with("19 of 2336 cases differ:\nFn "),
             "{error}"
         );
     }
