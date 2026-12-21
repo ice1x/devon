@@ -1,0 +1,142 @@
+C# target of Devon. A line "== key" starts a template; it goes to the
+next such line. Devon fills in each {word} it knows. A run command of
+more than one line has one word on each line. The file is run with
+`dotnet run` as a file-based app (.NET 10 or newer).
+
+A binding names a public static method as `Type:Name`, like
+`System.Math:Abs`; a type of `System` may be short: `Math:Abs`. Values
+are changed and checked on every call. An exception is an Err for
+`Result<T, Text>`, else an error.
+
+== runtime
+runtime.cs
+== extension
+cs
+== run
+sh
+-c
+dotnet build -v q -nologo "-clp:ErrorsOnly;NoSummary" -o "$0.out" "$0" >&2 || exit 1; exec dotnet "$0.out/$(basename "$0" .cs).dll" "$@"
+{file}
+== file
+{runtime}
+
+    static readonly Site[] T = [
+{sites}    ];
+
+{functions}
+{main}
+}
+== site
+        new("{kind}", "{hash}", {data}),
+== function
+    // {kind} {full}
+    static object {name}(Frame? e) => {body};
+
+== name
+n{i}
+== call
+{name}(e)
+== list
+new object[] {{items}}
+== text
+h("{hex}")
+== true
+true
+== false
+false
+== data
+null
+== data Int
+{n}L
+== data Text
+{text}
+== data Decimal
+dec("{units}", {scale})
+== data Date
+new Date({days})
+== data DateTime
+new DateTime({millis}, {offset})
+== data Duration
+new Duration({millis})
+== data Field
+{index}
+== data Parse
+"{type}"
+== data Money
+"{currency}"
+== data Round
+new Round({places}, "{mode}")
+== data Div
+new Round({places}, "{mode}")
+== data Param
+new At({depth}, {index})
+== code strict
+T[{i}].Strict({inputs})
+== code If
+(T[{i}].Truth({0}(e)) ? {1}(e) : {2}(e))
+== code And
+(T[{i}].Truth({0}(e)) ? {1}(e) : false)
+== code Or
+(T[{i}].Truth({0}(e)) ? true : {1}(e))
+== code Match
+T[{i}].Pick({0}(e), () => {1}(e), () => {2}(e))
+== code Fn
+T[{i}].Function({0}, e)
+== code Param
+T[{i}].Param(e)
+== code Call
+T[{i}].Call({0}(e), {inputs1})
+== code Loop
+T[{i}].Repeat({0}(e), {1}(e), {2}(e))
+== code Fold
+T[{i}].Fold({0}(e), {1}(e), {2}(e))
+== code bound
+T[{i}].Bound({function}, {result})
+== code unbound
+T[{i}].Unbound()
+== keep run
+T[{i}].Once(() => {body})
+== keep frame
+T[{i}].Framed(e, {depth}, () => {body})
+== type Int
+ty("Int")
+== type Bool
+ty("Bool")
+== type Text
+ty("Text")
+== type Decimal
+ty("Decimal")
+== type Money
+ty("Money")
+== type Date
+ty("Date")
+== type DateTime
+ty("DateTime")
+== type Duration
+ty("Duration")
+== type Option
+ty("Option", {0})
+== type Result
+ty("Result", {0}, {1})
+== type List
+ty("List", {0})
+== type Tuple
+ty("Tuple", new string[] {{items}})
+== plain
+Int Bool Text Option Result
+== program
+    static void Main(string[] args) => Start({params}, {root}, args);
+== kit
+    static void Main() => Check([
+{cases}    ]);
+== case
+        ({params}, (Code){root}, {args}),
+== app
+    static void Main(string[] args)
+    {
+        ROUTES = [
+{routes}        ];
+        Serve(args[0]);
+    }
+== route
+            ({method}, {path}, {keys}, {body}, (Code){root}, {params}),

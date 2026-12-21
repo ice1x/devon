@@ -687,6 +687,12 @@ mod tests {
     }
 
     #[test]
+    fn the_csharp_target_passes_the_kit() {
+        let target = Target::load(&folder("none"), "csharp").unwrap();
+        assert!(check(Some(&target), &folder("csharp")).unwrap() > 1000);
+    }
+
+    #[test]
     fn the_go_target_passes_the_kit() {
         let target = Target::load(&folder("none"), "go").unwrap();
         assert!(check(Some(&target), &folder("go")).unwrap() > 1000);
