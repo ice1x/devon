@@ -85,6 +85,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `Option<T>` | a value or nothing | `Some(5)`, `None` |
 | `List<T>` | values of one type, in order | `[1, 2]` |
 | `(T1, ..., Tn)` | a tuple: values read by place | `(1, abc)` |
+| `Map<K, V>` | values found by keys, keys in order | `{"a": 1, "b": 2}` |
 | `Result<T, E>` | a good value or an error value | `Ok(5)`, `Err(no)` |
 
 | Kind | Inputs | Output |
@@ -106,6 +107,10 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `Get` | `List<T>`, place: `Int` | `Option<T>` |
 | `Append` | `List<T>`, item: `T` | `List<T>` |
 | `Sort` | `List<T>` | `List<T>` |
+| `Map` | data: `Map<K, V>` | an empty `Map<K, V>` |
+| `Put` | `Map<K, V>`, key: `K`, value: `V` | `Map<K, V>` |
+| `Lookup` | `Map<K, V>`, key: `K` | `Option<V>` |
+| `Keys` | `Map<K, V>` | `List<K>` |
 | `Fold` | `List<T>`, `init: R`, `body: Fn(R, T) -> R` | `R` |
 | `Tuple` | items: `T1`... `Tn` | `(T1, ..., Tn)` |
 | `Field` | data: place; a tuple | the type at that place |
@@ -140,9 +145,10 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - A tuple has no field names in its hash, like a function has no parameter names. `Field` reads a place from 0; a place outside the tuple is a type error.
 - `Split` cuts a text at each separator, so `Join` with the same separator gives the text back. Empty text gives one empty part. An empty separator cuts the text into characters.
 - `Sort` works on a list of a type that `Less` works on, in `Less` order. Equal items keep their order, so two equal moments at two offsets stay as they were. Money in two currencies is an error.
+- A map key is an `Int`, `Decimal`, `Date`, `Duration` or `Text`: for these, neither less nor more means equal. Keys are in `Less` order. `Put` adds a key or gives a key a new value. `Parse` takes keys only in order and each once, as `Show` writes them.
 - `Fold` runs its body on each item, from the first, like `Loop`: the body gets the value so far and the item.
 - `Show` and `Parse` work on every type but a function. They use the text forms of the table, the same as for arguments. `Parse` gives `None` if the text is not a value of the type.
-- Text inside an `Option`, `Result`, `List` or tuple is in quotes, with `\"` and `\\` inside: `["a, b", "say \"hi\""]`. Text alone has no quotes. So every text form can be read back. The form is strict: one space after each comma, no other spaces.
+- Text inside an `Option`, `Result`, `List`, tuple or map is in quotes, with `\"` and `\\` inside: `["a, b", "say \"hi\""]`. Text alone has no quotes. So every text form can be read back. The form is strict: one space after each comma, no other spaces.
 - Any type but a function can be an argument of a program: `devon run count '(["a", "b"], 7)'`. A web route still takes only simple values.
 
 ### External nodes
@@ -375,7 +381,7 @@ Business nodes hold their value as text, in the form of the table above:
 {"kind": "Err", "ok": "Int", "inputs": ["<hash>"]}
 ```
 
-A type is a name like `"Int"` or `"Money"`, a function type `{"params": [...], "result": ...}`, `{"option": ...}`, `{"list": ...}`, `{"tuple": [...]}`, or `{"ok": ..., "error": ...}`. `run` reads each argument by the type in the signature: `devon run with_tax "10.99 EUR" 1.2`. The store is in `.devon/db`; `--store <path>` changes it.
+A type is a name like `"Int"` or `"Money"`, a function type `{"params": [...], "result": ...}`, `{"option": ...}`, `{"list": ...}`, `{"tuple": [...]}`, `{"key": ..., "value": ...}`, or `{"ok": ..., "error": ...}`. `run` reads each argument by the type in the signature: `devon run with_tax "10.99 EUR" 1.2`. The store is in `.devon/db`; `--store <path>` changes it.
 
 `deps` and `dependents` print one short line for each node: hash, kind, data, names. `deps` moves each step two spaces to the right. A node that is used twice is opened once.
 
@@ -515,7 +521,7 @@ Do not start before the PoC is done.
 - [x] 00066 - Haskell target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [x] 00067 - Text forms of `Option`, `Result`, `List` and tuples: `Show` and `Parse` work on them; a list or a tuple can be an argument of a program; in every target and in the kit
 - [x] 00068 - Sort: `Sort` a `List<T>` of a type that `Less` works on, in `Less` order, keeping the order of equal items; in every target and in the kit
-- [ ] 00069 - Maps: type `Map<K, V>` with keys in `Less` order, text form `{a: 1, b: 2}`; `Map` makes an empty one, `Put`, `Lookup` (gives `Option<V>`), `Keys`; in every target and in the kit
+- [x] 00069 - Maps: type `Map<K, V>` with keys in `Less` order, text form `{a: 1, b: 2}`; `Map` makes an empty one, `Put`, `Lookup` (gives `Option<V>`), `Keys`; in every target and in the kit
 - [ ] 00070 - Text syntax: `devon add <file>` reads functions written as short text and saves them as nodes with names; `devon print <name>` writes a function back as the same text; text -> nodes -> text gives the same text and the same hashes
 
 Rules for this stage:

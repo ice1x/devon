@@ -146,6 +146,8 @@ fail "{kind} {hash}: an external node needs a binding to run"
 (Ty "List" [{0}])
 == type Tuple
 (Ty "Tuple" [{items}])
+== type Map
+(Ty "Map" [{0}, {1}])
 == plain
 Int Bool Text Option Result
 == program

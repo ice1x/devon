@@ -48,6 +48,7 @@ data V
   | O String (Maybe V)
   | L [V]
   | Tu [V]
+  | Mp [(V, V)]
   | F Site (Frame -> IO V) Frame
   | Ty String
   | Rd Int String
@@ -278,6 +279,7 @@ text' value = case value of
   O tag (Just v) -> tag ++ "(" ++ inner v ++ ")"
   L vs -> "[" ++ intercalate ", " (map inner vs) ++ "]"
   Tu vs -> "(" ++ intercalate ", " (map inner vs) ++ ")"
+  Mp ps -> "{" ++ intercalate ", " [inner k ++ ": " ++ inner v | (k, v) <- ps] ++ "}"
   F site _ _ -> "fn " ++ hash site
   Ty t -> t
   _ -> ""
@@ -296,6 +298,7 @@ equal a b = case (a, b) of
   (O x v, O y w) -> x == y && maybe True id (equal <$> v <*> w)
   (L xs, L ys) -> length xs == length ys && and (zipWith equal xs ys)
   (Tu xs, Tu ys) -> length xs == length ys && and (zipWith equal xs ys)
+  (Mp xs, Mp ys) -> equal (L (map fst xs)) (L (map fst ys)) && equal (L (map snd xs)) (L (map snd ys))
   (F x _ _, F y _ _) -> hash x == hash y
   _ -> False
 
@@ -364,7 +367,8 @@ typeArgs t = go (0 :: Int) "" (init (drop 1 (dropWhile (`notElem` "<(") t)))
       | otherwise = 0
 
 -- A value inside a compound text form and the rest of the text. Text
--- is quoted; other simple values end before ",", ")" or "]".
+-- is quoted. Other simple values end before ",", ")", "]", "}" or, but
+-- for DateTime, ":".
 inside :: String -> String -> Maybe (V, String)
 inside "Text" ('"' : s) = quoted "" s
   where
@@ -375,15 +379,30 @@ inside "Text" ('"' : s) = quoted "" s
     quoted _ [] = Nothing
 inside "Text" _ = Nothing
 inside t s
-  | all (`notElem` "<(") t = let (word, rest) = break (`elem` ",)]") s in (\v -> (v, rest)) <$> parse t word
+  | all (`notElem` "<(") t =
+      let (word, rest) = break (`elem` (if t == "DateTime" then ",)]}" else ",)]}:")) s
+       in (\v -> (v, rest)) <$> parse t word
   | "(" `isPrefixOf` t = do
       (vs, rest) <- items '(' ')' (\n -> if n < length types then Just (types !! n) else Nothing) s
       if length vs == length types then Just (Tu vs, rest) else Nothing
   | "Option<" `isPrefixOf` t = maybe (wrapped "Some" (head types) s) (\rest -> Just (none, rest)) (stripPrefix "None" s)
   | "Result<" `isPrefixOf` t = maybe (wrapped "Err" (types !! 1) s) Just (wrapped "Ok" (head types) s)
+  | "Map<" `isPrefixOf` t = pairs (head types) (types !! 1) s
   | otherwise = (\(vs, rest) -> (L vs, rest)) <$> items '[' ']' (const (Just (head types))) s
   where
     types = typeArgs t
+
+-- `{key: value, ...}`, with each key once and in order.
+pairs :: String -> String -> String -> Maybe (V, String)
+pairs keyType valueType ('{' : s) = go [] s
+  where
+    go ps ('}' : rest) = Just (Mp (reverse ps), rest)
+    go ps rest = do
+      after <- if null ps then Just rest else stripPrefix ", " rest
+      (k, afterKey) <- inside keyType after
+      (v, next) <- inside valueType =<< stripPrefix ": " afterKey
+      if null ps || less (fst (head ps)) k then go ((k, v) : ps) next else Nothing
+pairs _ _ _ = Nothing
 
 -- `tag(value)`, as in Some(5).
 wrapped :: String -> String -> String -> Maybe (V, String)
@@ -436,6 +455,17 @@ strict site inputs = case (kind site, inputs) of
   ("Amount", [M d _]) -> pure (D d)
   ("Currency", [M _ c]) -> pure (T c)
   ("Field", [Tu items]) -> let I at = sdata site in pure (items !! fromIntegral at)
+  ("Map", []) -> pure (Mp [])
+  ("Put", [Mp ps, k, v]) ->
+    let (before, rest) = span (\(x, _) -> less x k) ps
+        after = case rest of
+          (x, _) : more | not (less k x) -> more
+          _ -> rest
+     in pure (Mp (before ++ (k, v) : after))
+  ("Lookup", [Mp ps, k]) -> pure $ case dropWhile (\(x, _) -> less x k) ps of
+    (x, v) : _ | not (less k x) -> O "Some" (Just v)
+    _ -> none
+  ("Keys", [Mp ps]) -> pure (L (map fst ps))
   ("Sort", [L vs])
     | length (nub [c | M _ c <- vs]) > 1 -> failAt site "the two amounts have different currencies"
     | otherwise -> pure (L (sortBy (\a b -> if less a b then LT else if less b a then GT else EQ) vs))

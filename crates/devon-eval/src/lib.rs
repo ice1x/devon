@@ -27,6 +27,8 @@ pub enum Value {
     Result(Result<Rc<Value>, Rc<Value>>),
     List(Rc<[Value]>),
     Tuple(Rc<[Value]>),
+    /// Pairs of a key and a value, with the keys in order.
+    Map(Rc<[(Value, Value)]>),
 }
 
 impl Value {
@@ -46,6 +48,9 @@ impl Value {
             | (Self::Result(Ok(value)), Type::Result(ty, _))
             | (Self::Result(Err(value)), Type::Result(_, ty)) => value.fits(ty),
             (Self::List(items), Type::List(ty)) => items.iter().all(|item| item.fits(ty)),
+            (Self::Map(pairs), Type::Map(key, value)) => {
+                pairs.iter().all(|(k, v)| k.fits(key) && v.fits(value))
+            }
             (Self::Tuple(items), Type::Tuple(types)) => {
                 items.len() == types.len() && items.iter().zip(types).all(|(v, ty)| v.fits(ty))
             }
@@ -77,7 +82,8 @@ impl Value {
     }
 
     /// Read a value inside a compound text form: give it and the rest.
-    /// Text is quoted here; other simple values end before `,`, `)` or `]`.
+    /// Text is quoted here. Other simple values end before `,`, `)`, `]`,
+    /// `}` or, but for `DateTime`, `:`.
     fn read<'t>(ty: &Type, text: &'t str) -> Option<(Self, &'t str)> {
         let inside = |open: &str, ty, close| {
             let (value, rest) = Self::read(ty, text.strip_prefix(open)?)?;
@@ -118,9 +124,34 @@ impl Value {
                 (items.len() == types.len()).then_some(())?;
                 (Self::Tuple(items.into()), rest)
             }
+            Type::Map(key, value) => {
+                let mut rest = text.strip_prefix('{')?;
+                let mut pairs: Vec<(Self, Self)> = vec![];
+                while !rest.starts_with('}') {
+                    if !pairs.is_empty() {
+                        rest = rest.strip_prefix(", ")?;
+                    }
+                    let (k, after) = Self::read(key, rest)?;
+                    let (v, after) = Self::read(value, after.strip_prefix(": ")?)?;
+                    // Keys must be in order, each once, as Show writes them.
+                    if pairs
+                        .last()
+                        .is_some_and(|(last, _)| order(last, &k).is_ge())
+                    {
+                        return None;
+                    }
+                    pairs.push((k, v));
+                    rest = after;
+                }
+                (Self::Map(pairs.into()), &rest[1..])
+            }
             Type::Fn(_) => return None,
             simple => {
-                let end = text.find([',', ')', ']']).unwrap_or(text.len());
+                let stops: &[char] = match simple {
+                    Type::DateTime => &[',', ')', ']', '}'],
+                    _ => &[',', ')', ']', '}', ':'],
+                };
+                let end = text.find(stops).unwrap_or(text.len());
                 (Self::parse(simple, &text[..end]).ok()?, &text[end..])
             }
         })
@@ -234,6 +265,14 @@ impl fmt::Display for Value {
             Self::Result(Err(error)) => write!(f, "Err({})", Inner(error)),
             Self::List(items) => write_items(f, "[", items, "]"),
             Self::Tuple(items) => write_items(f, "(", items, ")"),
+            Self::Map(pairs) => {
+                f.write_str("{")?;
+                for (i, (key, value)) in pairs.iter().enumerate() {
+                    let comma = if i == 0 { "" } else { ", " };
+                    write!(f, "{comma}{}: {}", Inner(key), Inner(value))?;
+                }
+                f.write_str("}")
+            }
         }
     }
 }
@@ -244,6 +283,20 @@ fn write_items(f: &mut fmt::Formatter, open: &str, items: &[Value], close: &str)
         write!(f, "{}{}", if i == 0 { "" } else { ", " }, Inner(item))?;
     }
     f.write_str(close)
+}
+
+/// The order of `Less` and `Sort`. Moments are ordered by time only.
+fn order(a: &Value, b: &Value) -> std::cmp::Ordering {
+    use Value::*;
+    match (a, b) {
+        (Int(a), Int(b)) => a.cmp(b),
+        (Decimal(a), Decimal(b)) | (Money(a, _), Money(b, _)) => a.cmp(b),
+        (Date(a), Date(b)) => a.cmp(b),
+        (DateTime(a), DateTime(b)) => a.millis().cmp(&b.millis()),
+        (Duration(a), Duration(b)) => a.cmp(b),
+        (Text(a), Text(b)) => a.cmp(b),
+        _ => std::cmp::Ordering::Equal,
+    }
 }
 
 /// A value inside another one: text is quoted, so it can be read back.
@@ -468,6 +521,10 @@ impl<'a> Interpreter<'a> {
             | Kind::Contains
             | Kind::Size
             | Kind::Sort
+            | Kind::Map(_)
+            | Kind::Put
+            | Kind::Lookup
+            | Kind::Keys
             | Kind::Get
             | Kind::Append
             | Kind::Split
@@ -697,17 +754,23 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
             }
             let mut items = items.to_vec();
             // A stable sort: equal items keep their order.
-            items.sort_by(|a, b| match (a, b) {
-                (Int(a), Int(b)) => a.cmp(b),
-                (Decimal(a), Decimal(b)) | (Money(a, _), Money(b, _)) => a.cmp(b),
-                (Date(a), Date(b)) => a.cmp(b),
-                (DateTime(a), DateTime(b)) => a.millis().cmp(&b.millis()),
-                (Duration(a), Duration(b)) => a.cmp(b),
-                (Text(a), Text(b)) => a.cmp(b),
-                _ => std::cmp::Ordering::Equal,
-            });
+            items.sort_by(order);
             Some(List(items.into()))
         }
+        (Kind::Map(_), []) => Some(Map(Rc::new([]))),
+        (Kind::Put, [Map(pairs), key, value]) => {
+            let mut pairs = pairs.to_vec();
+            match pairs.binary_search_by(|(k, _)| order(k, key)) {
+                Ok(at) => pairs[at].1 = value.clone(),
+                Err(at) => pairs.insert(at, (key.clone(), value.clone())),
+            }
+            Some(Map(pairs.into()))
+        }
+        (Kind::Lookup, [Map(pairs), key]) => {
+            let found = pairs.binary_search_by(|(k, _)| order(k, key)).ok();
+            Some(Option(found.map(|at| Rc::new(pairs[at].1.clone()))))
+        }
+        (Kind::Keys, [Map(pairs)]) => Some(List(pairs.iter().map(|(k, _)| k.clone()).collect())),
         (Kind::Get, [List(a), Int(at)]) => {
             let item = usize::try_from(*at).ok().and_then(|at| a.get(at));
             Some(Option(item.cloned().map(Rc::new)))
@@ -1621,6 +1684,40 @@ mod tests {
             error.to_string().contains("different currencies"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn maps_keep_keys_in_order() {
+        let ty = Type::map(Type::Text, Type::Int);
+        let read = |text: &str| Value::parse(&ty, text);
+        let map = read(r#"{"a": 1, "b, c": 2, "é": 3}"#).unwrap();
+        assert_eq!(map.to_string(), r#"{"a": 1, "b, c": 2, "é": 3}"#);
+        for bad in [
+            r#"{"b": 1, "a": 2}"#,
+            r#"{"a": 1, "a": 2}"#,
+            "{a: 1}",
+            r#"{"a":1}"#,
+        ] {
+            assert!(read(bad).is_err(), "{bad}");
+        }
+        let moments = Type::map(Type::Int, Type::DateTime);
+        let text = "{1: 2026-12-21T09:00:00+03:00}";
+        assert_eq!(Value::parse(&moments, text).unwrap().to_string(), text);
+        let decimals = Type::map(Type::Decimal, Type::Int);
+        let one = Value::parse(&decimals, "{1.0: 1}").unwrap();
+        assert_eq!(one.to_string(), "{1: 1}");
+
+        let run = |kind: Kind, inputs: &[Value]| strict(&kind, inputs).unwrap().to_string();
+        let empty = run(Kind::Map(ty.clone()), &[]);
+        assert_eq!(empty, "{}");
+        let text = |t: &str| Value::Text(t.into());
+        let put =
+            |map: &Value, k, v| strict(&Kind::Put, &[map.clone(), text(k), Value::Int(v)]).unwrap();
+        let map = put(&put(&put(&read("{}").unwrap(), "b", 1), "a", 2), "b", 3);
+        assert_eq!(map.to_string(), r#"{"a": 2, "b": 3}"#);
+        assert_eq!(run(Kind::Lookup, &[map.clone(), text("b")]), "Some(3)");
+        assert_eq!(run(Kind::Lookup, &[map.clone(), text("c")]), "None");
+        assert_eq!(run(Kind::Keys, &[map]), r#"["a", "b"]"#);
     }
 
     #[test]

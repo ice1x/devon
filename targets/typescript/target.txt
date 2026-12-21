@@ -119,6 +119,8 @@ T[{i}].framed(e, {depth}, () => {body})
 ["List", {0}]
 == type Tuple
 ["Tuple", {items}]
+== type Map
+["Map", {0}, {1}]
 == plain
 Int Bool Text Option Result
 == program

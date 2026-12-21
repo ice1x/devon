@@ -100,9 +100,12 @@ impl Node {
             Kind::Round { places, mode } | Kind::Div { places, mode } => {
                 out.extend([*places, *mode as u8])
             }
-            Kind::None(ty) | Kind::Ok(ty) | Kind::Err(ty) | Kind::Parse(ty) | Kind::List(ty) => {
-                write_type(&mut out, ty)
-            }
+            Kind::None(ty)
+            | Kind::Ok(ty)
+            | Kind::Err(ty)
+            | Kind::Parse(ty)
+            | Kind::List(ty)
+            | Kind::Map(ty) => write_type(&mut out, ty),
             _ => {}
         }
         out
@@ -214,6 +217,10 @@ impl Node {
             53 => Kind::Amount,
             54 => Kind::Currency,
             55 => Kind::Sort,
+            56 => Kind::Map(read_type(b)?),
+            57 => Kind::Put,
+            58 => Kind::Lookup,
+            59 => Kind::Keys,
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -282,6 +289,10 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Amount => 53,
         Kind::Currency => 54,
         Kind::Sort => 55,
+        Kind::Map(_) => 56,
+        Kind::Put => 57,
+        Kind::Lookup => 58,
+        Kind::Keys => 59,
     }
 }
 
@@ -335,6 +346,11 @@ fn write_type(out: &mut Vec<u8>, ty: &Type) {
             out.extend((items.len() as u32).to_le_bytes());
             items.iter().for_each(|item| write_type(out, item));
         }
+        Type::Map(key, value) => {
+            out.push(13);
+            write_type(out, key);
+            write_type(out, value);
+        }
     }
 }
 
@@ -365,6 +381,7 @@ fn read_type(b: &mut &[u8]) -> Result<Type, DecodeError> {
                 .map(|_| read_type(b))
                 .collect::<Result<_, _>>()?,
         ),
+        [13] => Type::map(read_type(b)?, read_type(b)?),
         [other] => return Err(DecodeError::Type(other)),
     })
 }
@@ -396,7 +413,8 @@ mod tests {
                 inner.clone().prop_map(Type::option),
                 inner.clone().prop_map(Type::list),
                 proptest::collection::vec(inner.clone(), 0..3).prop_map(Type::Tuple),
-                (inner.clone(), inner).prop_map(|(ok, error)| Type::result(ok, error)),
+                (inner.clone(), inner.clone()).prop_map(|(ok, error)| Type::result(ok, error)),
+                (inner.clone(), inner).prop_map(|(key, value)| Type::map(key, value)),
             ]
         })
     }
@@ -444,6 +462,9 @@ mod tests {
                 Kind::Amount,
                 Kind::Currency,
                 Kind::Sort,
+                Kind::Put,
+                Kind::Lookup,
+                Kind::Keys,
                 Kind::Show,
                 Kind::If,
                 Kind::Loop,
@@ -471,6 +492,7 @@ mod tests {
                 mode: Rounding::ALL[mode].0
             }),
             ty().prop_map(Kind::None),
+            ty().prop_map(Kind::Map),
             ty().prop_map(Kind::Parse),
             ty().prop_map(Kind::List),
             any::<u32>().prop_map(Kind::Field),
@@ -616,9 +638,9 @@ mod tests {
         );
         assert_eq!(node(15, b"usd"), Err(DecodeError::Data));
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
-        assert_eq!(node(19, &[13]), Err(DecodeError::Type(13)));
+        assert_eq!(node(19, &[14]), Err(DecodeError::Type(14)));
         assert_eq!(node(27, &[2, 3]), Err(DecodeError::Data));
-        assert_eq!(node(56, &[]), Err(DecodeError::Kind(56)));
+        assert_eq!(node(60, &[]), Err(DecodeError::Kind(60)));
         let route = Route {
             method: "GET".into(),
             path: "/a".into(),
@@ -696,7 +718,7 @@ mod tests {
             Err(DecodeError::Length)
         );
         assert_eq!(Node::from_bytes(&[]), Err(DecodeError::Length));
-        let bad_type = [1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 13];
-        assert_eq!(Node::from_bytes(&bad_type), Err(DecodeError::Type(13)));
+        let bad_type = [1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 14];
+        assert_eq!(Node::from_bytes(&bad_type), Err(DecodeError::Type(14)));
     }
 }

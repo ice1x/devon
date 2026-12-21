@@ -176,6 +176,7 @@ impl Target {
                 "Result".into(),
                 vec![self.shape(key, ok)?, self.shape(key, error)?],
             ),
+            Type::Map(k, v) => ("Map".into(), vec![self.shape(key, k)?, self.shape(key, v)?]),
             ty => (ty.to_string(), vec![]),
         };
         let template = self.get(&format!("{key} {base}"))?;

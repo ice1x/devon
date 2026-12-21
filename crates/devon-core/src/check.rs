@@ -173,6 +173,7 @@ impl<'a> Checker<'a> {
                             | Type::Result(..)
                             | Type::List(_)
                             | Type::Tuple(_)
+                            | Type::Map(..)
                     )
                 };
                 match signature.params.iter().find(hard) {
@@ -326,6 +327,10 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         Kind::Duration(_) => literal(Duration),
         Kind::Param { ty, .. } => literal(ty.clone()),
         Kind::None(ty) => literal(Type::option(ty.clone())),
+        Kind::Map(ty) => match ty {
+            Type::Map(key, _) if KEYS.contains(key.as_ref()) => literal(ty.clone()),
+            _ => Err(Problem::NoRule { got: ty.clone() }),
+        },
         // The time between two moments or days; a moment moved by a duration,
         // a day by days; else two values of one type. Text is joined.
         Kind::Sub if first == DateTime && inputs.get(1) == Some(&DateTime) => {
@@ -380,6 +385,16 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
             let want = vec![item.clone(); inputs.len()];
             expect(inputs, &want).and(Ok(Type::list(item.clone())))
         }
+        Kind::Put | Kind::Lookup | Kind::Keys => match &first {
+            Type::Map(key, value) => match kind {
+                Kind::Put => expect(inputs, &[first.clone(), *key.clone(), *value.clone()])
+                    .and(Ok(first.clone())),
+                Kind::Lookup => expect(inputs, &[first.clone(), *key.clone()])
+                    .and(Ok(Type::option(*value.clone()))),
+                _ => expect(inputs, std::slice::from_ref(&first)).and(Ok(Type::list(*key.clone()))),
+            },
+            _ => Err(Problem::NoRule { got: first }),
+        },
         Kind::Size | Kind::Get | Kind::Append => match &first {
             Type::List(item) => match kind {
                 Kind::Size => expect(inputs, std::slice::from_ref(&first)).and(Ok(Int)),
@@ -481,6 +496,15 @@ const ORDERED: [Type; 7] = [
     Type::Text,
 ];
 
+/// The key types of a map: for them, neither less nor more means equal.
+const KEYS: [Type; 5] = [
+    Type::Int,
+    Type::Decimal,
+    Type::Date,
+    Type::Duration,
+    Type::Text,
+];
+
 /// Does the type have a text form? Every type but a function has one.
 fn shown(ty: &Type) -> bool {
     match ty {
@@ -488,6 +512,7 @@ fn shown(ty: &Type) -> bool {
         Type::Option(inner) | Type::List(inner) => shown(inner),
         Type::Result(ok, error) => shown(ok) && shown(error),
         Type::Tuple(items) => items.iter().all(shown),
+        Type::Map(_, value) => shown(value),
         _ => true,
     }
 }
@@ -783,6 +808,40 @@ mod tests {
         assert_eq!(
             g.problem(g.add(Kind::Contains, &[text, one])),
             wrong(1, Text, Int)
+        );
+    }
+
+    #[test]
+    fn maps_have_keys_of_simple_ordered_types() {
+        let g = Graph::default();
+        let ty = Type::map(Type::Text, Int);
+        let empty = g.add(Kind::Map(ty.clone()), &[]);
+        assert_eq!(g.check(empty), Ok(ty.clone()));
+        let (key, one) = (literal(&g, &Type::Text), g.int(1));
+        let put = g.add(Kind::Put, &[empty, key, one]);
+        assert_eq!(g.check(put), Ok(ty.clone()));
+        assert_eq!(
+            g.check(g.add(Kind::Lookup, &[put, key])),
+            Ok(Type::option(Int))
+        );
+        assert_eq!(
+            g.check(g.add(Kind::Keys, &[put])),
+            Ok(Type::list(Type::Text))
+        );
+        let wrong = Problem::Input {
+            index: 1,
+            want: Type::Text,
+            got: Int,
+        };
+        assert_eq!(g.problem(g.add(Kind::Put, &[empty, one, one])), wrong);
+        for key in [Type::DateTime, Type::Money, Bool, Type::list(Int)] {
+            let ty = Type::map(key, Int);
+            let no_rule = Problem::NoRule { got: ty.clone() };
+            assert_eq!(g.problem(g.add(Kind::Map(ty), &[])), no_rule);
+        }
+        assert_eq!(
+            g.problem(g.add(Kind::Keys, &[one])),
+            Problem::NoRule { got: Int }
         );
     }
 

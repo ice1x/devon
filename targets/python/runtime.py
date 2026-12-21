@@ -331,6 +331,32 @@ class Fn:
         return self.code(Frame(args, self.env))
 
 
+class Map:
+    """Pairs of a key and a value, with the keys in order."""
+
+    def __init__(self, pairs):
+        self.pairs = pairs
+
+    def __eq__(self, other):
+        return isinstance(other, Map) and self.pairs == other.pairs
+
+    def place(self, key):
+        """The first place whose key is not less than this key."""
+        return next((i for i, (k, _) in enumerate(self.pairs) if not less(k, key)), len(self.pairs))
+
+    def has(self, at, key):
+        return at < len(self.pairs) and not less(key, self.pairs[at][0])
+
+    def put(self, key, value):
+        at, pairs = self.place(key), list(self.pairs)
+        pairs[at:at + self.has(at, key)] = [(key, value)]
+        return Map(pairs)
+
+    def get(self, key):
+        at = self.place(key)
+        return ("Some", self.pairs[at][1]) if self.has(at, key) else ("None",)
+
+
 def text(value, inner=False):
     """The text form of a value, the same as in the interpreter. Text
     inside another value is quoted."""
@@ -347,6 +373,8 @@ def text(value, inner=False):
         return value[0] + "".join(f"({text(item, True)})" for item in value[1:])
     if isinstance(value, list):
         return "[" + ", ".join(text(item, True) for item in value) + "]"
+    if isinstance(value, Map):
+        return "{" + ", ".join(f"{text(k, True)}: {text(v, True)}" for k, v in value.pairs) + "}"
     return str(value)
 
 
@@ -384,7 +412,8 @@ def type_text(ty):
 
 def inside(ty, s, at):
     """A value inside a compound text form and where it ends, or None.
-    Text is quoted; other simple values end before ",", ")" or "]"."""
+    Text is quoted. Other simple values end before ",", ")", "]", "}"
+    or, but for DateTime, ":"."""
     if ty == "Text":
         if not s.startswith('"', at):
             return None
@@ -402,7 +431,8 @@ def inside(ty, s, at):
             at += 1
         return None
     if isinstance(ty, str):
-        ends = [i for i in (s.find(c, at) for c in ",)]") if i >= 0]
+        stops = ",)]}" if ty == "DateTime" else ",)]}:"
+        ends = [i for i in (s.find(c, at) for c in stops) if i >= 0]
         end = min(ends, default=len(s))
         try:
             return read(ty, s[at:end]), end
@@ -415,12 +445,33 @@ def inside(ty, s, at):
         return wrapped("Some", ty[1], s, at)
     if kind == "Result":
         return wrapped("Ok", ty[1], s, at) or wrapped("Err", ty[2], s, at)
+    if kind == "Map":
+        return pairs(ty, s, at)
     types = iter(ty[1:]) if kind == "Tuple" else itertools.repeat(ty[1])
     got = items(s, at, "([" [kind == "List"], ")]"[kind == "List"], types)
     if not got or kind == "List":
         return got
     values, at = got
     return (("Tuple", *values), at) if len(values) == len(ty) - 1 else None
+
+
+def pairs(ty, s, at):
+    """`{key: value, ...}`, with each key once and in order."""
+    if not s.startswith("{", at):
+        return None
+    found, at = [], at + 1
+    while not s.startswith("}", at):
+        if found:
+            if not s.startswith(", ", at):
+                return None
+            at += 2
+        key = inside(ty[1], s, at)
+        value = key and s.startswith(": ", key[1]) and inside(ty[2], s, key[1] + 2)
+        if not value or (found and not less(found[-1][0], key[0])):
+            return None
+        found.append((key[0], value[0]))
+        at = value[1]
+    return Map(found), at + 1
 
 
 def wrapped(tag, ty, s, at):
@@ -498,6 +549,14 @@ class Site:
             return ("Tuple", *inputs)
         if kind == "Field":
             return inputs[0][1 + self.data]
+        if kind == "Map":
+            return Map([])
+        if kind == "Put":
+            return inputs[0].put(inputs[1], inputs[2])
+        if kind == "Lookup":
+            return inputs[0].get(inputs[1])
+        if kind == "Keys":
+            return [k for k, _ in inputs[0].pairs]
         if kind == "Sort":
             if len({item.currency for item in inputs[0] if isinstance(item, Money)}) > 1:
                 raise self.fail("the two amounts have different currencies")

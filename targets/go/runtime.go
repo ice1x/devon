@@ -44,6 +44,28 @@ type List []Value
 
 type Tuple []Value
 
+// Pairs of a key and a value, with the keys in order.
+type Map struct{ keys, values List }
+
+// The first place whose key is not less than this key, and whether it
+// is this key.
+func (m Map) place(key Value) (int, bool) {
+	at := sort.Search(len(m.keys), func(i int) bool { return !less(m.keys[i], key) })
+	return at, at < len(m.keys) && !less(key, m.keys[at])
+}
+
+func (m Map) put(key, value Value) Map {
+	at, found := m.place(key)
+	keys, values := append(List{}, m.keys...), append(List{}, m.values...)
+	if found {
+		values[at] = value
+		return Map{keys, values}
+	}
+	keys = append(keys[:at], append(List{key}, keys[at:]...)...)
+	values = append(values[:at], append(List{value}, values[at:]...)...)
+	return Map{keys, values}
+}
+
 // The data of Round and Div.
 type Round struct {
 	places int
@@ -456,6 +478,12 @@ func text(value Value) string {
 		return "[" + texts(v) + "]"
 	case Tuple:
 		return "(" + texts(v) + ")"
+	case Map:
+		parts := make([]string, len(v.keys))
+		for at := range v.keys {
+			parts[at] = inner(v.keys[at]) + ": " + inner(v.values[at])
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
 	}
 	return fmt.Sprint(value)
 }
@@ -491,6 +519,9 @@ func equal(a, b Value) bool {
 		return x.site == y.site && x.env == y.env
 	case Tuple:
 		return equal(List(x), List(b.(Tuple)))
+	case Map:
+		y := b.(Map)
+		return equal(x.keys, y.keys) && equal(x.values, y.values)
 	case List:
 		y := b.(List)
 		if len(x) != len(y) {
@@ -640,7 +671,8 @@ func typeText(ty Value) string {
 }
 
 // A value inside a compound text form, and the rest of the text. Text
-// is quoted; other simple values end before ",", ")" or "]".
+// is quoted. Other simple values end before ",", ")", "]", "}" or, but
+// for DateTime, ":".
 func inside(ty Value, s string) (Value, string, bool) {
 	shape, compound := ty.([]Value)
 	switch {
@@ -665,7 +697,11 @@ func inside(ty Value, s string) (Value, string, bool) {
 		}
 		return nil, "", false
 	case !compound:
-		end := strings.IndexAny(s, ",)]")
+		stops := ",)]}:"
+		if ty == "DateTime" {
+			stops = ",)]}"
+		}
+		end := strings.IndexAny(s, stops)
 		if end < 0 {
 			end = len(s)
 		}
@@ -681,6 +717,8 @@ func inside(ty Value, s string) (Value, string, bool) {
 			return got, rest, true
 		}
 		return wrapped("Err", shape[2], s)
+	case shape[0] == "Map":
+		return pairs(shape[1], shape[2], s)
 	case shape[0] == "List":
 		values, rest, ok := items(s, "[", "]", func(int) Value { return shape[1] })
 		return List(values), rest, ok
@@ -692,6 +730,35 @@ func inside(ty Value, s string) (Value, string, bool) {
 		return nil
 	})
 	return Tuple(values), rest, ok && len(values) == len(shape)-1
+}
+
+// `{key: value, ...}`, with each key once and in order.
+func pairs(keyType, valueType Value, s string) (Value, string, bool) {
+	rest, ok := strings.CutPrefix(s, "{")
+	m := Map{List{}, List{}}
+	for ok && !strings.HasPrefix(rest, "}") {
+		if len(m.keys) > 0 {
+			if rest, ok = strings.CutPrefix(rest, ", "); !ok {
+				break
+			}
+		}
+		var key, value Value
+		if key, rest, ok = inside(keyType, rest); !ok {
+			break
+		}
+		if rest, ok = strings.CutPrefix(rest, ": "); !ok {
+			break
+		}
+		if value, rest, ok = inside(valueType, rest); !ok {
+			break
+		}
+		ok = len(m.keys) == 0 || less(m.keys[len(m.keys)-1], key)
+		m.keys, m.values = append(m.keys, key), append(m.values, value)
+	}
+	if !ok {
+		return nil, "", false
+	}
+	return m, rest[1:], true
 }
 
 // `tag(value)`, as in Some(5).
@@ -770,6 +837,18 @@ func (s *Site) strict(inputs []Value) Value {
 		return inputs[0].(Money).currency
 	case "Field":
 		return inputs[0].(Tuple)[s.data.(int)]
+	case "Map":
+		return Map{List{}, List{}}
+	case "Put":
+		return inputs[0].(Map).put(inputs[1], inputs[2])
+	case "Lookup":
+		m := inputs[0].(Map)
+		if at, found := m.place(inputs[1]); found {
+			return Opt{"Some", m.values[at]}
+		}
+		return Opt{"None", nil}
+	case "Keys":
+		return append(List{}, inputs[0].(Map).keys...)
 	case "Sort":
 		items := append(List{}, inputs[0].(List)...)
 		for _, item := range items {
