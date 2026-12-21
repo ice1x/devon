@@ -509,6 +509,10 @@ Do not start before the PoC is done.
 - [x] 00064 - C# target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [x] 00065 - Scala target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [x] 00066 - Haskell target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
+- [ ] 00067 - Text forms of `Option`, `Result`, `List` and tuples: `Show` and `Parse` work on them; a list or a tuple can be an argument of a program; in every target and in the kit
+- [ ] 00068 - Sort: `Sort` a `List<T>` of a type that `Less` works on, in `Less` order, keeping the order of equal items; in every target and in the kit
+- [ ] 00069 - Maps: type `Map<K, V>` with keys in `Less` order, text form `{a: 1, b: 2}`; `Map` makes an empty one, `Put`, `Lookup` (gives `Option<V>`), `Keys`; in every target and in the kit
+- [ ] 00070 - Text syntax: `devon add <file>` reads functions written as short text and saves them as nodes with names; `devon print <name>` writes a function back as the same text; text -> nodes -> text gives the same text and the same hashes
 
 Rules for this stage:
 
