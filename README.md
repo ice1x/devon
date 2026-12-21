@@ -337,6 +337,8 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | Command | What it does |
 |---|---|
 | `add-node <json>` | Check a node, save it, print its hash |
+| `add <file>` | Read functions written as text, save them with names |
+| `print <name>` | Write a named function as text |
 | `name <name> <hash> [--params a,b]` | Set or move a name |
 | `history <name>` | Print every hash a name had, oldest first |
 | `example --gives <result> <function> [args]` | Save an example and say if it passes |
@@ -391,6 +393,24 @@ A type is a name like `"Int"` or `"Money"`, a function type `{"params": [...], "
   <hash> Fn = max(a, b)
   <hash> Int 5
 ```
+
+### Text syntax
+
+`devon add <file>` reads functions, `devon print <name>` writes one back. One function is one line:
+
+```
+fn max(a: Int, b: Int) -> Int = if a < b then b else a
+fn sum_to(n: Int) -> Int = Loop(n, 0, fn(total: Int, i: Int) -> Int = total + i)
+fn price(amount: Decimal, rate: Decimal) -> Money = Round[2, half_even](Money[USD](amount) * rate)
+```
+
+- `+ - * < == && || !` are `Add`, `Sub`, `Mul`, `Less`, `Equal`, `And`, `Or`, `Not`. `*` binds most, then `+ -`, `< ==`, `&&`, `||`.
+- `name(args)` calls a named function or a parameter. `fn(x: T) -> R = ...` is a function inside a body.
+- Every other node is `Kind[data](inputs)`: `Decimal[12.5]`, `None[Int]`, `Map[Map<Text, Int>]`, `Field[1](pair)`.
+- Text is in quotes, with `\"`, `\\` and `\n`.
+- The parameter names of a function and of the functions inside it are kept with its name. So `print` gives back the text that `add` read, and that text gives the same hashes again.
+
+Code: `crates/devon-cli/src/syntax.rs`.
 
 ### Demo
 
@@ -523,7 +543,7 @@ Do not start before the PoC is done.
 - [x] 00067 - Text forms of `Option`, `Result`, `List` and tuples: `Show` and `Parse` work on them; a list or a tuple can be an argument of a program; in every target and in the kit
 - [x] 00068 - Sort: `Sort` a `List<T>` of a type that `Less` works on, in `Less` order, keeping the order of equal items; in every target and in the kit
 - [x] 00069 - Maps: type `Map<K, V>` with keys in `Less` order, text form `{a: 1, b: 2}`; `Map` makes an empty one, `Put`, `Lookup` (gives `Option<V>`), `Keys`; in every target and in the kit
-- [ ] 00070 - Text syntax: `devon add <file>` reads functions written as short text and saves them as nodes with names; `devon print <name>` writes a function back as the same text; text -> nodes -> text gives the same text and the same hashes
+- [x] 00070 - Text syntax: `devon add <file>` reads functions written as short text and saves them as nodes with names; `devon print <name>` writes a function back as the same text; text -> nodes -> text gives the same text and the same hashes
 
 Rules for this stage:
 

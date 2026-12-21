@@ -5,6 +5,7 @@ mod json;
 mod kit;
 mod records;
 mod short;
+mod syntax;
 mod target;
 mod web;
 
@@ -188,6 +189,10 @@ enum Command {
     },
     /// Print one node
     Show { node: String },
+    /// Read functions written as text from a file, save them with names
+    Add { file: PathBuf },
+    /// Write a named function as text
+    Print { name: String },
 }
 
 /// A name or the start of a hash, as the user typed it.
@@ -220,6 +225,8 @@ fn param_count(store: &impl NodeStore, node: &Node) -> Result<Option<usize>> {
 /// One line about a node: hash, kind, data and names.
 fn line(store: &(impl NodeStore + NameStore), known: &Hashes, hash: Hash) -> Result<String> {
     let node = stored(store, hash)?;
+    // Names after the first `count` are of the functions inside.
+    let count = param_count(store, &node)?.unwrap_or(0);
     let mut line = format!("{} {}", known.short(hash), node.kind.name());
     match node.kind {
         Kind::Int(value) => line += &format!(" {value}"),
@@ -246,7 +253,10 @@ fn line(store: &(impl NodeStore + NameStore), known: &Hashes, hash: Hash) -> Res
     for name in store.names()?.iter().filter(|name| name.hash == hash) {
         line += &format!(" = {}", name.name);
         if !name.params.is_empty() {
-            line += &format!("({})", name.params.join(", "));
+            line += &format!(
+                "({})",
+                name.params[..count.min(name.params.len())].join(", ")
+            );
         }
     }
     Ok(line)
@@ -702,6 +712,15 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             store.set(Name { name, hash, params })?;
             Ok(text)
         }
+        Command::Add { file } => {
+            let added = syntax::add(store, &std::fs::read_to_string(&file)?)?;
+            let lines = added.iter().map(|(name, hash)| {
+                known.add(*hash);
+                format!("{name} -> {}", known.short(*hash))
+            });
+            Ok(lines.collect::<Vec<_>>().join("\n"))
+        }
+        Command::Print { name } => syntax::print(store, &name),
         Command::Show { node } => {
             let hash = resolve(store, &known, &node)?;
             let mut json = json::from_node(&stored(store, hash)?, |hash| known.short(hash));

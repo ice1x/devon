@@ -258,7 +258,7 @@ fn from_signature(signature: &Signature) -> Value {
     json!({ "params": params, "result": from_type(&signature.result) })
 }
 
-fn from_type(ty: &Type) -> Value {
+pub fn from_type(ty: &Type) -> Value {
     match ty {
         Type::Fn(signature) => from_signature(signature),
         Type::Option(value) => json!({ "option": from_type(value) }),

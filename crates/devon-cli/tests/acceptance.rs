@@ -1230,3 +1230,26 @@ fn haskell_calls_a_bound_function_and_checks_its_type_when_it_builds() {
     let text = fail(&store, &["run", "--target", "haskell", &wrong, "x"]);
     assert!(text.contains("error"), "{text}");
 }
+
+#[test]
+fn functions_written_as_text_are_saved_run_and_printed_back() {
+    let store = store("syntax");
+    let text = "fn max(a: Int, b: Int) -> Int = if a < b then b else a\n\
+                fn sum_to(n: Int) -> Int = Loop(n, 0, fn(total: Int, i: Int) -> Int = total + i)\n\
+                fn biggest(x: Int, y: Int, z: Int) -> Int = max(max(x, y), z)";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    let added = devon(&store, &["add", &file]);
+    assert_eq!(added.lines().count(), 3, "{added}");
+    assert_eq!(devon(&store, &["run", "biggest", "3", "9", "4"]), "9\n");
+    assert_eq!(devon(&store, &["run", "sum_to", "4"]), "6\n");
+    let printed: Vec<_> = ["max", "sum_to", "biggest"]
+        .iter()
+        .map(|name| devon(&store, &["print", name]))
+        .collect();
+    assert_eq!(printed.concat(), format!("{text}\n"));
+    // Only the parameters of the function itself are shown next to it.
+    assert!(devon(&store, &["deps", "sum_to"]).contains("= sum_to(n)\n"));
+    assert!(fail(&store, &["print", "nope"]).contains("no name \"nope\""));
+}
