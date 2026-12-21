@@ -1,0 +1,145 @@
+Scala target of Devon. A line "== key" starts a template; it goes to
+the next such line. Devon fills in each {word} it knows. A run command
+of more than one line has one word on each line. The file is run with
+`scala run` (Scala 3, scala-cli).
+
+The JVM has limits on the size of a method and of a class. So each node
+is one method, each site is a small object of its own, and each case of
+the test kit is a class of its own.
+
+A binding names a public static JVM method as `Class:name`, like
+`java.lang.Math:abs`; a class of `java.lang` may be short: `Math:abs`.
+Values are changed and checked on every call. An exception is an Err for
+`Result<T, Text>`, else an error.
+
+== runtime
+runtime.scala
+== extension
+scala
+== run
+scala
+run
+--server=false
+--quiet
+{file}
+--
+== file
+{runtime}
+
+{sites}
+{functions}
+{main}
+}
+== site
+  object S{i} { val T = new Site("{kind}", "{hash}", {data}) }
+== function
+  // {kind} {full}
+  def {name}(e: Frame): Any = {body}
+
+== name
+n{i}
+== call
+{name}(e)
+== list
+Array[Any]({items})
+== text
+h("{hex}")
+== true
+true
+== false
+false
+== data
+null
+== data Int
+{n}L
+== data Text
+{text}
+== data Decimal
+dec("{units}", {scale})
+== data Date
+Date({days}L)
+== data DateTime
+DateTime({millis}L, {offset}L)
+== data Duration
+Duration({millis}L)
+== data Field
+{index}
+== data Parse
+"{type}"
+== data Money
+"{currency}"
+== data Round
+Round({places}, "{mode}")
+== data Div
+Round({places}, "{mode}")
+== data Param
+At({depth}, {index})
+== code strict
+S{i}.T.strict({inputs})
+== code If
+(if (S{i}.T.truth({0}(e))) {1}(e) else {2}(e))
+== code And
+(if (S{i}.T.truth({0}(e))) {1}(e) else false)
+== code Or
+(if (S{i}.T.truth({0}(e))) true else {1}(e))
+== code Match
+S{i}.T.pick({0}(e), {1}(e), {2}(e))
+== code Fn
+S{i}.T.function({0}, e)
+== code Param
+S{i}.T.param(e)
+== code Call
+S{i}.T.call({0}(e), {inputs1})
+== code Loop
+S{i}.T.repeat({0}(e), {1}(e), {2}(e))
+== code Fold
+S{i}.T.fold({0}(e), {1}(e), {2}(e))
+== code bound
+S{i}.T.bound({function}, {result})
+== code unbound
+S{i}.T.unbound()
+== keep run
+S{i}.T.once({body})
+== keep frame
+S{i}.T.framed(e, {depth}, {body})
+== type Int
+ty("Int")
+== type Bool
+ty("Bool")
+== type Text
+ty("Text")
+== type Decimal
+ty("Decimal")
+== type Money
+ty("Money")
+== type Date
+ty("Date")
+== type DateTime
+ty("DateTime")
+== type Duration
+ty("Duration")
+== type Option
+ty("Option", {0})
+== type Result
+ty("Result", {0}, {1})
+== type List
+ty("List", {0})
+== type Tuple
+ty("Tuple", Seq[String]({items})*)
+== plain
+Int Bool Text Option Result
+== program
+  def main(args: Array[String]): Unit = start({params}, {root}, args)
+== kit
+  def main(args: Array[String]): Unit = check(Array[Case](
+{cases}  ))
+== case
+    new Case { def define() = set({params}, {root}, {args}) },
+== app
+  def main(args: Array[String]): Unit = {
+    ROUTES = Array(
+{routes}    )
+    serve(args(0))
+  }
+== route
+      Route({method}, {path}, {keys}, {body}, {root}, {params}),

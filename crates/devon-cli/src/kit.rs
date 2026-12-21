@@ -717,6 +717,12 @@ mod tests {
     }
 
     #[test]
+    fn the_scala_target_passes_the_kit() {
+        let target = Target::load(&folder("none"), "scala").unwrap();
+        assert!(check(Some(&target), &folder("scala")).unwrap() > 1000);
+    }
+
+    #[test]
     fn the_unison_target_passes_the_kit() {
         let target = Target::load(&folder("none"), "unison").unwrap();
         assert!(check(Some(&target), &folder("unison")).unwrap() > 1000);
