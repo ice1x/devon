@@ -705,6 +705,12 @@ mod tests {
     }
 
     #[test]
+    fn the_java_target_passes_the_kit() {
+        let target = Target::load(&folder("none"), "java").unwrap();
+        assert!(check(Some(&target), &folder("java")).unwrap() > 1000);
+    }
+
+    #[test]
     fn the_unison_target_passes_the_kit() {
         let target = Target::load(&folder("none"), "unison").unwrap();
         assert!(check(Some(&target), &folder("unison")).unwrap() > 1000);

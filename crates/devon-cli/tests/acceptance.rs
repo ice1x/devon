@@ -466,6 +466,14 @@ fn the_web_server_answers_through_a_route() {
     let compile = ["-std=c++20", "-w", "-o"];
     output(Command::new("c++").args(compile).args([&built, &app]));
     answers(Command::new(built).arg("0"));
+
+    // And as a Java web app, run from source.
+    let app = std::path::Path::new(&store).with_file_name("app.java");
+    devon(
+        &store,
+        &["export", app.to_str().unwrap(), "--target", "java"],
+    );
+    answers(Command::new("java").arg(app).arg("0"));
 }
 
 /// Run a program in the interpreter and as code in each of these
@@ -493,7 +501,15 @@ fn same(store: &str, targets: &[&str], args: &[&str]) -> String {
 fn with_bindings(store: &str, args: &[&str]) -> String {
     same(
         store,
-        &["rust", "python", "go", "typescript", "unison", "cpp"],
+        &[
+            "rust",
+            "python",
+            "go",
+            "typescript",
+            "unison",
+            "cpp",
+            "java",
+        ],
         args,
     )
 }
@@ -501,7 +517,15 @@ fn with_bindings(store: &str, args: &[&str]) -> String {
 fn every(store: &str, args: &[&str]) -> String {
     same(
         store,
-        &["rust", "python", "go", "typescript", "unison", "cpp"],
+        &[
+            "rust",
+            "python",
+            "go",
+            "typescript",
+            "unison",
+            "cpp",
+            "java",
+        ],
         args,
     )
 }
@@ -564,6 +588,10 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
     );
     devon(&store, &["bind", &parse, "strconv:Atoi", "--target", "go"]);
     devon(&store, &["bind", &parse, "string:stoll", "--target", "cpp"]);
+    devon(
+        &store,
+        &["bind", &parse, "Long:parseLong", "--target", "java"],
+    );
     devon(
         &store,
         &["bind", &parse, "BigInt", "--target", "typescript"],
@@ -819,7 +847,10 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let store = store("targets");
     demo(&store);
     let folder = std::path::Path::new(&store).with_file_name("targets");
-    assert!(devon(&store, &["targets"]).starts_with("rust, cpp, go, python, typescript, unison\n"));
+    assert!(
+        devon(&store, &["targets"])
+            .starts_with("rust, cpp, go, java, python, typescript, unison\n")
+    );
     let said = devon(&store, &["new-target", "loud"]);
     assert_eq!(
         said.trim(),
@@ -827,7 +858,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     );
     assert!(
         devon(&store, &["targets"])
-            .starts_with("rust, cpp, go, loud, python, typescript, unison\n")
+            .starts_with("rust, cpp, go, java, loud, python, typescript, unison\n")
     );
     let text = fail(&store, &["new-target", "loud"]);
     assert!(text.ends_with("loud is there already"), "{text}");
@@ -853,7 +884,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
-        "error: no target \"cobol\"; there are: rust, cpp, go, loud, python, typescript, unison"
+        "error: no target \"cobol\"; there are: rust, cpp, go, java, loud, python, typescript, unison"
     );
 }
 
@@ -993,4 +1024,48 @@ fn cpp_calls_a_bound_function_and_checks_its_type_when_it_builds() {
     let wrong = bound("wrong", "Int", r#""Int""#, "string:to_string");
     let text = fail(&store, &["run", "--target", "cpp", &wrong, "5"]);
     assert!(text.contains("error"), "{text}");
+}
+
+#[test]
+fn java_calls_a_bound_function_and_checks_what_it_gives() {
+    let store = store("java-bindings");
+    let bound = |name: &str, param: &str, result: &str, function: &str| {
+        let signature =
+            format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
+        let signature = node(&store, &signature);
+        let lock = "00".repeat(32);
+        let json = format!(
+            r#"{{"kind": "External", "package": "java", "version": "16", "symbol": "{name}", "lock": "{lock}", "inputs": ["{signature}"]}}"#
+        );
+        let external = node(&store, &json);
+        devon(&store, &["bind", &external, function, "--target", "java"]);
+        external
+    };
+    let java = |args: &[&str]| devon(&store, &[&["run", "--target", "java"], args].concat());
+
+    let abs = bound("abs", "Int", r#""Int""#, "java.lang.Math:abs");
+    assert_eq!(java(&[&abs, "-5"]), "5\n");
+    // An exception is an Err for Result<T, Text>, else an error.
+    let parse = bound(
+        "parse",
+        "Text",
+        r#"{"ok": "Int", "error": "Text"}"#,
+        "Integer:parseInt",
+    );
+    assert_eq!(java(&[&parse, "7"]), "Ok(7)\n");
+    assert_eq!(java(&[&parse, "x"]), "Err(For input string: \"x\")\n");
+    // null is None.
+    let env = bound("env", "Text", r#"{"option": "Text"}"#, "System:getenv");
+    assert_eq!(java(&[&env, "DEVON_NO_SUCH_NAME"]), "None\n");
+    // Java does not know Devon types: a wrong result is a clear error.
+    let wrong = bound("wrong", "Int", r#""Int""#, "String:valueOf");
+    let text = fail(&store, &["run", "--target", "java", &wrong, "5"]);
+    let end = r#": the bound function gave "5", which is not a value of type Int"#;
+    assert!(text.ends_with(end), "{text}");
+    let missing = bound("missing", "Int", r#""Int""#, "Math:nothing");
+    let text = fail(&store, &["run", "--target", "java", &missing, "5"]);
+    assert!(
+        text.ends_with(": java has no function Math:nothing"),
+        "{text}"
+    );
 }
