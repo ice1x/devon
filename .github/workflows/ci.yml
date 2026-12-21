@@ -28,6 +28,10 @@ jobs:
         with:
           jvm: temurin:21
       - run: ln -s "$(command -v scala-cli)" "$(dirname "$(command -v scala-cli)")/scala"
+      # The Haskell target builds files with ghc.
+      - uses: haskell-actions/setup@v2
+        with:
+          ghc-version: "9.12"
       # The Unison target needs ucm. The sum is the one Homebrew checks.
       - name: Install ucm
         run: |

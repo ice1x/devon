@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// Targets that come with Devon: the name, `target.txt`, the runtime.
-const BUILT_IN: [(&str, &str, &str); 8] = [
+const BUILT_IN: [(&str, &str, &str); 9] = [
     (
         "cpp",
         include_str!("../../../targets/cpp/target.txt"),
@@ -36,6 +36,11 @@ const BUILT_IN: [(&str, &str, &str); 8] = [
         "go",
         include_str!("../../../targets/go/target.txt"),
         include_str!("../../../targets/go/runtime.go"),
+    ),
+    (
+        "haskell",
+        include_str!("../../../targets/haskell/target.txt"),
+        include_str!("../../../targets/haskell/runtime.hs"),
     ),
     (
         "java",
@@ -783,6 +788,7 @@ mod tests {
                 "cpp",
                 "csharp",
                 "go",
+                "haskell",
                 "java",
                 "python",
                 "scala",
@@ -793,7 +799,7 @@ mod tests {
         let error = Target::load(&folder, "cobol").err().unwrap().to_string();
         assert_eq!(
             error,
-            "no target \"cobol\"; there are: rust, cpp, csharp, go, java, python, scala, typescript, unison"
+            "no target \"cobol\"; there are: rust, cpp, csharp, go, haskell, java, python, scala, typescript, unison"
         );
 
         copy(&folder, "python", &folder.join("python")).unwrap();
@@ -804,6 +810,7 @@ mod tests {
                 "cpp",
                 "csharp",
                 "go",
+                "haskell",
                 "java",
                 "mine",
                 "python",
