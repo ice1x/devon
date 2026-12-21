@@ -27,6 +27,8 @@ pub enum Type {
     List(Box<Type>),
     /// Values of these types, read by place.
     Tuple(Vec<Type>),
+    /// Values found by keys, with the keys in `Less` order.
+    Map(Box<Type>, Box<Type>),
 }
 
 /// The contract of a function: parameter types and a result type.
@@ -48,6 +50,10 @@ impl Type {
 
     pub fn result(ok: Type, error: Type) -> Self {
         Self::Result(Box::new(ok), Box::new(error))
+    }
+
+    pub fn map(key: Type, value: Type) -> Self {
+        Self::Map(Box::new(key), Box::new(value))
     }
 
     pub fn function(params: impl Into<Vec<Type>>, result: Type) -> Self {
@@ -72,6 +78,7 @@ impl fmt::Display for Type {
                 f.write_str(")")
             }
             Self::Result(ok, error) => write!(f, "Result<{ok}, {error}>"),
+            Self::Map(key, value) => write!(f, "Map<{key}, {value}>"),
             // The other types are printed by their names.
             simple => fmt::Debug::fmt(simple, f),
         }

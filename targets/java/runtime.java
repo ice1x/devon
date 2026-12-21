@@ -44,6 +44,32 @@ final class Main {
 
   record Tuple(List<Object> items) {}
 
+  // Pairs of a key and a value, with the keys in order.
+  record Dict(List<Object> keys, List<Object> values) {
+    // The first place whose key is not less than this key.
+    int place(Object key) {
+      int at = 0;
+      while (at < keys.size() && less(keys.get(at), key)) at++;
+      return at;
+    }
+
+    boolean has(int at, Object key) {
+      return at < keys.size() && !less(key, keys.get(at));
+    }
+
+    Dict put(Object key, Object value) {
+      int at = place(key);
+      List<Object> k = new ArrayList<>(keys), v = new ArrayList<>(values);
+      if (has(at, key)) {
+        v.set(at, value);
+      } else {
+        k.add(at, key);
+        v.add(at, value);
+      }
+      return new Dict(k, v);
+    }
+  }
+
   // The data of Round and Div.
   record Round(int places, String mode) {}
 
@@ -355,6 +381,11 @@ final class Main {
     if (value instanceof Duration d) return Dec.normal(BigInteger.valueOf(d.millis), 3) + "s";
     if (value instanceof List<?> list) return "[" + texts(list) + "]";
     if (value instanceof Tuple t) return "(" + texts(t.items) + ")";
+    if (value instanceof Dict d) {
+      List<String> parts = new ArrayList<>();
+      for (int at = 0; at < d.keys.size(); at++) parts.add(inner(d.keys.get(at)) + ": " + inner(d.values.get(at)));
+      return "{" + String.join(", ", parts) + "}";
+    }
     return String.valueOf(value);
   }
 
@@ -378,6 +409,7 @@ final class Main {
     if (a instanceof Fn x) return x.site == ((Fn) b).site && x.env == ((Fn) b).env;
     if (a instanceof Money x) return x.currency.equals(((Money) b).currency) && equal(x.amount, ((Money) b).amount);
     if (a instanceof Tuple x) return equal(x.items, ((Tuple) b).items);
+    if (a instanceof Dict x) return equal(x.keys, ((Dict) b).keys) && equal(x.values, ((Dict) b).values);
     if (a instanceof List<?> x) {
       List<?> y = (List<?>) b;
       if (x.size() != y.size()) return false;
@@ -544,7 +576,8 @@ final class Main {
   }
 
   // A value inside a compound text form and where it ends. Text is
-  // quoted; other simple values end before ",", ")" or "]".
+  // quoted. Other simple values end before ",", ")", "]", "}" or, but
+  // for DateTime, ":".
   static Got inside(String type, String s, int at) {
     if (type.equals("Text")) {
       if (at >= s.length() || s.charAt(at) != '"') return null;
@@ -562,7 +595,8 @@ final class Main {
     }
     if (type.indexOf('<') < 0 && type.indexOf('(') < 0) {
       int end = at;
-      while (end < s.length() && ",)]".indexOf(s.charAt(end)) < 0) end++;
+      String stops = type.equals("DateTime") ? ",)]}" : ",)]}:";
+      while (end < s.length() && stops.indexOf(s.charAt(end)) < 0) end++;
       Object got = parse(type, s.substring(at, end));
       return got == null ? null : new Got(got, end);
     }
@@ -580,8 +614,29 @@ final class Main {
       Got got = wrapped("Ok", types.get(0), s, at);
       return got != null ? got : wrapped("Err", types.get(1), s, at);
     }
+    if (type.startsWith("Map<")) return pairs(types.get(0), types.get(1), s, at);
     Items got = itemsIn(s, at, '[', ']', types, true);
     return got == null ? null : new Got(got.values, got.at);
+  }
+
+  // `{key: value, ...}`, with each key once and in order.
+  static Got pairs(String keyType, String valueType, String s, int at) {
+    if (at >= s.length() || s.charAt(at) != '{') return null;
+    Dict d = new Dict(new ArrayList<>(), new ArrayList<>());
+    for (at++; !(at < s.length() && s.charAt(at) == '}'); ) {
+      if (!d.keys.isEmpty()) {
+        if (!s.startsWith(", ", at)) return null;
+        at += 2;
+      }
+      Got key = inside(keyType, s, at);
+      if (key == null || !s.startsWith(": ", key.at)) return null;
+      Got value = inside(valueType, s, key.at + 2);
+      if (value == null || (!d.keys.isEmpty() && !less(d.keys.get(d.keys.size() - 1), key.value))) return null;
+      d.keys.add(key.value);
+      d.values.add(value.value);
+      at = value.at;
+    }
+    return new Got(d, at + 1);
   }
 
   static Object read(Object type, String value) {
@@ -650,6 +705,17 @@ final class Main {
           return ((Money) inputs[0]).currency;
         case "Field":
           return ((Tuple) inputs[0]).items.get((Integer) data);
+        case "Map":
+          return new Dict(List.of(), List.of());
+        case "Put":
+          return ((Dict) inputs[0]).put(inputs[1], inputs[2]);
+        case "Lookup": {
+          Dict d = (Dict) inputs[0];
+          int at = d.place(inputs[1]);
+          return d.has(at, inputs[1]) ? opt("Some", d.values.get(at)) : NONE;
+        }
+        case "Keys":
+          return new ArrayList<>(((Dict) inputs[0]).keys);
         case "Sort":
           List<Object> sorted = new ArrayList<>((List<?>) inputs[0]);
           for (Object item : sorted)

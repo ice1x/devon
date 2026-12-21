@@ -23,6 +23,20 @@ object Main {
   final case class DateTime(millis: Long, offset: Long)
   final case class Duration(millis: Long)
   final case class Tup(items: Vector[Any])
+  // Pairs of a key and a value, with the keys in order.
+  final case class Dict(keys: Vector[Any], values: Vector[Any]) {
+    // The first place whose key is not less than this key.
+    def place(key: Any): Int = keys.indexWhere(!less(_, key)) match {
+      case -1 => keys.length
+      case at => at
+    }
+    def has(at: Int, key: Any): Boolean = at < keys.length && !less(key, keys(at))
+    def put(key: Any, value: Any): Dict = {
+      val at = place(key)
+      if (has(at, key)) Dict(keys, values.updated(at, value))
+      else Dict(keys.patch(at, Seq(key), 0), values.patch(at, Seq(value), 0))
+    }
+  }
   // The data of Round and Div.
   final case class Round(places: Int, mode: String)
   // The data of Param.
@@ -257,6 +271,7 @@ object Main {
     case Duration(millis) => s"${Dec.normal(BigInt(millis), 3)}s"
     case list: Vector[?] => list.map(inner).mkString("[", ", ", "]")
     case Tup(items) => items.map(inner).mkString("(", ", ", ")")
+    case Dict(keys, values) => keys.zip(values).map((k, v) => inner(k) + ": " + inner(v)).mkString("{", ", ", "}")
     case other => other.toString
   }
 
@@ -270,6 +285,7 @@ object Main {
     case (Opt(x, v), Opt(y, w)) => x == y && (x == "None" || equal(v, w))
     case (x: Fn, y: Fn) => (x.site eq y.site) && (x.env eq y.env)
     case (Tup(x), Tup(y)) => equal(x, y)
+    case (Dict(k, v), Dict(l, w)) => equal(k, l) && equal(v, w)
     case (x: Vector[?], y: Vector[?]) => x.length == y.length && x.zip(y).forall(equal)
     case _ => a == b
   }
@@ -388,7 +404,8 @@ object Main {
   }
 
   // A value inside a compound text form and where it ends. Text is
-  // quoted; other simple values end before ",", ")" or "]".
+  // quoted. Other simple values end before ",", ")", "]", "}" or, but
+  // for DateTime, ":".
   def inside(ty: String, s: String, start: Int): Got = {
     if (ty == "Text") {
       if (start >= s.length || s(start) != '"') return None
@@ -408,7 +425,8 @@ object Main {
       return None
     }
     if (!ty.exists("<(".contains(_))) {
-      val found = s.indexWhere(",)]".contains(_), start)
+      val stops = if (ty == "DateTime") ",)]}" else ",)]}:"
+      val found = s.indexWhere(stops.contains(_), start)
       val end = if (found < 0) s.length else found
       return parse(ty, s.substring(start, end)).map((_, end))
     }
@@ -419,7 +437,27 @@ object Main {
     else if (ty.startsWith("Option<")) {
       if (s.startsWith("None", start)) Some((NONE, start + 4)) else wrapped("Some", types(0), s, start)
     } else if (ty.startsWith("Result<")) wrapped("Ok", types(0), s, start).orElse(wrapped("Err", types(1), s, start))
+    else if (ty.startsWith("Map<")) pairs(types(0), types(1), s, start)
     else itemsIn(s, start, '[', ']', _ => Some(types(0)))
+  }
+
+  // `{key: value, ...}`, with each key once and in order.
+  def pairs(keyType: String, valueType: String, s: String, start: Int): Got = {
+    if (start >= s.length || s(start) != '{') return None
+    var (at, keys, values) = (start + 1, Vector.empty[Any], Vector.empty[Any])
+    while (!(at < s.length && s(at) == '}')) {
+      if (keys.nonEmpty) {
+        if (!s.startsWith(", ", at)) return None
+        at += 2
+      }
+      val key = inside(keyType, s, at).filter((_, end) => s.startsWith(": ", end))
+      key.flatMap((_, end) => inside(valueType, s, end + 2)) match {
+        case Some((value, end)) if keys.isEmpty || less(keys.last, key.get._1) =>
+          keys :+= key.get._1; values :+= value; at = end
+        case _ => return None
+      }
+    }
+    Some((Dict(keys, values), at + 1))
   }
 
   def read(ty: Any, value: String): Any =
@@ -452,6 +490,13 @@ object Main {
       case "Amount" => inputs(0).asInstanceOf[Money].amount
       case "Currency" => inputs(0).asInstanceOf[Money].currency
       case "Field" => inputs(0).asInstanceOf[Tup].items(data.asInstanceOf[Int])
+      case "Map" => Dict(Vector.empty, Vector.empty)
+      case "Put" => inputs(0).asInstanceOf[Dict].put(inputs(1), inputs(2))
+      case "Lookup" =>
+        val d = inputs(0).asInstanceOf[Dict]
+        val at = d.place(inputs(1))
+        if (d.has(at, inputs(1))) Opt("Some", d.values(at)) else NONE
+      case "Keys" => inputs(0).asInstanceOf[Dict].keys
       case "Sort" =>
         val items = inputs(0).asInstanceOf[Vector[Any]]
         if (items.collect { case m: Money => m.currency }.distinct.length > 1) throw fail("the two amounts have different currencies")

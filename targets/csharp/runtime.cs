@@ -30,6 +30,33 @@ static class Devon
 
     sealed record Tuple(List<object> Items);
 
+    // Pairs of a key and a value, with the keys in order.
+    sealed record Dict(List<object> Keys, List<object> Values)
+    {
+        // The first place whose key is not less than this key.
+        public int Place(object key)
+        {
+            int at = 0;
+            while (at < Keys.Count && Less(Keys[at], key)) at++;
+            return at;
+        }
+
+        public bool Has(int at, object key) => at < Keys.Count && !Less(key, Keys[at]);
+
+        public Dict Put(object key, object value)
+        {
+            int at = Place(key);
+            List<object> keys = [.. Keys], values = [.. Values];
+            if (Has(at, key)) values[at] = value;
+            else
+            {
+                keys.Insert(at, key);
+                values.Insert(at, value);
+            }
+            return new Dict(keys, values);
+        }
+    }
+
     // The data of Round and Div.
     sealed record Round(int Places, string Mode);
 
@@ -313,6 +340,7 @@ static class Devon
         Duration d => Dec.Normal(d.Millis, 3) + "s",
         List<object> list => "[" + Texts(list) + "]",
         Tuple t => "(" + Texts(t.Items) + ")",
+        Dict d => "{" + string.Join(", ", d.Keys.Zip(d.Values).Select(p => Inner(p.First) + ": " + Inner(p.Second))) + "}",
         bool b => b ? "true" : "false",
         long n => n.ToString(CultureInfo.InvariantCulture),
         _ => value.ToString()!,
@@ -329,6 +357,7 @@ static class Devon
         (Opt x, Opt y) => x.Tag == y.Tag && (x.Tag == "None" || Equal(x.Value!, y.Value!)),
         (Fn x, Fn y) => x.Site == y.Site && x.Env == y.Env,
         (Tuple x, Tuple y) => Equal(x.Items, y.Items),
+        (Dict x, Dict y) => Equal(x.Keys, y.Keys) && Equal(x.Values, y.Values),
         (List<object> x, List<object> y) => x.Count == y.Count && x.Zip(y).All(pair => Equal(pair.First, pair.Second)),
         _ => a.Equals(b),
     };
@@ -470,7 +499,8 @@ static class Devon
     }
 
     // A value inside a compound text form and where it ends. Text is
-    // quoted; other simple values end before ",", ")" or "]".
+    // quoted. Other simple values end before ",", ")", "]", "}" or, but
+    // for DateTime, ":".
     static (object, int)? Inside(string type, string s, int at)
     {
         if (type == "Text")
@@ -492,7 +522,7 @@ static class Devon
         }
         if (type.IndexOfAny(['<', '(']) < 0)
         {
-            int found = s.IndexOfAny([',', ')', ']'], at);
+            int found = s.IndexOfAny(type == "DateTime" ? [',', ')', ']', '}'] : [',', ')', ']', '}', ':'], at);
             int end = found < 0 ? s.Length : found;
             return Parse(type, s[at..end]) is object got ? (got, end) : null;
         }
@@ -504,7 +534,30 @@ static class Devon
             return Has(s, at, "None") ? (NONE, at + 4) : Wrapped("Some", types[0], s, at);
         if (type.StartsWith("Result<", StringComparison.Ordinal))
             return Wrapped("Ok", types[0], s, at) ?? Wrapped("Err", types[1], s, at);
+        if (type.StartsWith("Map<", StringComparison.Ordinal)) return Pairs(types[0], types[1], s, at);
         return ItemsIn(s, at, '[', ']', types, true) is (List<object> list, int stop) ? (list, stop) : null;
+    }
+
+    // `{key: value, ...}`, with each key once and in order.
+    static (object, int)? Pairs(string keyType, string valueType, string s, int at)
+    {
+        if (at >= s.Length || s[at] != '{') return null;
+        var d = new Dict([], []);
+        for (at++; !(at < s.Length && s[at] == '}');)
+        {
+            if (d.Keys.Count > 0)
+            {
+                if (!Has(s, at, ", ")) return null;
+                at += 2;
+            }
+            if (Inside(keyType, s, at) is not (object key, int afterKey) || !Has(s, afterKey, ": ")) return null;
+            if (Inside(valueType, s, afterKey + 2) is not (object value, int end)) return null;
+            if (d.Keys.Count > 0 && !Less(d.Keys[^1], key)) return null;
+            d.Keys.Add(key);
+            d.Values.Add(value);
+            at = end;
+        }
+        return (d, at + 1);
     }
 
     static object Read(object type, string value) =>
@@ -544,6 +597,13 @@ static class Devon
                 case "Currency": return ((Money)inputs[0]).Currency;
                 case "Field": return ((Tuple)inputs[0]).Items[(int)data!];
                 case "Size": return (long)((List<object>)inputs[0]).Count;
+                case "Map": return new Dict([], []);
+                case "Put": return ((Dict)inputs[0]).Put(inputs[1], inputs[2]);
+                case "Lookup":
+                    var map = (Dict)inputs[0];
+                    int place = map.Place(inputs[1]);
+                    return map.Has(place, inputs[1]) ? new Opt("Some", map.Values[place]) : NONE;
+                case "Keys": return new List<object>(((Dict)inputs[0]).Keys);
                 case "Sort":
                     var list = (List<object>)inputs[0];
                     if (list.OfType<Money>().Select(m => m.Currency).Distinct().Count() > 1)

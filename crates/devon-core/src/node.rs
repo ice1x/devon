@@ -102,6 +102,14 @@ pub enum Kind {
     Currency,
     /// A list in `Less` order; equal items keep their order.
     Sort,
+    /// An empty map of this `Map<K, V>` type.
+    Map(Type),
+    /// A map with one more key, or a new value for a key it has.
+    Put,
+    /// The value of a key in a map, as an `Option`.
+    Lookup,
+    /// The keys of a map, in order.
+    Keys,
     /// Run a function on each item of a list, from the first: it gets
     /// the value so far and the item, and gives the next value.
     Fold,
@@ -206,6 +214,10 @@ impl Kind {
             Self::Amount => "Amount",
             Self::Currency => "Currency",
             Self::Sort => "Sort",
+            Self::Map(_) => "Map",
+            Self::Put => "Put",
+            Self::Lookup => "Lookup",
+            Self::Keys => "Keys",
             Self::Mul => "Mul",
             Self::Less => "Less",
             Self::If => "If",

@@ -299,6 +299,89 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         }
     }
 
+    // Maps: keys in order, each once; a DateTime value has ":" inside.
+    let words = Type::map(Type::Text, Type::Int);
+    let maps: [(Type, &[&str]); 6] = [
+        (
+            words.clone(),
+            &[
+                "{}",
+                r#"{"": 0, "a": 1, "b, c": -2, "é": 3, "\u{1F600}": 4}"#,
+                r#"{"b": 1, "a": 2}"#,
+                r#"{"a": 1, "a": 2}"#,
+                "{a: 1}",
+                r#"{"a":1}"#,
+                r#"{"a": 1,}"#,
+                r#"{"a": 1"#,
+            ],
+        ),
+        (
+            Type::map(Type::Int, Type::DateTime),
+            &["{-1: 2026-12-21T09:00:00+03:00, 7: 2026-12-21T09:00:00Z}"],
+        ),
+        (
+            Type::map(Type::Decimal, Type::Money),
+            &["{1.0: 2.50 USD, 1.5: 1 EUR}", "{1: 1 USD, 1.0: 2 USD}"],
+        ),
+        (
+            Type::map(Type::Date, Type::list(Type::Text)),
+            &[r#"{2026-12-21: ["a"], 2027-01-01: []}"#],
+        ),
+        (
+            Type::map(Type::Duration, Type::option(Type::Bool)),
+            &["{-1s: None, 90s: Some(true)}"],
+        ),
+        (
+            Type::list(Type::map(Type::Int, Type::Text)),
+            &[r#"[{}, {1: "}"}]"#],
+        ),
+    ];
+    for (ty, texts) in maps {
+        let same = kit.same(ty.clone());
+        let text = kit.param(0, 0, Type::Text);
+        let parse = kit.add(Kind::Parse(ty.clone()), &[text]);
+        let parse = kit.function(vec![Type::Text], Type::option(ty.clone()), parse);
+        let x = kit.param(0, 0, ty.clone());
+        let show = kit.add(Kind::Show, &[x]);
+        let show = kit.function(vec![ty], Type::Text, show);
+        for program in [same, parse, show] {
+            cases.extend(texts.iter().map(|text| (program, vec![text.to_string()])));
+        }
+    }
+    // Put, Lookup, Keys and Equal on a map, a key and a value.
+    let (map, key, value) = (
+        kit.param(0, 0, words.clone()),
+        kit.param(0, 1, Type::Text),
+        kit.param(0, 2, Type::Int),
+    );
+    let params = vec![words.clone(), Type::Text, Type::Int];
+    let put = kit.add(Kind::Put, &[map, key, value]);
+    let found = kit.add(Kind::Lookup, &[put, key]);
+    let missing = kit.add(Kind::Lookup, &[map, key]);
+    let keys = kit.add(Kind::Keys, &[put]);
+    let same_map = kit.add(Kind::Equal, &[put, map]);
+    let empty = kit.add(Kind::Map(words.clone()), &[]);
+    let fresh = kit.add(Kind::Put, &[empty, key, value]);
+    for (body, result) in [
+        (put, words.clone()),
+        (found, Type::option(Type::Int)),
+        (missing, Type::option(Type::Int)),
+        (keys, Type::list(Type::Text)),
+        (same_map, Type::Bool),
+        (fresh, words),
+    ] {
+        let program = kit.function(params.clone(), result, body);
+        for (m, k, v) in [
+            ("{}", "a", "1"),
+            (r#"{"a": 1, "c": 3}"#, "b", "2"),
+            (r#"{"a": 1, "c": 3}"#, "c", "3"),
+            (r#"{"a": 1, "c": 3}"#, "c", "-3"),
+            (r#"{"z": 1}"#, "é", "0"),
+        ] {
+            cases.push((program, vec![m.into(), k.into(), v.into()]));
+        }
+    }
+
     // Sort keeps equal items in order; text is in UTF-8 byte order.
     let sorts: [(Type, &[&str]); 7] = [
         (
@@ -879,7 +962,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("19 of 2336 cases differ:\nFn "),
+            error.starts_with("19 of 2408 cases differ:\nFn "),
             "{error}"
         );
     }

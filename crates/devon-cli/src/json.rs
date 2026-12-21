@@ -63,6 +63,10 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
         "List" => Kind::List(to_type(&json["type"])?),
         "Size" => Kind::Size,
         "Sort" => Kind::Sort,
+        "Map" => Kind::Map(to_type(&json["type"])?),
+        "Put" => Kind::Put,
+        "Lookup" => Kind::Lookup,
+        "Keys" => Kind::Keys,
         "Get" => Kind::Get,
         "Append" => Kind::Append,
         "Fold" => Kind::Fold,
@@ -190,6 +194,9 @@ fn to_type(json: &Value) -> Result<Type> {
                 .map(to_type)
                 .collect::<Result<_>>()?,
         )),
+        Value::Object(parts) if parts.contains_key("key") => {
+            Ok(Type::map(to_type(&json["key"])?, to_type(&json["value"])?))
+        }
         Value::Object(parts) if parts.contains_key("ok") => Ok(Type::result(
             to_type(&json["ok"])?,
             to_type(&json["error"])?,
@@ -230,7 +237,9 @@ pub fn from_node(node: &Node, show: impl Fn(Hash) -> String) -> Value {
             "query": route.query,
             "body": route.body,
         }),
-        Kind::None(ty) | Kind::Parse(ty) | Kind::List(ty) => json!({ "type": from_type(ty) }),
+        Kind::None(ty) | Kind::Parse(ty) | Kind::List(ty) | Kind::Map(ty) => {
+            json!({ "type": from_type(ty) })
+        }
         Kind::Field(index) => json!({ "index": index }),
         Kind::Ok(error) => json!({ "error": from_type(error) }),
         Kind::Err(ok) => json!({ "ok": from_type(ok) }),
@@ -256,6 +265,7 @@ fn from_type(ty: &Type) -> Value {
         Type::List(item) => json!({ "list": from_type(item) }),
         Type::Tuple(items) => json!({ "tuple": items.iter().map(from_type).collect::<Vec<_>>() }),
         Type::Result(ok, error) => json!({ "ok": from_type(ok), "error": from_type(error) }),
+        Type::Map(key, value) => json!({ "key": from_type(key), "value": from_type(value) }),
         simple => simple.to_string().into(),
     }
 }

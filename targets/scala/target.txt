@@ -126,6 +126,8 @@ ty("Result", {0}, {1})
 ty("List", {0})
 == type Tuple
 ty("Tuple", Seq[String]({items})*)
+== type Map
+ty("Map", {0}, {1})
 == plain
 Int Bool Text Option Result
 == program

@@ -393,6 +393,10 @@ fn functions(
             | Kind::List(_)
             | Kind::Size
             | Kind::Sort
+            | Kind::Map(_)
+            | Kind::Put
+            | Kind::Lookup
+            | Kind::Keys
             | Kind::Get
             | Kind::Append
             | Kind::Split

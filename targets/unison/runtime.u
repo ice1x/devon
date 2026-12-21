@@ -28,6 +28,8 @@ type V
   | P Nat Nat
   | L [V]
   | Tu [V]
+  -- Pairs of a key and a value, with the keys in order.
+  | Mp [(V, V)]
   -- A type: the data of a Parse node.
   | Y Ty
 
@@ -335,6 +337,7 @@ show = cases
   F shown _ _ -> shown
   L vs -> "[" Text.++ showItems vs Text.++ "]"
   Tu vs -> "(" Text.++ showItems vs Text.++ ")"
+  Mp ps -> "{" Text.++ showPairs ps Text.++ "}"
   _ -> "?"
 
 showItems : [V] -> Text
@@ -342,6 +345,36 @@ showItems = cases
   [] -> ""
   [v] -> showIn v
   v +: rest -> showIn v Text.++ ", " Text.++ showItems rest
+
+showPairs : [(V, V)] -> Text
+showPairs = cases
+  [] -> ""
+  [(k, v)] -> showIn k Text.++ ": " Text.++ showIn v
+  (k, v) +: rest -> showIn k Text.++ ": " Text.++ showIn v Text.++ ", " Text.++ showPairs rest
+
+keysOf : [(V, V)] -> [V]
+keysOf = cases
+  [] -> []
+  (k, _) +: rest -> k +: keysOf rest
+
+valuesOf : [(V, V)] -> [V]
+valuesOf = cases
+  [] -> []
+  (_, v) +: rest -> v +: valuesOf rest
+
+-- A map with this key set to this value.
+putPair : V -> V -> [(V, V)] -> [(V, V)]
+putPair k v = cases
+  [] -> [(k, v)]
+  (x, w) +: rest ->
+    if vLess x k then (x, w) +: putPair k v rest
+    else if vLess k x then (k, v) +: ((x, w) +: rest)
+    else (k, v) +: rest
+
+lookupPair : V -> [(V, V)] -> V
+lookupPair k = cases
+  [] -> No
+  (x, w) +: rest -> if vLess x k then lookupPair k rest else if vLess k x then No else Op "Some" w
 
 -- A value inside another one: text is quoted, so it can be read back.
 showIn : V -> Text
@@ -363,6 +396,7 @@ vEqual a b =
     (Op x v, Op y w) -> (x == y) && vEqual v w
     (L xs, L ys) -> listEqual xs ys
     (Tu xs, Tu ys) -> listEqual xs ys
+    (Mp xs, Mp ys) -> listEqual (keysOf xs) (keysOf ys) && listEqual (valuesOf xs) (valuesOf ys)
     _ -> a == b
 
 listEqual : [V] -> [V] -> Boolean
@@ -473,7 +507,8 @@ starts : Text -> Text -> Boolean
 starts part t = Text.take (Text.size part) t == part
 
 -- A value inside a compound show form and the rest of the text. Text is
--- quoted; other simple values end before ",", ")" or "]".
+-- quoted. Other simple values end before ",", ")", "]", "}" or, but for
+-- DateTime, ":".
 inside : Ty -> Text -> Optional (V, Text)
 inside ty s =
   match ty with
@@ -491,16 +526,45 @@ inside ty s =
       match items "(" ")" (n -> List.at n types) s with
         Some (vs, rest) -> if List.size vs == List.size types then Some (Tu vs, rest) else None
         None -> None
+    Ty "Map" [k, v] -> mapPairs k v s
     Ty name _ ->
-      end = stop s 0
+      end = stop (name == "DateTime") s 0
       match read name (Text.take end s) with
         Some v -> Some (v, Text.drop end s)
         None -> None
 
-stop : Text -> Nat -> Nat
-stop s at =
+stop : Boolean -> Text -> Nat -> Nat
+stop moment s at =
   c = charAt at s
-  if (c == "") || (c == ",") || (c == ")") || (c == "]") then at else stop s (at Nat.+ 1)
+  if (c == "") || (c == ",") || (c == ")") || (c == "]") || (c == "}") || ((c == ":") && not moment) then at
+  else stop moment s (at Nat.+ 1)
+
+-- `{key: value, ...}`, with each key once and in order.
+mapPairs : Ty -> Ty -> Text -> Optional (V, Text)
+mapPairs keyType valueType s =
+  go ps last rest =
+    if charAt 0 rest == "}" then Some (Mp ps, Text.drop 1 rest)
+    else
+      after =
+        if List.size ps == 0 then Some rest
+        else if starts ", " rest then Some (Text.drop 2 rest)
+        else None
+      match after with
+        None -> None
+        Some r ->
+          match inside keyType r with
+            None -> None
+            Some (k, afterKey) ->
+              ordered =
+                match last with
+                  Some x -> vLess x k
+                  None -> true
+              if ordered && starts ": " afterKey then
+                match inside valueType (Text.drop 2 afterKey) with
+                  Some (v, next) -> go (ps :+ (k, v)) (Some k) next
+                  None -> None
+              else None
+  if starts "{" s then go [] None (Text.drop 1 s) else None
 
 quoted : Text -> Text -> Optional (V, Text)
 quoted word s =
@@ -626,6 +690,10 @@ strict kind hash data inputs =
             None -> failed "no such field"
         _ -> failed "bad field node"
     ("Size", [L vs]) -> I (Nat.toInt (List.size vs))
+    ("Map", []) -> Mp []
+    ("Put", [Mp ps, k, v]) -> Mp (putPair k v ps)
+    ("Lookup", [Mp ps, k]) -> lookupPair k ps
+    ("Keys", [Mp ps]) -> L (keysOf ps)
     ("Sort", [L vs]) -> if mixed vs then failed "the two amounts have different currencies" else L (sortV vs)
     ("Get", [L vs, I at]) ->
       if at < +0 then No

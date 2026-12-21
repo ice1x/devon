@@ -323,12 +323,38 @@ class Tuple {
   }
 }
 
+// Pairs of a key and a value, with the keys in order.
+class Dict {
+  keys: Value[];
+  values: Value[];
+  constructor(keys: Value[], values: Value[]) {
+    this.keys = keys;
+    this.values = values;
+  }
+
+  // The first place whose key is not less than this key, and whether it is this key.
+  place(key: Value): [number, boolean] {
+    let at = 0;
+    while (at < this.keys.length && less(this.keys[at], key)) at++;
+    return [at, at < this.keys.length && !less(key, this.keys[at])];
+  }
+
+  put(key: Value, value: Value): Dict {
+    const [at, found] = this.place(key);
+    const [keys, values] = [[...this.keys], [...this.values]];
+    keys.splice(at, found ? 1 : 0, key);
+    values.splice(at, found ? 1 : 0, value);
+    return new Dict(keys, values);
+  }
+}
+
 // The text form of a value, the same as in the interpreter.
 function text(value: Value): string {
   if (value instanceof Fn) return "fn " + value.site.hash;
   if (value instanceof Opt) return value.tag === "None" ? "None" : `${value.tag}(${inner(value.value)})`;
   if (Array.isArray(value)) return "[" + value.map(inner).join(", ") + "]";
   if (value instanceof Tuple) return "(" + value.items.map(inner).join(", ") + ")";
+  if (value instanceof Dict) return "{" + value.keys.map((k: Value, at: number) => `${inner(k)}: ${inner(value.values[at])}`).join(", ") + "}";
   return String(value);
 }
 
@@ -347,6 +373,7 @@ function equal(a: Value, b: Value): boolean {
   if (a instanceof Span) return a.millis === b.millis;
   if (Array.isArray(a)) return a.length === b.length && a.every((item, at) => equal(item, b[at]));
   if (a instanceof Tuple) return equal(a.items, b.items);
+  if (a instanceof Dict) return equal(a.keys, b.keys) && equal(a.values, b.values);
   return a === b;
 }
 
@@ -429,7 +456,8 @@ function typeText(ty: Value): string {
 }
 
 // A value inside a compound text form and where it ends. Text is
-// quoted; other simple values end before ",", ")" or "]".
+// quoted. Other simple values end before ",", ")", "]", "}" or, but for
+// DateTime, ":".
 function inside(ty: Value, s: string, at: number): [Value, number] | null {
   if (ty === "Text") {
     if (s[at] !== '"') return null;
@@ -447,7 +475,7 @@ function inside(ty: Value, s: string, at: number): [Value, number] | null {
   }
   if (ty === undefined) return null;
   if (!Array.isArray(ty)) {
-    const end = s.slice(at).search(/[,)\]]/);
+    const end = s.slice(at).search(ty === "DateTime" ? /[,)\]}]/ : /[,)\]}:]/);
     const stop = end < 0 ? s.length : at + end;
     try {
       return [read(ty, s.slice(at, stop)), stop];
@@ -460,8 +488,29 @@ function inside(ty: Value, s: string, at: number): [Value, number] | null {
   if (kind === "Option") return s.startsWith("None", at) ? [new Opt("None"), at + 4] : wrapped("Some", types[0], s, at);
   if (kind === "Result") return wrapped("Ok", types[0], s, at) ?? wrapped("Err", types[1], s, at);
   if (kind === "List") return items(s, at, "[", "]", () => types[0]);
+  if (kind === "Map") return pairs(types[0], types[1], s, at);
   const got = items(s, at, "(", ")", (n) => types[n]);
   return got && got[0].length === types.length ? [new Tuple(got[0]), got[1]] : null;
+}
+
+// `{key: value, ...}`, with each key once and in order.
+function pairs(keyType: Value, valueType: Value, s: string, at: number): [Value, number] | null {
+  if (s[at] !== "{") return null;
+  const map = new Dict([], []);
+  for (at++; s[at] !== "}"; ) {
+    if (map.keys.length > 0) {
+      if (!s.startsWith(", ", at)) return null;
+      at += 2;
+    }
+    const key = inside(keyType, s, at);
+    const value = key && s.startsWith(": ", key[1]) ? inside(valueType, s, key[1] + 2) : null;
+    if (!key || !value) return null;
+    if (map.keys.length > 0 && !less(map.keys[map.keys.length - 1], key[0])) return null;
+    map.keys.push(key[0]);
+    map.values.push(value[0]);
+    at = value[1];
+  }
+  return [map, at + 1];
 }
 
 // `tag(value)`, as in Some(5).
@@ -525,6 +574,13 @@ class Site {
     if (kind === "Currency") return inputs[0].currency;
     if (kind === "Field") return inputs[0].items[this.data];
     if (kind === "Size") return BigInt(inputs[0].length);
+    if (kind === "Map") return new Dict([], []);
+    if (kind === "Put") return inputs[0].put(inputs[1], inputs[2]);
+    if (kind === "Lookup") {
+      const [at, found] = inputs[0].place(inputs[1]);
+      return found ? new Opt("Some", inputs[0].values[at]) : new Opt("None");
+    }
+    if (kind === "Keys") return [...inputs[0].keys];
     if (kind === "Sort") {
       const items = [...inputs[0]];
       if (items.some((item) => item instanceof Money && item.currency !== items[0].currency)) {
