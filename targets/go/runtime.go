@@ -448,7 +448,7 @@ func text(value Value) string {
 		if v.tag == "None" {
 			return "None"
 		}
-		return v.tag + "(" + text(v.value) + ")"
+		return v.tag + "(" + inner(v.value) + ")"
 	case Money:
 		return v.amount.String() + " " + v.currency
 	case List:
@@ -462,9 +462,17 @@ func text(value Value) string {
 func texts(items []Value) string {
 	parts := make([]string, len(items))
 	for at, item := range items {
-		parts[at] = text(item)
+		parts[at] = inner(item)
 	}
 	return strings.Join(parts, ", ")
+}
+
+// A value inside another one: text is quoted, so it can be read back.
+func inner(value Value) string {
+	if word, ok := value.(string); ok {
+		return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(word) + `"`
+	}
+	return text(value)
 }
 
 func equal(a, b Value) bool {
@@ -573,7 +581,7 @@ func mul(a, b Value) (Value, bool) {
 func read(ty Value, value string) Value {
 	got, ok := parse(ty, value)
 	if !ok {
-		panic(fault(fmt.Sprintf("argument \"%s\" is not a value of type %v", value, ty)))
+		panic(fault(fmt.Sprintf("argument \"%s\" is not a value of type %s", value, typeText(ty))))
 	}
 	return got
 }
@@ -604,8 +612,116 @@ func parse(ty Value, value string) (got Value, ok bool) {
 		got, ok = parseDateTime(value)
 	case "Duration":
 		got, ok = parseDuration(value)
+	default:
+		if _, compound := ty.([]Value); compound {
+			var rest string
+			got, rest, ok = inside(ty, value)
+			ok = ok && rest == ""
+		}
 	}
 	return got, ok
+}
+
+// A type as the interpreter prints it.
+func typeText(ty Value) string {
+	shape, ok := ty.([]Value)
+	if !ok {
+		return ty.(string)
+	}
+	parts := make([]string, len(shape)-1)
+	for at, item := range shape[1:] {
+		parts[at] = typeText(item)
+	}
+	if shape[0] == "Tuple" {
+		return "(" + strings.Join(parts, ", ") + ")"
+	}
+	return fmt.Sprint(shape[0]) + "<" + strings.Join(parts, ", ") + ">"
+}
+
+// A value inside a compound text form, and the rest of the text. Text
+// is quoted; other simple values end before ",", ")" or "]".
+func inside(ty Value, s string) (Value, string, bool) {
+	shape, compound := ty.([]Value)
+	switch {
+	case ty == "Text":
+		if !strings.HasPrefix(s, `"`) {
+			return nil, "", false
+		}
+		var word strings.Builder
+		for at := 1; at < len(s); at++ {
+			switch c := s[at]; c {
+			case '"':
+				return word.String(), s[at+1:], true
+			case '\\':
+				at++
+				if at == len(s) || (s[at] != '"' && s[at] != '\\') {
+					return nil, "", false
+				}
+				word.WriteByte(s[at])
+			default:
+				word.WriteByte(c)
+			}
+		}
+		return nil, "", false
+	case !compound:
+		end := strings.IndexAny(s, ",)]")
+		if end < 0 {
+			end = len(s)
+		}
+		got, ok := parse(ty, s[:end])
+		return got, s[end:], ok
+	case shape[0] == "Option":
+		if rest, ok := strings.CutPrefix(s, "None"); ok {
+			return Opt{"None", nil}, rest, true
+		}
+		return wrapped("Some", shape[1], s)
+	case shape[0] == "Result":
+		if got, rest, ok := wrapped("Ok", shape[1], s); ok {
+			return got, rest, true
+		}
+		return wrapped("Err", shape[2], s)
+	case shape[0] == "List":
+		values, rest, ok := items(s, "[", "]", func(int) Value { return shape[1] })
+		return List(values), rest, ok
+	}
+	values, rest, ok := items(s, "(", ")", func(at int) Value {
+		if at+1 < len(shape) {
+			return shape[at+1]
+		}
+		return nil
+	})
+	return Tuple(values), rest, ok && len(values) == len(shape)-1
+}
+
+// `tag(value)`, as in Some(5).
+func wrapped(tag string, ty Value, s string) (Value, string, bool) {
+	rest, ok := strings.CutPrefix(s, tag+"(")
+	if !ok {
+		return nil, "", false
+	}
+	got, rest, ok := inside(ty, rest)
+	rest, closed := strings.CutPrefix(rest, ")")
+	return Opt{tag, got}, rest, ok && closed
+}
+
+// Values between `open` and `close`, with ", " between them.
+func items(s, open, close string, ty func(int) Value) ([]Value, string, bool) {
+	rest, ok := strings.CutPrefix(s, open)
+	values := []Value{}
+	for ok && !strings.HasPrefix(rest, close) {
+		if len(values) > 0 {
+			if rest, ok = strings.CutPrefix(rest, ", "); !ok {
+				break
+			}
+		}
+		var got Value
+		got, rest, ok = inside(ty(len(values)), rest)
+		values = append(values, got)
+	}
+	if !ok {
+		return nil, "", false
+	}
+	return values, rest[len(close):], true
 }
 
 // A node inside the code.

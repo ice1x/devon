@@ -348,7 +348,7 @@ final class Main {
   // The text form of a value, the same as in the interpreter.
   static String text(Object value) {
     if (value instanceof Fn fn) return "fn " + fn.site.hash;
-    if (value instanceof Opt o) return o.tag.equals("None") ? "None" : o.tag + "(" + text(o.value) + ")";
+    if (value instanceof Opt o) return o.tag.equals("None") ? "None" : o.tag + "(" + inner(o.value) + ")";
     if (value instanceof Money m) return m.amount + " " + m.currency;
     if (value instanceof Date d) return showDate(d.days);
     if (value instanceof DateTime d) return showDateTime(d);
@@ -360,8 +360,14 @@ final class Main {
 
   static String texts(List<?> items) {
     List<String> parts = new ArrayList<>();
-    for (Object item : items) parts.add(text(item));
+    for (Object item : items) parts.add(inner(item));
     return String.join(", ", parts);
+  }
+
+  // A value inside another one: text is quoted, so it can be read back.
+  static String inner(Object value) {
+    if (!(value instanceof String s)) return text(value);
+    return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
   }
 
   static boolean equal(Object a, Object b) {
@@ -481,8 +487,101 @@ final class Main {
       case "Duration":
         return parseDuration(value);
       default:
-        return null;
+        String name = (String) type;
+        if (name.indexOf('<') < 0 && name.indexOf('(') < 0) return null;
+        Got got = inside(name, value, 0);
+        return got != null && got.at == value.length() ? got.value : null;
     }
+  }
+
+  record Got(Object value, int at) {}
+
+  record Items(List<Object> values, int at) {}
+
+  // The types inside "List<A>" or "(A, B)": split at commas outside < > and ( ).
+  static List<String> typeArgs(String type) {
+    int open = Math.min(type.indexOf('<') < 0 ? type.length() : type.indexOf('<'), type.indexOf('(') < 0 ? type.length() : type.indexOf('('));
+    String inner = type.substring(open + 1, type.length() - 1);
+    List<String> out = new ArrayList<>();
+    int depth = 0, start = 0;
+    for (int i = 0; i <= inner.length(); i++) {
+      char c = i < inner.length() ? inner.charAt(i) : ',';
+      if (c == '<' || c == '(') depth++;
+      if (c == '>' || c == ')') depth--;
+      if (c == ',' && depth == 0) {
+        if (i > start) out.add(inner.substring(start, i));
+        start = i + 2;
+      }
+    }
+    return out;
+  }
+
+  // `tag(value)`, as in Some(5).
+  static Got wrapped(String tag, String type, String s, int at) {
+    if (!s.startsWith(tag + "(", at)) return null;
+    Got got = inside(type, s, at + tag.length() + 1);
+    if (got == null || !s.startsWith(")", got.at)) return null;
+    return new Got(opt(tag, got.value), got.at + 1);
+  }
+
+  // Values between `open` and `close`, with ", " between them.
+  static Items itemsIn(String s, int at, char open, char close, List<String> types, boolean list) {
+    if (at >= s.length() || s.charAt(at) != open) return null;
+    List<Object> values = new ArrayList<>();
+    for (at++; !(at < s.length() && s.charAt(at) == close); ) {
+      if (!values.isEmpty()) {
+        if (!s.startsWith(", ", at)) return null;
+        at += 2;
+      }
+      int n = list ? 0 : values.size();
+      if (n >= types.size()) return null;
+      Got got = inside(types.get(n), s, at);
+      if (got == null) return null;
+      values.add(got.value);
+      at = got.at;
+    }
+    return new Items(values, at + 1);
+  }
+
+  // A value inside a compound text form and where it ends. Text is
+  // quoted; other simple values end before ",", ")" or "]".
+  static Got inside(String type, String s, int at) {
+    if (type.equals("Text")) {
+      if (at >= s.length() || s.charAt(at) != '"') return null;
+      StringBuilder word = new StringBuilder();
+      for (at++; at < s.length(); at++) {
+        char c = s.charAt(at);
+        if (c == '"') return new Got(word.toString(), at + 1);
+        if (c == '\\') {
+          if (++at == s.length() || (s.charAt(at) != '"' && s.charAt(at) != '\\')) return null;
+          c = s.charAt(at);
+        }
+        word.append(c);
+      }
+      return null;
+    }
+    if (type.indexOf('<') < 0 && type.indexOf('(') < 0) {
+      int end = at;
+      while (end < s.length() && ",)]".indexOf(s.charAt(end)) < 0) end++;
+      Object got = parse(type, s.substring(at, end));
+      return got == null ? null : new Got(got, end);
+    }
+    List<String> types = typeArgs(type);
+    if (type.startsWith("(")) {
+      Items got = itemsIn(s, at, '(', ')', types, false);
+      if (got == null || got.values.size() != types.size()) return null;
+      return new Got(new Tuple(got.values), got.at);
+    }
+    if (type.startsWith("Option<")) {
+      if (s.startsWith("None", at)) return new Got(NONE, at + 4);
+      return wrapped("Some", types.get(0), s, at);
+    }
+    if (type.startsWith("Result<")) {
+      Got got = wrapped("Ok", types.get(0), s, at);
+      return got != null ? got : wrapped("Err", types.get(1), s, at);
+    }
+    Items got = itemsIn(s, at, '[', ']', types, true);
+    return got == null ? null : new Got(got.values, got.at);
   }
 
   static Object read(Object type, String value) {

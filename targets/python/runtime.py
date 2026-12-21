@@ -1,6 +1,7 @@
 # The Devon runtime for Python. Devon puts the code of a program below it.
 import http
 import importlib
+import itertools
 import re
 import sys
 import urllib.parse
@@ -329,30 +330,38 @@ class Fn:
         return self.code(Frame(args, self.env))
 
 
-def text(value):
-    """The text form of a value, the same as in the interpreter."""
+def text(value, inner=False):
+    """The text form of a value, the same as in the interpreter. Text
+    inside another value is quoted."""
     if isinstance(value, bool):
         return "true" if value else "false"
+    if isinstance(value, str):
+        quoted = value.replace("\\", "\\\\").replace('"', '\\"')
+        return f'"{quoted}"' if inner else value
     if isinstance(value, Fn):
         return "fn " + value.site.hash
     if isinstance(value, tuple) and value[0] == "Tuple":
-        return "(" + ", ".join(map(text, value[1:])) + ")"
+        return "(" + ", ".join(text(item, True) for item in value[1:]) + ")"
     if isinstance(value, tuple):
-        return value[0] + "".join(f"({text(inner)})" for inner in value[1:])
+        return value[0] + "".join(f"({text(item, True)})" for item in value[1:])
     if isinstance(value, list):
-        return "[" + ", ".join(map(text, value)) + "]"
+        return "[" + ", ".join(text(item, True) for item in value) + "]"
     return str(value)
 
 
 def read(ty, value):
     """A value of a type from its text form."""
-    if ty == "Text":
+    if isinstance(ty, tuple):
+        got = inside(ty, value, 0)
+        if got and got[1] == len(value):
+            return got[0]
+    elif ty == "Text":
         return value
-    if ty == "Bool" and value in ("true", "false"):
+    elif ty == "Bool" and value in ("true", "false"):
         return value == "true"
-    if ty == "Int" and re.fullmatch("[+-]?[0-9]+", value) and fits(int(value)):
+    elif ty == "Int" and re.fullmatch("[+-]?[0-9]+", value) and fits(int(value)):
         return int(value)
-    if ty == "Money" and " " in value:
+    elif ty == "Money" and " " in value:
         amount, currency = value.split(" ", 1)
         amount = Dec.parse(amount)
         if amount and re.fullmatch("[A-Z]{3}", currency):
@@ -361,7 +370,85 @@ def read(ty, value):
     value_read = parse and value.isascii() and parse.parse(value)
     if value_read:
         return value_read
-    raise ValueError(f'argument "{value}" is not a value of type {ty}')
+    raise ValueError(f'argument "{value}" is not a value of type {type_text(ty)}')
+
+
+def type_text(ty):
+    """A type as the interpreter prints it."""
+    if isinstance(ty, str):
+        return ty
+    inner = ", ".join(map(type_text, ty[1:]))
+    return f"({inner})" if ty[0] == "Tuple" else f"{ty[0]}<{inner}>"
+
+
+def inside(ty, s, at):
+    """A value inside a compound text form and where it ends, or None.
+    Text is quoted; other simple values end before ",", ")" or "]"."""
+    if ty == "Text":
+        if not s.startswith('"', at):
+            return None
+        word, at = [], at + 1
+        while at < len(s):
+            c = s[at]
+            if c == '"':
+                return "".join(word), at + 1
+            if c == "\\":
+                at += 1
+                if at == len(s) or s[at] not in '"\\':
+                    return None
+                c = s[at]
+            word.append(c)
+            at += 1
+        return None
+    if isinstance(ty, str):
+        ends = [i for i in (s.find(c, at) for c in ",)]") if i >= 0]
+        end = min(ends, default=len(s))
+        try:
+            return read(ty, s[at:end]), end
+        except ValueError:
+            return None
+    kind = ty[0]
+    if kind == "Option":
+        if s.startswith("None", at):
+            return ("None",), at + 4
+        return wrapped("Some", ty[1], s, at)
+    if kind == "Result":
+        return wrapped("Ok", ty[1], s, at) or wrapped("Err", ty[2], s, at)
+    types = iter(ty[1:]) if kind == "Tuple" else itertools.repeat(ty[1])
+    got = items(s, at, "([" [kind == "List"], ")]"[kind == "List"], types)
+    if not got or kind == "List":
+        return got
+    values, at = got
+    return (("Tuple", *values), at) if len(values) == len(ty) - 1 else None
+
+
+def wrapped(tag, ty, s, at):
+    """`tag(value)`, as in Some(5)."""
+    if not s.startswith(tag + "(", at):
+        return None
+    got = inside(ty, s, at + len(tag) + 1)
+    if got and s.startswith(")", got[1]):
+        return (tag, got[0]), got[1] + 1
+    return None
+
+
+def items(s, at, open, close, types):
+    """Values between `open` and `close`, with ", " between them."""
+    if not s.startswith(open, at):
+        return None
+    values, at = [], at + 1
+    while not s.startswith(close, at):
+        if values:
+            if not s.startswith(", ", at):
+                return None
+            at += 2
+        ty = next(types, None)
+        got = ty and inside(ty, s, at)
+        if not got:
+            return None
+        values.append(got[0])
+        at = got[1]
+    return values, at + 1
 
 
 def to_python(value):

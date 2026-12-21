@@ -30,21 +30,27 @@ pub enum Value {
 }
 
 impl Value {
-    /// The type of a value that can be an argument of a program.
-    fn simple_type(&self) -> Option<Type> {
-        Some(match self {
-            Self::Int(_) => Type::Int,
-            Self::Bool(_) => Type::Bool,
-            Self::Text(_) => Type::Text,
-            Self::Decimal(_) => Type::Decimal,
-            Self::Money(..) => Type::Money,
-            Self::Date(_) => Type::Date,
-            Self::DateTime(_) => Type::DateTime,
-            Self::Duration(_) => Type::Duration,
-            Self::Fn(_) | Self::Option(_) | Self::Result(_) | Self::List(_) | Self::Tuple(_) => {
-                return None;
+    /// Is this a value of the type? An empty list fits any list type.
+    fn fits(&self, ty: &Type) -> bool {
+        match (self, ty) {
+            (Self::Int(_), Type::Int)
+            | (Self::Bool(_), Type::Bool)
+            | (Self::Text(_), Type::Text)
+            | (Self::Decimal(_), Type::Decimal)
+            | (Self::Money(..), Type::Money)
+            | (Self::Date(_), Type::Date)
+            | (Self::DateTime(_), Type::DateTime)
+            | (Self::Duration(_), Type::Duration)
+            | (Self::Option(None), Type::Option(_)) => true,
+            (Self::Option(Some(value)), Type::Option(ty))
+            | (Self::Result(Ok(value)), Type::Result(ty, _))
+            | (Self::Result(Err(value)), Type::Result(_, ty)) => value.fits(ty),
+            (Self::List(items), Type::List(ty)) => items.iter().all(|item| item.fits(ty)),
+            (Self::Tuple(items), Type::Tuple(types)) => {
+                items.len() == types.len() && items.iter().zip(types).all(|(v, ty)| v.fits(ty))
             }
-        })
+            _ => false,
+        }
     }
 
     /// Read a value of this type from its text form.
@@ -61,11 +67,83 @@ impl Value {
             Type::Money => text.split_once(' ').and_then(|(amount, currency)| {
                 Some(Self::Money(amount.parse().ok()?, currency.parse().ok()?))
             }),
-            Type::Fn(_) | Type::Option(_) | Type::Result(..) | Type::List(_) | Type::Tuple(_) => {
-                return Err(format!("a value of type {ty} cannot be an argument here"));
-            }
+            Type::Fn(_) => return Err(format!("a value of type {ty} cannot be an argument")),
+            _ => match Self::read(ty, text) {
+                Some((value, "")) => Some(value),
+                _ => None,
+            },
         };
         value.ok_or_else(|| format!("argument \"{text}\" is not a value of type {ty}"))
+    }
+
+    /// Read a value inside a compound text form: give it and the rest.
+    /// Text is quoted here; other simple values end before `,`, `)` or `]`.
+    fn read<'t>(ty: &Type, text: &'t str) -> Option<(Self, &'t str)> {
+        let inside = |open: &str, ty, close| {
+            let (value, rest) = Self::read(ty, text.strip_prefix(open)?)?;
+            Some((value, rest.strip_prefix(close)?))
+        };
+        let wrap = |value: Self| Rc::new(value);
+        Some(match ty {
+            Type::Text => {
+                let mut word = String::new();
+                let mut chars = text.strip_prefix('"')?.char_indices();
+                loop {
+                    match chars.next()? {
+                        (at, '"') => break (Self::Text(word.into()), &text[at + 2..]),
+                        (_, '\\') => match chars.next()? {
+                            (_, c @ ('"' | '\\')) => word.push(c),
+                            _ => return None,
+                        },
+                        (_, c) => word.push(c),
+                    }
+                }
+            }
+            Type::Option(inner) => match text.strip_prefix("None") {
+                Some(rest) => (Self::Option(None), rest),
+                None => {
+                    inside("Some(", inner, ")").map(|(v, r)| (Self::Option(Some(wrap(v))), r))?
+                }
+            },
+            Type::Result(ok, error) => match inside("Ok(", ok, ")") {
+                Some((v, rest)) => (Self::Result(Ok(wrap(v))), rest),
+                None => inside("Err(", error, ")").map(|(v, r)| (Self::Result(Err(wrap(v))), r))?,
+            },
+            Type::List(inner) => {
+                let (items, rest) = Self::items(text, "[", &mut std::iter::repeat(&**inner), "]")?;
+                (Self::List(items.into()), rest)
+            }
+            Type::Tuple(types) => {
+                let (items, rest) = Self::items(text, "(", &mut types.iter(), ")")?;
+                (items.len() == types.len()).then_some(())?;
+                (Self::Tuple(items.into()), rest)
+            }
+            Type::Fn(_) => return None,
+            simple => {
+                let end = text.find([',', ')', ']']).unwrap_or(text.len());
+                (Self::parse(simple, &text[..end]).ok()?, &text[end..])
+            }
+        })
+    }
+
+    /// Items between `open` and `close`, with ", " between them.
+    fn items<'t, 'y>(
+        text: &'t str,
+        open: &str,
+        types: &mut impl Iterator<Item = &'y Type>,
+        close: &str,
+    ) -> Option<(Vec<Self>, &'t str)> {
+        let mut rest = text.strip_prefix(open)?;
+        let mut items = vec![];
+        while !rest.starts_with(close) {
+            if !items.is_empty() {
+                rest = rest.strip_prefix(", ")?;
+            }
+            let (item, after) = Self::read(types.next()?, rest)?;
+            items.push(item);
+            rest = after;
+        }
+        Some((items, &rest[close.len()..]))
     }
 }
 
@@ -150,10 +228,10 @@ impl fmt::Display for Value {
             Self::Date(date) => date.fmt(f),
             Self::DateTime(moment) => moment.fmt(f),
             Self::Duration(duration) => duration.fmt(f),
-            Self::Option(Some(value)) => write!(f, "Some({value})"),
+            Self::Option(Some(value)) => write!(f, "Some({})", Inner(value)),
             Self::Option(None) => f.write_str("None"),
-            Self::Result(Ok(value)) => write!(f, "Ok({value})"),
-            Self::Result(Err(error)) => write!(f, "Err({error})"),
+            Self::Result(Ok(value)) => write!(f, "Ok({})", Inner(value)),
+            Self::Result(Err(error)) => write!(f, "Err({})", Inner(error)),
             Self::List(items) => write_items(f, "[", items, "]"),
             Self::Tuple(items) => write_items(f, "(", items, ")"),
         }
@@ -163,9 +241,23 @@ impl fmt::Display for Value {
 fn write_items(f: &mut fmt::Formatter, open: &str, items: &[Value], close: &str) -> fmt::Result {
     f.write_str(open)?;
     for (i, item) in items.iter().enumerate() {
-        write!(f, "{}{item}", if i == 0 { "" } else { ", " })?;
+        write!(f, "{}{}", if i == 0 { "" } else { ", " }, Inner(item))?;
     }
     f.write_str(close)
+}
+
+/// A value inside another one: text is quoted, so it can be read back.
+struct Inner<'a>(&'a Value);
+
+impl fmt::Display for Inner<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self.0 {
+            Value::Text(text) => {
+                write!(f, "\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+            }
+            value => value.fmt(f),
+        }
+    }
 }
 
 /// Why a run failed.
@@ -286,12 +378,12 @@ impl<'a> Interpreter<'a> {
     /// any other program takes no arguments.
     pub fn run_program(&mut self, hash: Hash, args: Vec<Value>) -> Result<Value, EvalError> {
         let program = self.checker.check(hash).map_err(EvalError::Type)?;
-        let given = args.iter().map(Value::simple_type);
         let params = match &program {
             Type::Fn(signature) => &signature.params[..],
             _ => &[],
         };
-        if !given.eq(params.iter().cloned().map(Some)) {
+        let fits = args.len() == params.len() && args.iter().zip(params).all(|(a, t)| a.fits(t));
+        if !fits {
             return Err(EvalError::Args { program });
         }
         match self.eval(hash)? {
@@ -1210,11 +1302,11 @@ mod tests {
     fn split_and_join_go_between_text_and_lists() {
         let mut g = Graph::default();
         for (text, by, want) in [
-            ("a,b,,c", ",", "[a, b, , c]"),
-            ("", ",", "[]"),
-            ("мир", "", "[м, и, р]"),
+            ("a,b,,c", ",", r#"["a", "b", "", "c"]"#),
+            ("", ",", r#"[""]"#),
+            ("мир", "", r#"["м", "и", "р"]"#),
             ("", "", "[]"),
-            ("abab", "ab", "[, , ]"),
+            ("abab", "ab", r#"["", "", ""]"#),
         ] {
             let (text, by) = (g.text(text), g.text(by));
             assert_eq!(g.two(Kind::Split, text, by), want);
@@ -1259,7 +1351,7 @@ mod tests {
         let pair = g.add(Kind::Tuple, &[one, word]);
         let nested = g.add(Kind::Tuple, &[pair, pair]);
         let show = |g: &Graph, hash| g.eval(hash).unwrap().to_string();
-        assert_eq!(show(&g, nested), "((1, a), (1, a))");
+        assert_eq!(show(&g, nested), r#"((1, "a"), (1, "a"))"#);
         let second = g.add(Kind::Field(1), &[pair]);
         assert_eq!(show(&g, second), "a");
         let empty = g.add(Kind::Tuple, &[]);
@@ -1362,7 +1454,7 @@ mod tests {
         assert_eq!(parse(&mut g, Type::Money, "12.50 USD"), "Some(12.5 USD)");
         assert_eq!(parse(&mut g, Type::Money, "12.50 usd"), "None");
         assert_eq!(parse(&mut g, Type::Int, "42"), "Some(42)");
-        assert_eq!(parse(&mut g, Type::Text, ""), "Some()");
+        assert_eq!(parse(&mut g, Type::Text, ""), "Some(\"\")");
         assert_eq!(g.two(Kind::Less, apple, banana), "true");
         assert_eq!(g.two(Kind::Equal, apple, apple), "true");
     }
@@ -1394,7 +1486,7 @@ mod tests {
             (some, "Some(5)"),
             (none, "None"),
             (ok, "Ok(5)"),
-            (err, "Err(oops)"),
+            (err, r#"Err("oops")"#),
         ] {
             assert_eq!(g.eval(value).unwrap().to_string(), shown);
         }
@@ -1413,6 +1505,77 @@ mod tests {
             let node = g.add(Kind::Match, &inputs);
             assert_eq!(g.eval(node), Ok(Value::Int(want)));
         }
+    }
+
+    #[test]
+    fn compound_values_have_text_forms_that_read_back() {
+        use Type::{Int, Text};
+        let pair = Type::Tuple(vec![Int, Text]);
+        let forms = [
+            (Type::list(Int), "[]"),
+            (Type::list(Int), "[1, -2, 3]"),
+            (
+                Type::list(Text),
+                r#"["a, b", "", "say \"hi\"", "back\\slash", "Привет"]"#,
+            ),
+            (Type::option(Type::option(Int)), "Some(None)"),
+            (Type::option(Type::Money), "Some(12.5 USD)"),
+            (Type::Result(Box::new(Int), Box::new(Text)), r#"Err("no")"#),
+            (Type::Result(Box::new(Int), Box::new(Text)), "Ok(7)"),
+            (pair.clone(), r#"(1, "x)")"#),
+            (Type::list(pair.clone()), r#"[(1, "a"), (2, "]")]"#),
+            (Type::Tuple(vec![]), "()"),
+            (Type::list(Type::list(Type::Date)), "[[2026-12-21], []]"),
+        ];
+        for (ty, text) in forms {
+            let value = Value::parse(&ty, text).unwrap();
+            assert_eq!(value.to_string(), text, "{ty}");
+        }
+        for (ty, text) in [
+            (Type::list(Int), "[1,2]"),
+            (Type::list(Int), "[1, 2,]"),
+            (Type::list(Int), "[ 1]"),
+            (Type::list(Int), "[1] "),
+            (Type::list(Int), "[x]"),
+            (Type::list(Text), "[a]"),
+            (Type::list(Text), r#"["a]"#),
+            (Type::list(Text), r#"["a\n"]"#),
+            (Type::option(Int), "Some(1"),
+            (Type::option(Int), "None()"),
+            (pair.clone(), "(1)"),
+            (pair, r#"(1, "a", 2)"#),
+            (Type::Result(Box::new(Int), Box::new(Text)), "Err(no)"),
+        ] {
+            assert!(Value::parse(&ty, text).is_err(), "{ty} {text}");
+        }
+        // Text alone is not quoted.
+        assert_eq!(Value::parse(&Text, "a\"b").unwrap().to_string(), "a\"b");
+    }
+
+    #[test]
+    fn a_list_can_be_an_argument() {
+        let mut g = Graph::default();
+        let items = g.add(
+            Kind::Param {
+                depth: 0,
+                index: 0,
+                ty: Type::list(Type::Int),
+            },
+            &[],
+        );
+        let size = g.add(Kind::Size, &[items]);
+        let signature = g.add(
+            Kind::Signature(Signature {
+                params: vec![Type::list(Type::Int)],
+                result: Type::Int,
+            }),
+            &[],
+        );
+        let program = g.add(Kind::Fn, &[signature, size]);
+        let list = Value::parse(&Type::list(Type::Int), "[4, 5]").unwrap();
+        assert_eq!(run(&g, program, &[list]), Ok(Value::Int(2)));
+        let wrong = Value::parse(&Type::list(Type::Text), r#"["a"]"#).unwrap();
+        assert!(run(&g, program, &[wrong]).is_err());
     }
 
     #[test]

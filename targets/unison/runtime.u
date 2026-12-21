@@ -28,6 +28,8 @@ type V
   | P Nat Nat
   | L [V]
   | Tu [V]
+  -- A type: the data of a Parse node.
+  | Y Ty
 
 type Frame = Frame [V] (Optional Frame)
 
@@ -329,7 +331,7 @@ show = cases
   Tm m o -> momentText m o
   Du m -> decText (normal (big m) 3) Text.++ "s"
   No -> "None"
-  Op tag v -> tag Text.++ "(" Text.++ show v Text.++ ")"
+  Op tag v -> tag Text.++ "(" Text.++ showIn v Text.++ ")"
   F shown _ _ -> shown
   L vs -> "[" Text.++ showItems vs Text.++ "]"
   Tu vs -> "(" Text.++ showItems vs Text.++ ")"
@@ -338,8 +340,20 @@ show = cases
 showItems : [V] -> Text
 showItems = cases
   [] -> ""
-  [v] -> show v
-  v +: rest -> show v Text.++ ", " Text.++ showItems rest
+  [v] -> showIn v
+  v +: rest -> showIn v Text.++ ", " Text.++ showItems rest
+
+-- A value inside another one: text is quoted, so it can be read back.
+showIn : V -> Text
+showIn = cases
+  T t -> "\"" Text.++ escape t Text.++ "\""
+  v -> show v
+
+escape : Text -> Text
+escape t =
+  c = charAt 0 t
+  if c == "" then ""
+  else (if (c == "\"") || (c == "\\") then "\\" Text.++ c else c) Text.++ escape (Text.drop 1 t)
 
 -- Functions are vEqual when they are the same node.
 vEqual : V -> V -> Boolean
@@ -416,11 +430,90 @@ Optional.map f = cases
 -- A value of a type from its show form.
 parse : Ty -> Text ->{Fail} V
 parse ty value =
+  match readTy ty value with
+    Some v -> v
+    None -> fail ("argument \"" Text.++ value Text.++ "\" is not a value of type " Text.++ tyText ty)
+
+-- A value of a type, if the text is one.
+readTy : Ty -> Text -> Optional V
+readTy ty value =
   match ty with
+    Ty name [] -> read name value
+    _ ->
+      match inside ty value with
+        Some (v, rest) | rest == "" -> Some v
+        _ -> None
+
+starts : Text -> Text -> Boolean
+starts part t = Text.take (Text.size part) t == part
+
+-- A value inside a compound show form and the rest of the text. Text is
+-- quoted; other simple values end before ",", ")" or "]".
+inside : Ty -> Text -> Optional (V, Text)
+inside ty s =
+  match ty with
+    Ty "Text" [] -> if charAt 0 s == "\"" then quoted "" (Text.drop 1 s) else None
+    Ty "Option" [inner] -> if starts "None" s then Some (No, Text.drop 4 s) else wrapped "Some" inner s
+    Ty "Result" [ok, error] ->
+      match wrapped "Ok" ok s with
+        None -> wrapped "Err" error s
+        got -> got
+    Ty "List" [inner] ->
+      match items "[" "]" (_ -> Some inner) s with
+        Some (vs, rest) -> Some (L vs, rest)
+        None -> None
+    Ty "Tuple" types ->
+      match items "(" ")" (n -> List.at n types) s with
+        Some (vs, rest) -> if List.size vs == List.size types then Some (Tu vs, rest) else None
+        None -> None
     Ty name _ ->
-      match read name value with
-        Some v -> v
-        None -> fail ("argument \"" Text.++ value Text.++ "\" is not a value of type " Text.++ tyText ty)
+      end = stop s 0
+      match read name (Text.take end s) with
+        Some v -> Some (v, Text.drop end s)
+        None -> None
+
+stop : Text -> Nat -> Nat
+stop s at =
+  c = charAt at s
+  if (c == "") || (c == ",") || (c == ")") || (c == "]") then at else stop s (at Nat.+ 1)
+
+quoted : Text -> Text -> Optional (V, Text)
+quoted word s =
+  c = charAt 0 s
+  next = charAt 1 s
+  if c == "" then None
+  else if c == "\"" then Some (T word, Text.drop 1 s)
+  else if c == "\\" then
+    if (next == "\"") || (next == "\\") then quoted (word Text.++ next) (Text.drop 2 s) else None
+  else quoted (word Text.++ c) (Text.drop 1 s)
+
+-- `tag(value)`, as in Some(5).
+wrapped : Text -> Ty -> Text -> Optional (V, Text)
+wrapped tag ty s =
+  open = tag Text.++ "("
+  if starts open s then
+    match inside ty (Text.drop (Text.size open) s) with
+      Some (v, rest) -> if charAt 0 rest == ")" then Some (Op tag v, Text.drop 1 rest) else None
+      None -> None
+  else None
+
+-- Values between `open` and `close`, with ", " between them.
+items : Text -> Text -> (Nat -> Optional Ty) -> Text -> Optional ([V], Text)
+items open close typeAt s =
+  go vs rest =
+    if charAt 0 rest == close then Some (vs, Text.drop 1 rest)
+    else
+      after =
+        if List.size vs == 0 then Some rest
+        else if starts ", " rest then Some (Text.drop 2 rest)
+        else None
+      match (after, typeAt (List.size vs)) with
+        (Some r, Some ty) ->
+          match inside ty r with
+            Some (v, next) -> go (vs :+ v) next
+            None -> None
+        _ -> None
+  if starts open s then go [] (Text.drop 1 s) else None
 
 -- A value of the type with this name, if the text is one.
 read : Text -> Text -> Optional V
@@ -460,9 +553,15 @@ isLetters show =
 
 tyText : Ty -> Text
 tyText = cases
+  Ty "Tuple" inner -> "(" Text.++ tyItems inner Text.++ ")"
   Ty name [] -> name
-  Ty "Option" [inner] -> "Option<" Text.++ tyText inner Text.++ ">"
-  Ty name inner -> name
+  Ty name inner -> name Text.++ "<" Text.++ tyItems inner Text.++ ">"
+
+tyItems : [Ty] -> Text
+tyItems = cases
+  [] -> ""
+  [t] -> tyText t
+  t +: rest -> tyText t Text.++ ", " Text.++ tyItems rest
 
 -- The rules of the strict nodes.
 strict : Text -> Text -> V -> [V] ->{Fail} V
@@ -516,8 +615,8 @@ strict kind hash data inputs =
     ("Show", [v]) -> T (show v)
     ("Parse", [T t]) ->
       match data with
-        T name ->
-          match read name t with
+        Y ty ->
+          match readTy ty t with
             Some v -> Op "Some" v
             None -> No
         _ -> failed "bad parse node"
