@@ -455,6 +455,17 @@ fn the_web_server_answers_through_a_route() {
     let run = target.split("\n== run\n").nth(1).unwrap();
     let script = run.lines().nth(2).unwrap();
     answers(Command::new("sh").args(["-c", script]).arg(app).arg("0"));
+
+    // And as a C++ web app.
+    let app = std::path::Path::new(&store).with_file_name("app.cpp");
+    devon(
+        &store,
+        &["export", app.to_str().unwrap(), "--target", "cpp"],
+    );
+    let built = app.with_extension("bin");
+    let compile = ["-std=c++20", "-w", "-o"];
+    output(Command::new("c++").args(compile).args([&built, &app]));
+    answers(Command::new(built).arg("0"));
 }
 
 /// Run a program in the interpreter and as code in each of these
@@ -482,7 +493,7 @@ fn same(store: &str, targets: &[&str], args: &[&str]) -> String {
 fn with_bindings(store: &str, args: &[&str]) -> String {
     same(
         store,
-        &["rust", "python", "go", "typescript", "unison"],
+        &["rust", "python", "go", "typescript", "unison", "cpp"],
         args,
     )
 }
@@ -490,7 +501,7 @@ fn with_bindings(store: &str, args: &[&str]) -> String {
 fn every(store: &str, args: &[&str]) -> String {
     same(
         store,
-        &["rust", "python", "go", "typescript", "unison"],
+        &["rust", "python", "go", "typescript", "unison", "cpp"],
         args,
     )
 }
@@ -552,6 +563,7 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
         &["bind", &parse, "builtins:int", "--target", "python"],
     );
     devon(&store, &["bind", &parse, "strconv:Atoi", "--target", "go"]);
+    devon(&store, &["bind", &parse, "string:stoll", "--target", "cpp"]);
     devon(
         &store,
         &["bind", &parse, "BigInt", "--target", "typescript"],
@@ -807,14 +819,15 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let store = store("targets");
     demo(&store);
     let folder = std::path::Path::new(&store).with_file_name("targets");
-    assert!(devon(&store, &["targets"]).starts_with("rust, go, python, typescript, unison\n"));
+    assert!(devon(&store, &["targets"]).starts_with("rust, cpp, go, python, typescript, unison\n"));
     let said = devon(&store, &["new-target", "loud"]);
     assert_eq!(
         said.trim(),
         format!("python -> {}", folder.join("loud").display())
     );
     assert!(
-        devon(&store, &["targets"]).starts_with("rust, go, loud, python, typescript, unison\n")
+        devon(&store, &["targets"])
+            .starts_with("rust, cpp, go, loud, python, typescript, unison\n")
     );
     let text = fail(&store, &["new-target", "loud"]);
     assert!(text.ends_with("loud is there already"), "{text}");
@@ -840,7 +853,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
-        "error: no target \"cobol\"; there are: rust, go, loud, python, typescript, unison"
+        "error: no target \"cobol\"; there are: rust, cpp, go, loud, python, typescript, unison"
     );
 }
 
@@ -937,4 +950,47 @@ fn typescript_calls_a_bound_function_and_checks_what_it_gives() {
     let text = fail(&store, &["run", "--target", "typescript", &wrong, "x"]);
     let end = r#": the bound function gave "x", which is not a value of type Int"#;
     assert!(text.ends_with(end), "{text}");
+}
+
+#[test]
+fn cpp_calls_a_bound_function_and_checks_its_type_when_it_builds() {
+    let store = store("cpp-bindings");
+    let bound = |name: &str, param: &str, result: &str, function: &str| {
+        let signature =
+            format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
+        let signature = node(&store, &signature);
+        let lock = "00".repeat(32);
+        let json = format!(
+            r#"{{"kind": "External", "package": "cpp", "version": "20", "symbol": "{name}", "lock": "{lock}", "inputs": ["{signature}"]}}"#
+        );
+        let external = node(&store, &json);
+        devon(&store, &["bind", &external, function, "--target", "cpp"]);
+        external
+    };
+    let cpp = |args: &[&str]| devon(&store, &[&["run", "--target", "cpp"], args].concat());
+
+    let abs = bound("abs", "Int", r#""Int""#, "cstdlib:llabs");
+    assert_eq!(cpp(&[&abs, "-5"]), "5\n");
+    let show = bound("show", "Int", r#""Text""#, "string:to_string");
+    assert_eq!(cpp(&[&show, "42"]), "42\n");
+    // An exception is an Err for Result<T, Text>, else an error.
+    let parse = bound(
+        "parse",
+        "Text",
+        r#"{"ok": "Int", "error": "Text"}"#,
+        "string:stoll",
+    );
+    assert_eq!(cpp(&[&parse, "7"]), "Ok(7)\n");
+    // The text of the exception comes from the C++ library.
+    assert!(cpp(&[&parse, "x"]).starts_with("Err(stoll"));
+    let number = bound("number", "Text", r#""Int""#, "string:stoll");
+    let text = fail(&store, &["run", "--target", "cpp", &number, "x"]);
+    assert!(
+        text.contains(": the bound function failed: stoll"),
+        "{text}"
+    );
+    // to_string gives a text, not an Int: the compiler says so.
+    let wrong = bound("wrong", "Int", r#""Int""#, "string:to_string");
+    let text = fail(&store, &["run", "--target", "cpp", &wrong, "5"]);
+    assert!(text.contains("error"), "{text}");
 }

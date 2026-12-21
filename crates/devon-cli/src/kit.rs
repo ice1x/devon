@@ -699,6 +699,12 @@ mod tests {
     }
 
     #[test]
+    fn the_cpp_target_passes_the_kit() {
+        let target = Target::load(&folder("none"), "cpp").unwrap();
+        assert!(check(Some(&target), &folder("cpp")).unwrap() > 1000);
+    }
+
+    #[test]
     fn the_unison_target_passes_the_kit() {
         let target = Target::load(&folder("none"), "unison").unwrap();
         assert!(check(Some(&target), &folder("unison")).unwrap() > 1000);
