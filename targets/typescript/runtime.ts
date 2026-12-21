@@ -525,6 +525,13 @@ class Site {
     if (kind === "Currency") return inputs[0].currency;
     if (kind === "Field") return inputs[0].items[this.data];
     if (kind === "Size") return BigInt(inputs[0].length);
+    if (kind === "Sort") {
+      const items = [...inputs[0]];
+      if (items.some((item) => item instanceof Money && item.currency !== items[0].currency)) {
+        throw this.fail("the two amounts have different currencies");
+      }
+      return items.sort((a, b) => (less(a, b) ? -1 : less(b, a) ? 1 : 0));
+    }
     if (kind === "Get") {
       const [items, at] = inputs;
       return at >= 0n && at < BigInt(items.length) ? new Opt("Some", items[Number(at)]) : new Opt("None");

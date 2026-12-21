@@ -392,6 +392,7 @@ fn functions(
             | Kind::Contains
             | Kind::List(_)
             | Kind::Size
+            | Kind::Sort
             | Kind::Get
             | Kind::Append
             | Kind::Split

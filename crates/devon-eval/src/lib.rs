@@ -467,6 +467,7 @@ impl<'a> Interpreter<'a> {
             | Kind::Slice
             | Kind::Contains
             | Kind::Size
+            | Kind::Sort
             | Kind::Get
             | Kind::Append
             | Kind::Split
@@ -683,6 +684,30 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
             return items.get(*at as usize).cloned().ok_or(Fault::Unchecked);
         }
         (Kind::Size, [List(a)]) => Some(Int(a.len() as i64)),
+        (Kind::Sort, [List(items)]) => {
+            let currency = |item: &Value| match item {
+                Money(_, c) => Some(*c),
+                _ => None,
+            };
+            if items
+                .iter()
+                .any(|item| currency(item) != items.first().and_then(currency))
+            {
+                return Err(Fault::Currency);
+            }
+            let mut items = items.to_vec();
+            // A stable sort: equal items keep their order.
+            items.sort_by(|a, b| match (a, b) {
+                (Int(a), Int(b)) => a.cmp(b),
+                (Decimal(a), Decimal(b)) | (Money(a, _), Money(b, _)) => a.cmp(b),
+                (Date(a), Date(b)) => a.cmp(b),
+                (DateTime(a), DateTime(b)) => a.millis().cmp(&b.millis()),
+                (Duration(a), Duration(b)) => a.cmp(b),
+                (Text(a), Text(b)) => a.cmp(b),
+                _ => std::cmp::Ordering::Equal,
+            });
+            Some(List(items.into()))
+        }
         (Kind::Get, [List(a), Int(at)]) => {
             let item = usize::try_from(*at).ok().and_then(|at| a.get(at));
             Some(Option(item.cloned().map(Rc::new)))
@@ -1550,6 +1575,52 @@ mod tests {
         }
         // Text alone is not quoted.
         assert_eq!(Value::parse(&Text, "a\"b").unwrap().to_string(), "a\"b");
+    }
+
+    #[test]
+    fn sort_keeps_the_order_of_equal_items() {
+        let sort = |ty: Type, text: &str| {
+            let mut g = Graph::default();
+            let list = g.add(
+                Kind::Param {
+                    depth: 0,
+                    index: 0,
+                    ty: Type::list(ty.clone()),
+                },
+                &[],
+            );
+            let sorted = g.add(Kind::Sort, &[list]);
+            let signature = g.add(
+                Kind::Signature(Signature {
+                    params: vec![Type::list(ty.clone())],
+                    result: Type::list(ty.clone()),
+                }),
+                &[],
+            );
+            let program = g.add(Kind::Fn, &[signature, sorted]);
+            let arg = Value::parse(&Type::list(ty), text).unwrap();
+            run(&g, program, &[arg]).map(|v| v.to_string())
+        };
+        assert_eq!(sort(Type::Int, "[3, -1, 2]").unwrap(), "[-1, 2, 3]");
+        assert_eq!(
+            sort(Type::Text, r#"["b", "é", "a", "z"]"#).unwrap(),
+            r#"["a", "b", "z", "é"]"#
+        );
+        // The same moment at two offsets: the first stays first.
+        let moments = "[2026-12-21T12:00:00+03:00, 2026-12-21T09:00:00Z, 2026-12-21T08:00:00Z]";
+        assert_eq!(
+            sort(Type::DateTime, moments).unwrap(),
+            "[2026-12-21T08:00:00+00:00, 2026-12-21T12:00:00+03:00, 2026-12-21T09:00:00+00:00]"
+        );
+        assert_eq!(
+            sort(Type::Money, "[2 USD, 1 USD]").unwrap(),
+            "[1 USD, 2 USD]"
+        );
+        let error = sort(Type::Money, "[2 USD, 1 EUR]").unwrap_err();
+        assert!(
+            error.to_string().contains("different currencies"),
+            "{error}"
+        );
     }
 
     #[test]

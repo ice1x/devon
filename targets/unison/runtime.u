@@ -372,6 +372,31 @@ listEqual xs ys =
     (x +: xr, y +: yr) -> vEqual x y && listEqual xr yr
     _ -> false
 
+-- Money in two currencies?
+mixed : [V] -> Boolean
+mixed = cases
+  a +: rest ->
+    match (a, List.at 0 rest) with
+      (M _ c, Some (M _ d)) | not (c == d) -> true
+      _ -> mixed rest
+  _ -> false
+
+-- A merge sort: equal items keep their order.
+sortV : [V] -> [V]
+sortV = cases
+  [] -> []
+  [v] -> [v]
+  vs ->
+    half = List.size vs Nat./ 2
+    sortMerge (sortV (List.take half vs)) (sortV (List.drop half vs))
+
+sortMerge : [V] -> [V] -> [V]
+sortMerge xs ys =
+  match (xs, ys) with
+    ([], _) -> ys
+    (_, []) -> xs
+    (x +: xr, y +: yr) -> if vLess y x then y +: sortMerge xs yr else x +: sortMerge xr ys
+
 vLess : V -> V -> Boolean
 vLess a b =
   match (a, b) with
@@ -601,6 +626,7 @@ strict kind hash data inputs =
             None -> failed "no such field"
         _ -> failed "bad field node"
     ("Size", [L vs]) -> I (Nat.toInt (List.size vs))
+    ("Sort", [L vs]) -> if mixed vs then failed "the two amounts have different currencies" else L (sortV vs)
     ("Get", [L vs, I at]) ->
       if at < +0 then No
       else

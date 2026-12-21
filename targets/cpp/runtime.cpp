@@ -831,6 +831,14 @@ Value Site::strict(const Values &inputs) {
   if (kind == "Currency") return inputs[0].as<Money>().currency;
   if (kind == "Field") return (*inputs[0].as<Tuple>().items)[data.as<i64>()];
   if (kind == "Size") return i64(inputs[0].as<List>().items->size());
+  if (kind == "Sort") {
+    Values sorted = *inputs[0].as<List>().items;
+    for (const Value &item : sorted)
+      if (item.is<Money>() && item.as<Money>().currency != sorted[0].as<Money>().currency)
+        throw fail("the two amounts have different currencies");
+    std::stable_sort(sorted.begin(), sorted.end(), [](const Value &a, const Value &b) { return less(a, b); });
+    return items(std::move(sorted));
+  }
   if (kind == "Get") {
     const Values &list = *inputs[0].as<List>().items;
     i64 at = inputs[1].as<i64>();

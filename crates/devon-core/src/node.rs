@@ -100,6 +100,8 @@ pub enum Kind {
     Amount,
     /// The currency of money, as `Text`.
     Currency,
+    /// A list in `Less` order; equal items keep their order.
+    Sort,
     /// Run a function on each item of a list, from the first: it gets
     /// the value so far and the item, and gives the next value.
     Fold,
@@ -203,6 +205,7 @@ impl Kind {
             Self::ToInt => "ToInt",
             Self::Amount => "Amount",
             Self::Currency => "Currency",
+            Self::Sort => "Sort",
             Self::Mul => "Mul",
             Self::Less => "Less",
             Self::If => "If",
