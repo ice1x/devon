@@ -472,6 +472,11 @@ Do not start before the PoC is done.
 - [x] 00059 - Text and lists: `Split` text by a separator, `Join` a list of text; in every target and in the kit
 - [x] 00060 - Tuples: type `(T1, ..., Tn)` with fields by place, not by name; `Tuple` makes one, `Field` reads one; field names are labels outside the hash; in every target and in the kit
 - [x] 00061 - Conversions: `Int` to `Decimal`, `Decimal` to `Int` (only whole numbers, else an error), `Amount` and `Currency` of `Money`; in every target and in the kit
+- [ ] 00062 - C++ target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
+- [ ] 00063 - Java target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
+- [ ] 00064 - C# target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
+- [ ] 00065 - Scala target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
+- [ ] 00066 - Haskell target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 
 Rules for this stage:
 
