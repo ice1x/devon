@@ -326,10 +326,15 @@ class Tuple {
 // The text form of a value, the same as in the interpreter.
 function text(value: Value): string {
   if (value instanceof Fn) return "fn " + value.site.hash;
-  if (value instanceof Opt) return value.tag === "None" ? "None" : `${value.tag}(${text(value.value)})`;
-  if (Array.isArray(value)) return "[" + value.map(text).join(", ") + "]";
-  if (value instanceof Tuple) return "(" + value.items.map(text).join(", ") + ")";
+  if (value instanceof Opt) return value.tag === "None" ? "None" : `${value.tag}(${inner(value.value)})`;
+  if (Array.isArray(value)) return "[" + value.map(inner).join(", ") + "]";
+  if (value instanceof Tuple) return "(" + value.items.map(inner).join(", ") + ")";
   return String(value);
+}
+
+// A value inside another one: text is quoted, so it can be read back.
+function inner(value: Value): string {
+  return typeof value === "string" ? `"${value.replace(/[\\"]/g, "\\$&")}"` : text(value);
 }
 
 function equal(a: Value, b: Value): boolean {
@@ -407,8 +412,80 @@ function read(ty: Value, value: string): Value {
   }
   const parse = { Decimal: Dec.parse, Date: Day.parse, DateTime: Moment.parse, Duration: Span.parse }[ty as string];
   if (parse && /^[\x00-\x7f]*$/.test(value)) got = parse(value);
-  if (got === null) throw new Fault(`argument "${value}" is not a value of type ${ty}`);
+  if (Array.isArray(ty)) {
+    const found = inside(ty, value, 0);
+    if (found && found[1] === value.length) got = found[0];
+  }
+  if (got === null) throw new Fault(`argument "${value}" is not a value of type ${typeText(ty)}`);
   return got;
+}
+
+// A type as the interpreter prints it.
+function typeText(ty: Value): string {
+  if (!Array.isArray(ty)) return ty;
+  const [kind, ...types] = ty;
+  const items = types.map(typeText).join(", ");
+  return kind === "Tuple" ? `(${items})` : `${kind}<${items}>`;
+}
+
+// A value inside a compound text form and where it ends. Text is
+// quoted; other simple values end before ",", ")" or "]".
+function inside(ty: Value, s: string, at: number): [Value, number] | null {
+  if (ty === "Text") {
+    if (s[at] !== '"') return null;
+    let word = "";
+    for (at++; at < s.length; at++) {
+      let c = s[at];
+      if (c === '"') return [word, at + 1];
+      if (c === "\\") {
+        c = s[++at];
+        if (c !== '"' && c !== "\\") return null;
+      }
+      word += c;
+    }
+    return null;
+  }
+  if (ty === undefined) return null;
+  if (!Array.isArray(ty)) {
+    const end = s.slice(at).search(/[,)\]]/);
+    const stop = end < 0 ? s.length : at + end;
+    try {
+      return [read(ty, s.slice(at, stop)), stop];
+    } catch (error) {
+      if (error instanceof Fault) return null;
+      throw error;
+    }
+  }
+  const [kind, ...types] = ty;
+  if (kind === "Option") return s.startsWith("None", at) ? [new Opt("None"), at + 4] : wrapped("Some", types[0], s, at);
+  if (kind === "Result") return wrapped("Ok", types[0], s, at) ?? wrapped("Err", types[1], s, at);
+  if (kind === "List") return items(s, at, "[", "]", () => types[0]);
+  const got = items(s, at, "(", ")", (n) => types[n]);
+  return got && got[0].length === types.length ? [new Tuple(got[0]), got[1]] : null;
+}
+
+// `tag(value)`, as in Some(5).
+function wrapped(tag: string, ty: Value, s: string, at: number): [Value, number] | null {
+  if (!s.startsWith(tag + "(", at)) return null;
+  const got = inside(ty, s, at + tag.length + 1);
+  return got && s[got[1]] === ")" ? [new Opt(tag, got[0]), got[1] + 1] : null;
+}
+
+// Values between `open` and `close`, with ", " between them.
+function items(s: string, at: number, open: string, close: string, ty: (n: number) => Value): [Value[], number] | null {
+  if (s[at] !== open) return null;
+  const values: Value[] = [];
+  for (at++; s[at] !== close; ) {
+    if (values.length > 0) {
+      if (!s.startsWith(", ", at)) return null;
+      at += 2;
+    }
+    const got = inside(ty(values.length), s, at);
+    if (!got) return null;
+    values.push(got[0]);
+    at = got[1];
+  }
+  return [values, at + 1];
 }
 
 // A node inside the code.

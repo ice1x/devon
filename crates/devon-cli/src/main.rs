@@ -1374,6 +1374,33 @@ mod tests {
     }
 
     #[test]
+    fn a_list_or_a_tuple_can_be_an_argument() {
+        let mut store = Memory::default();
+        let mut add = |json: &str| devon(&mut store, &["add-node", json]).unwrap();
+        let ty = r#"{"tuple": [{"list": "Text"}, "Int"]}"#;
+        let pair = add(&format!(
+            r#"{{"kind": "Param", "depth": 0, "index": 0, "type": {ty}}}"#
+        ));
+        let words = add(&format!(
+            r#"{{"kind": "Field", "index": 0, "inputs": ["{pair}"]}}"#
+        ));
+        let size = add(&format!(r#"{{"kind": "Size", "inputs": ["{words}"]}}"#));
+        let signature = add(&format!(
+            r#"{{"kind": "Signature", "params": [{ty}], "result": "Int"}}"#
+        ));
+        let count = add(&format!(
+            r#"{{"kind": "Fn", "inputs": ["{signature}", "{size}"]}}"#
+        ));
+        let run = |store: &mut Memory, arg| devon(store, &["run", &count, arg]);
+        assert_eq!(run(&mut store, r#"(["a", "b, c"], 7)"#).unwrap(), "2");
+        let error = run(&mut store, "([a], 7)").unwrap_err().to_string();
+        assert!(
+            error.contains("is not a value of type (List<Text>, Int)"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn every_business_kind_goes_to_json_and_back() {
         let mut store = Memory::default();
         let mut add = |json: &str| devon(&mut store, &["add-node", json]).unwrap();
@@ -1438,10 +1465,14 @@ mod tests {
             (&currency, "USD", "Text"),
             (&later, "2026-12-18T10:30:00.500+03:00", "DateTime"),
             (&equal, "true", "Bool"),
-            (&some, "Some(hi \"you\")", "Option<Text>"),
+            (&some, r#"Some("hi \"you\"")"#, "Option<Text>"),
             (&none, "None", "Option<Option<Date>>"),
             (&ok, "Ok(12 USD)", "Result<Money, Text>"),
-            (&err, "Err(hi \"you\")", "Result<Result<Money, Int>, Text>"),
+            (
+                &err,
+                r#"Err("hi \"you\"")"#,
+                "Result<Result<Money, Int>, Text>",
+            ),
             (&open, "hi \"you\"", "Text"),
         ];
         for (hash, result, ty) in results {

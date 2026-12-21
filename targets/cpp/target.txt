@@ -63,7 +63,7 @@ Duration{num("{millis}")}
 == data Field
 {index}
 == data Parse
-"{type}"
+{type}
 == data Money
 "{currency}"
 == data Round

@@ -388,7 +388,10 @@ impl Target {
                 ]
             }
             Kind::Duration(duration) => vec![("millis", duration.0.to_string())],
-            Kind::Parse(ty) => vec![("type", ty.to_string())],
+            Kind::Parse(ty) => match self.ty(ty) {
+                Some(ty) => vec![("type", ty)],
+                None => return Ok(None),
+            },
             Kind::Field(index) => vec![("index", index.to_string())],
             Kind::Money(currency) => vec![("currency", currency.to_string())],
             Kind::Round { places, mode } | Kind::Div { places, mode } => {

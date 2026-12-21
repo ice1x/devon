@@ -213,6 +213,92 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         }
     }
 
+    // Compound values: text inside them is quoted, other values end
+    // before ",", ")" or "]".
+    let pair = Type::Tuple(vec![Type::Text, Type::Date]);
+    let compound: [(Type, &[&str]); 9] = [
+        (
+            Type::list(Type::Int),
+            &[
+                "[]",
+                "[1, -2, 3]",
+                "[1,2]",
+                "[1, 2,]",
+                "[ 1]",
+                "[1] ",
+                "[x]",
+                "[9223372036854775808]",
+            ],
+        ),
+        (
+            Type::list(Type::Text),
+            &[
+                r#"["a, b", "", "Привет"]"#,
+                r#"["say \"hi\"", "back\\slash", "]", ")"]"#,
+                r#"[a]"#,
+                r#"["a]"#,
+                r#"["a\n"]"#,
+                r#"["a" ]"#,
+                "[\"\u{1F600}\"]",
+            ],
+        ),
+        (
+            Type::option(Type::option(Type::Int)),
+            &[
+                "None",
+                "Some(None)",
+                "Some(Some(-5))",
+                "Some(1",
+                "None()",
+                "Some (1)",
+            ],
+        ),
+        (
+            Type::Result(Box::new(Type::Decimal), Box::new(Type::Text)),
+            &["Ok(1.50)", r#"Err("no")"#, "Err(no)", "Ok(-0)", "Ok()"],
+        ),
+        (
+            Type::Tuple(vec![Type::Int, Type::Text, Type::Money]),
+            &[
+                r#"(1, "x)", 12.50 USD)"#,
+                r#"(1, "x")"#,
+                r#"(1, "x", 2 USD, 3)"#,
+                "(1, x, 2 USD)",
+            ],
+        ),
+        (
+            Type::list(pair),
+            &[
+                r#"[("a", 2026-12-21), ("]", 0001-01-01)]"#,
+                r#"[("a", 2026-13-01)]"#,
+            ],
+        ),
+        (
+            Type::list(Type::list(Type::Duration)),
+            &["[[90s, 0.25s], []]", "[[], [-1s]]", "[[1s5]]"],
+        ),
+        (
+            Type::list(Type::DateTime),
+            &[
+                "[2026-12-18T09:30:00+03:00, 2026-12-18T09:30:00Z]",
+                "[2026-12-18T09:30:00]",
+            ],
+        ),
+        (Type::list(Type::Bool), &["[true, false]", "[True]", "[]"]),
+    ];
+    for (ty, texts) in compound {
+        let same = kit.same(ty.clone());
+        let text = kit.param(0, 0, Type::Text);
+        let parse = kit.add(Kind::Parse(ty.clone()), &[text]);
+        let parse = kit.function(vec![Type::Text], Type::option(ty.clone()), parse);
+        let x = kit.param(0, 0, ty.clone());
+        let show = kit.add(Kind::Show, &[x]);
+        let show = kit.function(vec![ty], Type::Text, show);
+        for program in [same, parse, show] {
+            cases.extend(texts.iter().map(|text| (program, vec![text.to_string()])));
+        }
+    }
+
     // A moment plus and minus a duration, and durations at their limits.
     let (moment, duration) = (
         kit.param(0, 0, Type::DateTime),
@@ -751,7 +837,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("19 of 2204 cases differ:\nFn "),
+            error.starts_with("19 of 2324 cases differ:\nFn "),
             "{error}"
         );
     }
