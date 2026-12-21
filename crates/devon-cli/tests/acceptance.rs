@@ -485,6 +485,14 @@ fn the_web_server_answers_through_a_route() {
     let run = target.split("\n== run\n").nth(1).unwrap();
     let script = run.lines().nth(2).unwrap();
     answers(Command::new("sh").args(["-c", script]).arg(app).arg("0"));
+    // And as a Scala web app.
+    let app = std::path::Path::new(&store).with_file_name("app.scala");
+    devon(
+        &store,
+        &["export", app.to_str().unwrap(), "--target", "scala"],
+    );
+    let run = ["run", "--server=false", "--quiet"];
+    answers(Command::new("scala").args(run).arg(app).args(["--", "0"]));
 }
 
 /// Run a program in the interpreter and as code in each of these
@@ -860,7 +868,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let folder = std::path::Path::new(&store).with_file_name("targets");
     assert!(
         devon(&store, &["targets"])
-            .starts_with("rust, cpp, csharp, go, java, python, typescript, unison\n")
+            .starts_with("rust, cpp, csharp, go, java, python, scala, typescript, unison\n")
     );
     let said = devon(&store, &["new-target", "loud"]);
     assert_eq!(
@@ -869,7 +877,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     );
     assert!(
         devon(&store, &["targets"])
-            .starts_with("rust, cpp, csharp, go, java, loud, python, typescript, unison\n")
+            .starts_with("rust, cpp, csharp, go, java, loud, python, scala, typescript, unison\n")
     );
     let text = fail(&store, &["new-target", "loud"]);
     assert!(text.ends_with("loud is there already"), "{text}");
@@ -895,7 +903,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
-        "error: no target \"cobol\"; there are: rust, cpp, csharp, go, java, loud, python, typescript, unison"
+        "error: no target \"cobol\"; there are: rust, cpp, csharp, go, java, loud, python, scala, typescript, unison"
     );
 }
 
@@ -1128,4 +1136,41 @@ fn csharp_calls_a_bound_function_and_checks_what_it_gives() {
         text.ends_with(": C# has no function Math:Nothing"),
         "{text}"
     );
+}
+
+#[test]
+fn scala_calls_a_bound_function_and_checks_what_it_gives() {
+    let store = store("scala-bindings");
+    let bound = |name: &str, param: &str, result: &str, function: &str| {
+        let signature =
+            format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
+        let signature = node(&store, &signature);
+        let lock = "00".repeat(32);
+        let json = format!(
+            r#"{{"kind": "External", "package": "jvm", "version": "17", "symbol": "{name}", "lock": "{lock}", "inputs": ["{signature}"]}}"#
+        );
+        let external = node(&store, &json);
+        devon(&store, &["bind", &external, function, "--target", "scala"]);
+        external
+    };
+    let scala = |args: &[&str]| devon(&store, &[&["run", "--target", "scala"], args].concat());
+
+    let abs = bound("abs", "Int", r#""Int""#, "java.lang.Math:abs");
+    assert_eq!(scala(&[&abs, "-5"]), "5\n");
+    // An exception is an Err for Result<T, Text>, else an error.
+    let parse = bound(
+        "parse",
+        "Text",
+        r#"{"ok": "Int", "error": "Text"}"#,
+        "Integer:parseInt",
+    );
+    assert_eq!(scala(&[&parse, "x"]), "Err(For input string: \"x\")\n");
+    // null is None.
+    let env = bound("env", "Text", r#"{"option": "Text"}"#, "System:getenv");
+    assert_eq!(scala(&[&env, "DEVON_NO_SUCH_NAME"]), "None\n");
+    // The JVM does not know Devon types: a wrong result is a clear error.
+    let wrong = bound("wrong", "Int", r#""Int""#, "String:valueOf");
+    let text = fail(&store, &["run", "--target", "scala", &wrong, "5"]);
+    let end = r#": the bound function gave "5", which is not a value of type Int"#;
+    assert!(text.ends_with(end), "{text}");
 }
