@@ -1510,6 +1510,41 @@ fn update_moves_every_user_of_a_function_when_the_examples_pass() {
 }
 
 #[test]
+fn diff_shows_only_what_changed_in_a_function() {
+    // A book editor counts the words of a chapter; then words are split
+    // by commas too.
+    let store = store("diff");
+    let source = "fn words(text: Text) -> Int = Size(Split(text, \" \"))";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    devon(&store, &["add", &file]);
+    std::fs::write(&file, source.replace("\" \"", "\",\"")).unwrap();
+    devon(&store, &["add", &file]);
+    let history = devon(&store, &["history", "words"]);
+    let old = history
+        .lines()
+        .next()
+        .unwrap()
+        .split(' ')
+        .next_back()
+        .unwrap();
+    let text = devon(&store, &["diff", old, "words"]);
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 4, "{text}");
+    assert_eq!(lines[0], "at 1.0.1");
+    assert!(
+        lines[1].starts_with("- ") && lines[1].ends_with(" Text \" \""),
+        "{text}"
+    );
+    assert!(
+        lines[2].starts_with("+ ") && lines[2].ends_with(" Text \",\""),
+        "{text}"
+    );
+    assert_eq!(lines[3], "1 changes");
+}
+
+#[test]
 fn a_variant_runs_only_its_branch_in_the_interpreter_and_in_every_target() {
     // A bug tracker: a bug is open, with who works on it, or fixed in a
     // version.

@@ -194,6 +194,8 @@ enum Command {
     /// Move a name to a new hash, and every named node that uses the old
     /// one to a new hash too, if the types match and the examples pass
     Update { name: String, node: String },
+    /// Print only the nodes that differ between two nodes, and where
+    Diff { old: String, new: String },
     /// Set or move a name
     Name {
         name: String,
@@ -256,6 +258,36 @@ fn rewrite<S: NodeStore + GraphIndex>(
     let new = save(store, &node)?;
     moved.insert(hash, new);
     Ok(new)
+}
+
+/// Walk two nodes side by side. Where the kinds or the number of inputs
+/// differ, keep the pair and its place: input numbers from the root.
+fn diff(
+    store: &impl NodeStore,
+    (old, new): (Hash, Hash),
+    place: &mut Vec<usize>,
+    found: &mut Vec<(String, Hash, Hash)>,
+) -> Result<()> {
+    if old == new || found.iter().any(|(_, a, b)| (*a, *b) == (old, new)) {
+        return Ok(());
+    }
+    let (a, b) = (stored(store, old)?, stored(store, new)?);
+    if a.kind != b.kind || a.inputs.len() != b.inputs.len() {
+        let at = place.iter().map(usize::to_string).collect::<Vec<_>>();
+        let at = if at.is_empty() {
+            "root".into()
+        } else {
+            at.join(".")
+        };
+        found.push((at, old, new));
+        return Ok(());
+    }
+    for (i, pair) in a.inputs.into_iter().zip(b.inputs).enumerate() {
+        place.push(i);
+        diff(store, pair, place, found)?;
+        place.pop();
+    }
+    Ok(())
 }
 
 /// The node with this hash, or an error.
@@ -845,6 +877,19 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
                 store.set(name)?;
             }
             lines.push(format!("{} names moved", lines.len()));
+            Ok(lines.join("\n"))
+        }
+        Command::Diff { old, new } => {
+            let pair = (resolve(store, &known, &old)?, resolve(store, &known, &new)?);
+            let mut found = vec![];
+            diff(store, pair, &mut vec![], &mut found)?;
+            let mut lines = vec![];
+            for (at, old, new) in &found {
+                lines.push(format!("at {at}"));
+                lines.push(format!("- {}", line(store, &known, *old)?));
+                lines.push(format!("+ {}", line(store, &known, *new)?));
+            }
+            lines.push(format!("{} changes", found.len()));
             Ok(lines.join("\n"))
         }
         Command::Name { name, node, params } => {
@@ -1438,6 +1483,33 @@ mod tests {
         assert_eq!(devon(&mut store, &["run", &product]).unwrap(), "25");
         let text = error(&mut store, &["update", "zero", &other]);
         assert_eq!(text, "no name \"zero\"");
+    }
+
+    #[test]
+    fn diff_prints_only_the_nodes_that_differ() {
+        let mut store = Memory::default();
+        let [two, three, sum, product] = square(&mut store);
+        let mut add = |json: &str| devon(&mut store, &["add-node", json]).unwrap();
+        let four = add(r#"{"kind": "Int", "value": 4}"#);
+        let other = add(&format!(
+            r#"{{"kind": "Add", "inputs": ["{two}", "{four}"]}}"#
+        ));
+        let changed = add(&format!(
+            r#"{{"kind": "Mul", "inputs": ["{other}", "{other}"]}}"#
+        ));
+        let flag = add(&format!(
+            r#"{{"kind": "Less", "inputs": ["{two}", "{three}"]}}"#
+        ));
+        devon(&mut store, &["name", "square", &product]).unwrap();
+        // The same change under both inputs is printed once.
+        let text = devon(&mut store, &["diff", "square", &changed]).unwrap();
+        let want = format!("at 0.1\n- {three} Int 3\n+ {four} Int 4\n1 changes");
+        assert_eq!(text, want);
+        let text = devon(&mut store, &["diff", &sum, &flag]).unwrap();
+        let want = format!("at root\n- {sum} Add\n+ {flag} Less\n1 changes");
+        assert_eq!(text, want);
+        let text = devon(&mut store, &["diff", &sum, &sum]).unwrap();
+        assert_eq!(text, "0 changes");
     }
 
     #[test]
