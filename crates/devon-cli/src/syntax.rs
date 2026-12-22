@@ -369,7 +369,7 @@ fn list(mut rest: &str, close: char) -> Option<(Vec<Type>, &str)> {
 }
 
 /// A type at the start of the text, and the rest of the text.
-fn read_type(text: &str) -> Option<(Type, &str)> {
+pub fn read_type(text: &str) -> Option<(Type, &str)> {
     if let Some(rest) = text.strip_prefix('(') {
         let (items, rest) = list(rest, ')')?;
         return Some((Type::Tuple(items), rest));

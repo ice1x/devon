@@ -194,6 +194,8 @@ enum Command {
     /// Move a name to a new hash, and every named node that uses the old
     /// one to a new hash too, if the types match and the examples pass
     Update { name: String, node: String },
+    /// List the named functions of a type, like `Fn(Int) -> Int`
+    Find { ty: String },
     /// Print only the nodes that differ between two nodes, and where
     Diff { old: String, new: String },
     /// Set or move a name
@@ -879,6 +881,29 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             lines.push(format!("{} names moved", lines.len()));
             Ok(lines.join("\n"))
         }
+        // The signature node is made, not looked for: a function of this
+        // type points to its hash.
+        Command::Find { ty } => {
+            let read = syntax::read_type(&ty).filter(|(_, rest)| rest.is_empty());
+            let (read, _) = read.ok_or(format!("{ty:?} is not a type"))?;
+            let Type::Fn(signature) = read else {
+                return Err(format!("{ty} is not a function type").into());
+            };
+            let signature = Node::new(Kind::Signature(*signature), []).hash();
+            let mut found = BTreeSet::new();
+            for name in store.names()? {
+                let node = store.node(name.hash)?;
+                if node.is_some_and(|node| node.inputs.first() == Some(&signature)) {
+                    found.insert(name.hash);
+                }
+            }
+            let mut lines = vec![];
+            for hash in &found {
+                lines.push(line(store, &known, *hash)?);
+            }
+            lines.push(format!("{} found", found.len()));
+            Ok(lines.join("\n"))
+        }
         Command::Diff { old, new } => {
             let pair = (resolve(store, &known, &old)?, resolve(store, &known, &new)?);
             let mut found = vec![];
@@ -1169,6 +1194,23 @@ mod tests {
             r#"{{"kind": "Fn", "inputs": ["{signature}", "{pick}"]}}"#
         ));
         (function, add(r#"{"kind": "Int", "value": 5}"#))
+    }
+
+    #[test]
+    fn find_lists_the_named_functions_of_a_type() {
+        let mut store = Memory::default();
+        let (max, five) = max(&mut store);
+        devon(&mut store, &["name", "max", &max]).unwrap();
+        devon(&mut store, &["name", "biggest", &max]).unwrap();
+        devon(&mut store, &["name", "five", &five]).unwrap();
+        let text = devon(&mut store, &["find", "Fn(Int, Int) -> Int"]).unwrap();
+        assert_eq!(text, format!("{max} Fn = biggest = max\n1 found"));
+        let text = devon(&mut store, &["find", "Fn(Int) -> Int"]).unwrap();
+        assert_eq!(text, "0 found");
+        let text = error(&mut store, &["find", "Int"]);
+        assert_eq!(text, "Int is not a function type");
+        let text = error(&mut store, &["find", "Fn(Int -> Int"]);
+        assert_eq!(text, "\"Fn(Int -> Int\" is not a type");
     }
 
     #[test]

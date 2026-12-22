@@ -49,6 +49,7 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 - The list of kinds is fixed. Each kind has a typing rule in the type checker. There is no schema registry.
 - A **signature** is a node with parameter types and a result type, without names. It is the contract of a function.
 - `Fn` points to its signature. The body can change while the signature hash stays the same.
+- `devon find "Fn(Int) -> Int"` makes the signature node of that type and lists the named functions that point to its hash. Nothing is type-checked again.
 - A node is checked once, on save. Bad nodes are rejected, so stored code always type-checks.
 
 | Kind | Inputs | Output |
@@ -368,6 +369,7 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `print <name>` | Write a named function as text |
 | `name <name> <hash> [--params a,b]` | Set or move a name |
 | `update <name> <hash>` | Move a name and every name that uses it, if the examples pass |
+| `find <type>` | List the named functions of a type, like `"Fn(Int) -> Int"` |
 | `diff <old> <new>` | Print only the nodes that differ, and where they are |
 | `history <name>` | Print every hash a name had, oldest first |
 | `example --gives <result> <function> [args]` | Save an example and say if it passes |
@@ -582,7 +584,7 @@ Do not start before the PoC is done.
 - [x] 00076 - Examples in targets: `devon examples <name> --target T` and `devon test --target T` run the examples as code of that target
 - [x] 00077 - Update: `devon update <name> <hash>` moves the name to the new hash, makes new hashes for every named function that uses the old one, moves their names, and runs their examples; no name moves if a type or an example breaks
 - [x] 00078 - Diff: `devon diff <old> <new>` prints only the nodes that differ between two hashes, one line each, so a review reads the change and not the whole function
-- [ ] 00079 - Find by type: `devon find "Fn(Int) -> Int"` lists the named functions with that signature; the search uses the signature hash
+- [x] 00079 - Find by type: `devon find "Fn(Int) -> Int"` lists the named functions with that signature; the search uses the signature hash
 - [ ] 00080 - Type parameters: a function can take `T` in its signature and work for any type; type parameters are positions, so names do not change the hash; in the text syntax, in every target and in the kit
 
 Rules for this stage:
