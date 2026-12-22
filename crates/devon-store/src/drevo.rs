@@ -202,28 +202,29 @@ mod tests {
     use super::*;
     use crate::{Name, NameStore, contract, save};
     use devon_core::Kind;
-    use std::path::PathBuf;
+    use tempfile::TempDir;
 
-    /// A new empty folder for one test.
-    fn folder(test: &str) -> PathBuf {
-        let folder = std::env::temp_dir().join(format!("devon-{test}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        folder
+    /// A new empty folder for one test. It is removed when `TempDir` is dropped.
+    fn folder() -> TempDir {
+        tempfile::tempdir().unwrap()
     }
 
     #[test]
     fn drevo_is_a_node_store() {
-        contract::node_store(Drevo::open(folder("node-store").join("db")).unwrap());
+        let dir = folder();
+        contract::node_store(Drevo::open(dir.path().join("db")).unwrap());
     }
 
     #[test]
     fn drevo_is_a_graph_index() {
-        contract::graph_index(Drevo::open(folder("graph-index").join("db")).unwrap());
+        let dir = folder();
+        contract::graph_index(Drevo::open(dir.path().join("db")).unwrap());
     }
 
     #[test]
     fn a_saved_program_is_a_graph_in_drevo() {
-        let mut store = Drevo::open(folder("saved").join("db")).unwrap();
+        let dir = folder();
+        let mut store = Drevo::open(dir.path().join("db")).unwrap();
         let mut add = |kind, inputs: &[Hash]| save(&mut store, &Node::new(kind, inputs)).unwrap();
         let (two, three) = (add(Kind::Int(2), &[]), add(Kind::Int(3), &[]));
         let sum = add(Kind::Add, &[two, three]);
@@ -244,7 +245,8 @@ mod tests {
 
     #[test]
     fn a_hash_only_the_index_knows_is_not_a_stored_node() {
-        let mut store = Drevo::open(folder("index-only").join("db")).unwrap();
+        let dir = folder();
+        let mut store = Drevo::open(dir.path().join("db")).unwrap();
         let [a, b] = [1, 2].map(|n| Hash([n; 32]));
         store.add(a, &[b]).unwrap();
         assert_eq!(store.node(a).unwrap(), None);
@@ -253,12 +255,14 @@ mod tests {
 
     #[test]
     fn drevo_can_be_indexed_again() {
-        contract::reindex_gives_the_same_index(Drevo::open(folder("reindex").join("db")).unwrap());
+        let dir = folder();
+        contract::reindex_gives_the_same_index(Drevo::open(dir.path().join("db")).unwrap());
     }
 
     #[test]
     fn an_agent_can_read_a_node_with_cypher() {
-        let mut store = Drevo::open(folder("cypher").join("db")).unwrap();
+        let dir = folder();
+        let mut store = Drevo::open(dir.path().join("db")).unwrap();
         let five = save(&mut store, &Node::new(Kind::Int(5), [])).unwrap();
         let sum = save(&mut store, &Node::new(Kind::Add, [five, five])).unwrap();
         store
@@ -286,17 +290,20 @@ mod tests {
 
     #[test]
     fn drevo_is_a_record_store() {
-        contract::record_store(Drevo::open(folder("record-store").join("db")).unwrap());
+        let dir = folder();
+        contract::record_store(Drevo::open(dir.path().join("db")).unwrap());
     }
 
     #[test]
     fn drevo_is_a_name_store() {
-        contract::name_store(Drevo::open(folder("name-store").join("db")).unwrap());
+        let dir = folder();
+        contract::name_store(Drevo::open(dir.path().join("db")).unwrap());
     }
 
     #[test]
     fn everything_stays_on_disk() {
-        let path = folder("on-disk").join("db");
+        let dir = folder();
+        let path = dir.path().join("db");
         let five = Node::new(Kind::Int(5), []);
         let sum = Node::new(Kind::Add, [five.hash(), five.hash()]);
         let name = |hash| Name {

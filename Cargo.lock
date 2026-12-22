@@ -344,6 +344,7 @@ dependencies = [
  "devon-eval",
  "devon-store",
  "serde_json",
+ "tempfile",
  "tiny_http",
 ]
 
@@ -370,6 +371,7 @@ version = "0.0.0"
 dependencies = [
  "devon-core",
  "drevo",
+ "tempfile",
 ]
 
 [[package]]

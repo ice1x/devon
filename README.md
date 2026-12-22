@@ -591,6 +591,7 @@ Do not start before the PoC is done.
 - [x] 00078 - Diff: `devon diff <old> <new>` prints only the nodes that differ between two hashes, one line each, so a review reads the change and not the whole function
 - [x] 00079 - Find by type: `devon find "Fn(Int) -> Int"` lists the named functions with that signature; the search uses the signature hash
 - [x] 00080 - Type parameters: a function can take `T` in its signature and work for any type; type parameters are positions, so names do not change the hash; in the text syntax, in every target and in the kit
+- [x] 00081 - Tests remove their temp folders: each test store is a `tempfile::TempDir`, removed when the test ends, so `cargo test` leaves nothing behind
 
 Rules for this stage:
 
