@@ -1545,6 +1545,27 @@ fn diff_shows_only_what_changed_in_a_function() {
 }
 
 #[test]
+fn find_lists_the_functions_of_a_type() {
+    // An ERP system: an agent looks for a price rule it can reuse.
+    let store = store("find");
+    let source = "fn taxed(amount: Decimal) -> Decimal = amount * Decimal[1.2]\n\
+                  fn discount(amount: Decimal) -> Decimal = amount * Decimal[0.9]\n\
+                  fn items(count: Int) -> Int = count + 1";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    devon(&store, &["add", &file]);
+    let text = devon(&store, &["find", "Fn(Decimal) -> Decimal"]);
+    assert!(text.contains(" Fn = discount(amount)\n"), "{text}");
+    assert!(text.contains(" Fn = taxed(amount)\n"), "{text}");
+    assert!(text.ends_with("\n2 found\n"), "{text}");
+    assert_eq!(
+        devon(&store, &["find", "Fn(Int) -> Int"]).lines().count(),
+        2
+    );
+}
+
+#[test]
 fn a_variant_runs_only_its_branch_in_the_interpreter_and_in_every_target() {
     // A bug tracker: a bug is open, with who works on it, or fixed in a
     // version.
