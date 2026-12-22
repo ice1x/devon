@@ -1010,87 +1010,88 @@ pub fn check(target: Option<&Target>, folder: &Path) -> Result<usize> {
 mod tests {
     use super::*;
 
-    fn folder(test: &str) -> std::path::PathBuf {
-        let folder = std::env::temp_dir().join(format!("devon-kit-{test}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        folder
+    /// A new empty folder, removed at the end of the statement that
+    /// made it, or when its binding is dropped.
+    fn folder() -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
     }
 
     #[test]
     fn rust_passes_the_kit() {
-        assert!(check(None, &folder("rust")).unwrap() > 1000);
+        assert!(check(None, folder().path()).unwrap() > 1000);
     }
 
     #[test]
     fn the_python_target_passes_the_kit() {
-        let target = Target::load(&folder("none"), "python").unwrap();
-        assert!(check(Some(&target), &folder("python")).unwrap() > 1000);
+        let target = Target::load(folder().path(), "python").unwrap();
+        assert!(check(Some(&target), folder().path()).unwrap() > 1000);
     }
 
     #[test]
     fn the_csharp_target_passes_the_kit() {
-        let target = Target::load(&folder("none"), "csharp").unwrap();
-        assert!(check(Some(&target), &folder("csharp")).unwrap() > 1000);
+        let target = Target::load(folder().path(), "csharp").unwrap();
+        assert!(check(Some(&target), folder().path()).unwrap() > 1000);
     }
 
     #[test]
     fn the_go_target_passes_the_kit() {
-        let target = Target::load(&folder("none"), "go").unwrap();
-        assert!(check(Some(&target), &folder("go")).unwrap() > 1000);
+        let target = Target::load(folder().path(), "go").unwrap();
+        assert!(check(Some(&target), folder().path()).unwrap() > 1000);
     }
 
     #[test]
     fn the_typescript_target_passes_the_kit() {
-        let target = Target::load(&folder("none"), "typescript").unwrap();
-        assert!(check(Some(&target), &folder("typescript")).unwrap() > 1000);
+        let target = Target::load(folder().path(), "typescript").unwrap();
+        assert!(check(Some(&target), folder().path()).unwrap() > 1000);
     }
 
     #[test]
     fn the_c_target_passes_the_kit() {
-        let target = Target::load(&folder("none"), "c").unwrap();
-        assert!(check(Some(&target), &folder("c")).unwrap() > 1000);
+        let target = Target::load(folder().path(), "c").unwrap();
+        assert!(check(Some(&target), folder().path()).unwrap() > 1000);
     }
 
     #[test]
     fn the_zig_target_passes_the_kit() {
-        let target = Target::load(&folder("none"), "zig").unwrap();
-        assert!(check(Some(&target), &folder("zig")).unwrap() > 1000);
+        let target = Target::load(folder().path(), "zig").unwrap();
+        assert!(check(Some(&target), folder().path()).unwrap() > 1000);
     }
 
     #[test]
     fn the_cpp_target_passes_the_kit() {
-        let target = Target::load(&folder("none"), "cpp").unwrap();
-        assert!(check(Some(&target), &folder("cpp")).unwrap() > 1000);
+        let target = Target::load(folder().path(), "cpp").unwrap();
+        assert!(check(Some(&target), folder().path()).unwrap() > 1000);
     }
 
     #[test]
     fn the_haskell_target_passes_the_kit() {
-        let target = Target::load(&folder("none"), "haskell").unwrap();
-        assert!(check(Some(&target), &folder("haskell")).unwrap() > 1000);
+        let target = Target::load(folder().path(), "haskell").unwrap();
+        assert!(check(Some(&target), folder().path()).unwrap() > 1000);
     }
 
     #[test]
     fn the_java_target_passes_the_kit() {
-        let target = Target::load(&folder("none"), "java").unwrap();
-        assert!(check(Some(&target), &folder("java")).unwrap() > 1000);
+        let target = Target::load(folder().path(), "java").unwrap();
+        assert!(check(Some(&target), folder().path()).unwrap() > 1000);
     }
 
     #[test]
     fn the_scala_target_passes_the_kit() {
-        let target = Target::load(&folder("none"), "scala").unwrap();
-        assert!(check(Some(&target), &folder("scala")).unwrap() > 1000);
+        let target = Target::load(folder().path(), "scala").unwrap();
+        assert!(check(Some(&target), folder().path()).unwrap() > 1000);
     }
 
     #[test]
     fn the_unison_target_passes_the_kit() {
-        let target = Target::load(&folder("none"), "unison").unwrap();
-        assert!(check(Some(&target), &folder("unison")).unwrap() > 1000);
+        let target = Target::load(folder().path(), "unison").unwrap();
+        assert!(check(Some(&target), folder().path()).unwrap() > 1000);
     }
 
     #[test]
     fn a_target_with_a_bug_fails_the_kit_with_the_cases_that_differ() {
-        let targets = folder("targets");
-        crate::target::copy(&targets, "python", &targets.join("bad")).unwrap();
+        let dir = folder();
+        let targets = dir.path();
+        crate::target::copy(targets, "python", &targets.join("bad")).unwrap();
         let file = targets.join("bad/target.txt");
         let text = std::fs::read_to_string(&file).unwrap();
         // The two branches of `If` change places.
@@ -1099,8 +1100,8 @@ mod tests {
             "{2}(e) if T[{i}].truth({0}(e)) else {1}(e)",
         );
         std::fs::write(&file, text).unwrap();
-        let target = Target::load(&targets, "bad").unwrap();
-        let error = check(Some(&target), &folder("bad"))
+        let target = Target::load(targets, "bad").unwrap();
+        let error = check(Some(&target), folder().path())
             .unwrap_err()
             .to_string();
         assert!(

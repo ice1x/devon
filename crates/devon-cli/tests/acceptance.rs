@@ -6,10 +6,15 @@ use std::process::Command;
 const DEVON: &str = env!("CARGO_BIN_EXE_devon");
 
 /// A new empty folder for one test.
-fn store(test: &str) -> String {
-    let folder = std::env::temp_dir().join(format!("devon-{test}-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&folder);
-    folder.join("db").to_str().unwrap().to_owned()
+/// A new store in a new folder. The folder is removed when the
+/// `TempDir` is dropped, at the end of the test.
+fn store(test: &str) -> (tempfile::TempDir, String) {
+    let folder = tempfile::Builder::new()
+        .prefix(&format!("devon-{test}-"))
+        .tempdir()
+        .unwrap();
+    let store = folder.path().join("db").to_str().unwrap().to_owned();
+    (folder, store)
 }
 
 /// Run a program and give what it printed.
@@ -78,7 +83,7 @@ fn hashes(lines: &str) -> Vec<&str> {
 
 #[test]
 fn the_same_node_saved_twice_has_one_hash_and_is_stored_once() {
-    let store = store("twice");
+    let (_folder, store) = store("twice");
     let first = int(&store, 5);
     assert_eq!(devon(&store, &["reindex"]), "1 nodes\n");
     assert_eq!(node(&store, r#"{"value": 5, "kind": "Int"}"#), first);
@@ -87,7 +92,7 @@ fn the_same_node_saved_twice_has_one_hash_and_is_stored_once() {
 
 #[test]
 fn a_node_that_breaks_its_typing_rule_is_rejected() {
-    let store = store("typing");
+    let (_folder, store) = store("typing");
     let five = int(&store, 5);
     let flag = node(&store, &with_inputs("Less", &[&five, &five]));
     let cases = [
@@ -125,7 +130,7 @@ fn a_node_that_breaks_its_typing_rule_is_rejected() {
 
 #[test]
 fn a_wrong_function_or_call_is_rejected() {
-    let store = store("function");
+    let (_folder, store) = store("function");
     demo(&store);
     let five = int(&store, 5);
     let flag = node(&store, &with_inputs("Less", &[&five, &five]));
@@ -190,7 +195,7 @@ fn a_wrong_function_or_call_is_rejected() {
 
 #[test]
 fn a_parameter_outside_every_function_is_rejected() {
-    let store = store("unbound");
+    let (_folder, store) = store("unbound");
     // A piece of a body can be stored, but it is not a program.
     let param = node(
         &store,
@@ -219,7 +224,7 @@ fn a_parameter_outside_every_function_is_rejected() {
 
 #[test]
 fn a_rename_changes_no_hash() {
-    let store = store("rename");
+    let (_folder, store) = store("rename");
     demo(&store);
     let before = devon(&store, &["deps", "max", "--depth", "9"]);
     let max = hashes(&before)[0].to_owned();
@@ -248,7 +253,7 @@ fn square(store: &str) -> [String; 5] {
 
 #[test]
 fn deps_with_depth_1_prints_only_the_node_and_its_direct_inputs() {
-    let store = store("deps");
+    let (_folder, store) = store("deps");
     let [_, _, sum, product, _] = square(&store);
     let want = format!("{product} Mul\n  {sum} Add\n  {sum} Add\n");
     assert_eq!(devon(&store, &["deps", &product, "--depth", "1"]), want);
@@ -256,7 +261,7 @@ fn deps_with_depth_1_prints_only_the_node_and_its_direct_inputs() {
 
 #[test]
 fn dependents_lists_every_node_that_uses_a_hash() {
-    let store = store("dependents");
+    let (_folder, store) = store("dependents");
     let [two, three, sum, product, double] = square(&store);
     let mut users = [format!("{sum} Add"), format!("{double} Add")];
     users.sort();
@@ -277,7 +282,7 @@ fn dependents_lists_every_node_that_uses_a_hash() {
 
 #[test]
 fn reindex_gives_the_same_answers() {
-    let store = store("reindex");
+    let (_folder, store) = store("reindex");
     demo(&store);
     let all = square(&store);
     let ask = || {
@@ -295,7 +300,7 @@ fn reindex_gives_the_same_answers() {
 
 #[test]
 fn a_hash_prefix_that_is_not_unique_is_a_clear_error() {
-    let store = store("prefix");
+    let (_folder, store) = store("prefix");
     // 17 hashes and 16 first characters: two hashes start the same.
     let all: Vec<_> = (0..17).map(|n| int(&store, n)).collect();
     let shared = |hash: &&String| all.iter().filter(|other| other[..1] == hash[..1]).count() > 1;
@@ -312,7 +317,7 @@ fn a_hash_prefix_that_is_not_unique_is_a_clear_error() {
 
 #[test]
 fn data_survives_a_restart() {
-    let store = store("restart");
+    let (_folder, store) = store("restart");
     // Every call of the tool is a new process that opens the store again.
     let [_, _, _, product, _] = square(&store);
     devon(&store, &["name", "square", &product]);
@@ -345,7 +350,7 @@ fn with_tax(store: &str) {
 
 #[test]
 fn business_values_are_stored_and_run() {
-    let store = store("business");
+    let (_folder, store) = store("business");
     with_tax(&store);
 
     assert_eq!(
@@ -414,7 +419,7 @@ fn answers(server: &mut Command) {
 
 #[test]
 fn the_web_server_answers_through_a_route() {
-    let store = store("web");
+    let (_folder, store) = store("web");
     demo(&store);
     devon(&store, &["route", "GET", "/max/{}/{}", "max"]);
     answers(Command::new(DEVON).args(["--store", &store, "serve", "--port", "0"]));
@@ -591,7 +596,7 @@ fn every(store: &str, args: &[&str]) -> String {
 
 #[test]
 fn generated_code_gives_the_same_results_as_the_interpreter() {
-    let store = store("compiled");
+    let (_folder, store) = store("compiled");
     demo(&store);
     assert_eq!(every(&store, &["five"]), "5");
     assert_eq!(every(&store, &["add", "2", "-3"]), "-1");
@@ -757,7 +762,7 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
 
 #[test]
 fn a_change_is_reviewed_by_its_history_and_examples() {
-    let store = store("records");
+    let (_folder, store) = store("records");
     demo(&store);
     for (n, gives) in [("0", "1"), ("5", "120"), ("20", "2432902008176640000")] {
         let said = devon(&store, &["example", "--gives", gives, "factorial", n]);
@@ -832,7 +837,7 @@ fn the_core_and_the_interpreter_do_not_need_drevo() {
 
 #[test]
 fn the_demo_programs_give_correct_results() {
-    let store = store("demo");
+    let (_folder, store) = store("demo");
     let text = demo(&store);
     let results: Vec<_> = text.lines().filter(|line| line.contains(" = ")).collect();
     let want = [
@@ -862,7 +867,7 @@ fn the_demo_programs_give_correct_results() {
 
 #[test]
 fn a_changed_function_gets_a_new_hash_and_the_old_one_still_runs() {
-    let store = store("demo-change");
+    let (_folder, store) = store("demo-change");
     demo(&store);
     let old = devon(&store, &["deps", "factorial", "--depth", "1"]);
     let text = script("demo-change.sh", &store);
@@ -911,7 +916,7 @@ fn a_changed_function_gets_a_new_hash_and_the_old_one_still_runs() {
 
 #[test]
 fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
-    let store = store("targets");
+    let (_folder, store) = store("targets");
     demo(&store);
     let folder = std::path::Path::new(&store).with_file_name("targets");
     assert!(devon(&store, &["targets"]).starts_with(
@@ -955,7 +960,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
 
 #[test]
 fn go_calls_a_bound_function_and_checks_what_it_gives() {
-    let store = store("go-bindings");
+    let (_folder, store) = store("go-bindings");
     // An external node with one Text parameter, bound to a Go function.
     let bound = |name: &str, result: &str, function: &str| {
         let signature =
@@ -986,7 +991,7 @@ fn go_calls_a_bound_function_and_checks_what_it_gives() {
 
 #[test]
 fn unison_calls_a_bound_function_and_checks_its_type_when_it_builds() {
-    let store = store("unison-bindings");
+    let (_folder, store) = store("unison-bindings");
     let bound = |name: &str, function: &str| {
         let signature = r#"{"kind": "Signature", "params": ["Int"], "result": "Int"}"#;
         let signature = node(&store, signature);
@@ -1009,7 +1014,7 @@ fn unison_calls_a_bound_function_and_checks_its_type_when_it_builds() {
 
 #[test]
 fn typescript_calls_a_bound_function_and_checks_what_it_gives() {
-    let store = store("ts-bindings");
+    let (_folder, store) = store("ts-bindings");
     let bound = |name: &str, param: &str, result: &str, function: &str| {
         let signature =
             format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
@@ -1050,7 +1055,7 @@ fn typescript_calls_a_bound_function_and_checks_what_it_gives() {
 
 #[test]
 fn cpp_calls_a_bound_function_and_checks_its_type_when_it_builds() {
-    let store = store("cpp-bindings");
+    let (_folder, store) = store("cpp-bindings");
     let bound = |name: &str, param: &str, result: &str, function: &str| {
         let signature =
             format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
@@ -1105,7 +1110,7 @@ static long long parse_int(const char *text) {
 
 #[test]
 fn c_calls_a_bound_function_and_checks_its_type_when_it_builds() {
-    let store = store("c-bindings");
+    let (_folder, store) = store("c-bindings");
     let bound = |name: &str, param: &str, result: &str, function: &str| {
         let signature =
             format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
@@ -1154,7 +1159,7 @@ pub fn parse(text: []const u8) !i64 {
 
 #[test]
 fn zig_calls_a_bound_function_and_checks_its_type_when_it_builds() {
-    let store = store("zig-bindings");
+    let (_folder, store) = store("zig-bindings");
     let bound = |name: &str, param: &str, result: &str, function: &str| {
         let signature =
             format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
@@ -1196,7 +1201,7 @@ fn zig_calls_a_bound_function_and_checks_its_type_when_it_builds() {
 
 #[test]
 fn java_calls_a_bound_function_and_checks_what_it_gives() {
-    let store = store("java-bindings");
+    let (_folder, store) = store("java-bindings");
     let bound = |name: &str, param: &str, result: &str, function: &str| {
         let signature =
             format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
@@ -1243,7 +1248,7 @@ fn java_calls_a_bound_function_and_checks_what_it_gives() {
 
 #[test]
 fn csharp_calls_a_bound_function_and_checks_what_it_gives() {
-    let store = store("csharp-bindings");
+    let (_folder, store) = store("csharp-bindings");
     let bound = |name: &str, param: &str, result: &str, function: &str| {
         let signature =
             format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
@@ -1292,7 +1297,7 @@ fn csharp_calls_a_bound_function_and_checks_what_it_gives() {
 
 #[test]
 fn scala_calls_a_bound_function_and_checks_what_it_gives() {
-    let store = store("scala-bindings");
+    let (_folder, store) = store("scala-bindings");
     let bound = |name: &str, param: &str, result: &str, function: &str| {
         let signature =
             format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
@@ -1332,7 +1337,7 @@ fn scala_calls_a_bound_function_and_checks_what_it_gives() {
 
 #[test]
 fn haskell_calls_a_bound_function_and_checks_its_type_when_it_builds() {
-    let store = store("haskell-bindings");
+    let (_folder, store) = store("haskell-bindings");
     let bound = |name: &str, param: &str, result: &str, function: &str| {
         let signature =
             format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
@@ -1372,7 +1377,7 @@ fn haskell_calls_a_bound_function_and_checks_its_type_when_it_builds() {
 
 #[test]
 fn functions_written_as_text_are_saved_run_and_printed_back() {
-    let store = store("syntax");
+    let (_folder, store) = store("syntax");
     let text = "fn max(a: Int, b: Int) -> Int = if a < b then b else a\n\
                 fn sum_to(n: Int) -> Int = Loop(n, 0, fn(total: Int, i: Int) -> Int = total + i)\n\
                 fn biggest(x: Int, y: Int, z: Int) -> Int = max(max(x, y), z)";
@@ -1396,7 +1401,7 @@ fn functions_written_as_text_are_saved_run_and_printed_back() {
 #[test]
 fn test_runs_only_the_examples_of_changed_code() {
     // An ERP system: a price with tax, and a discount on top of it.
-    let store = store("test");
+    let (_folder, store) = store("test");
     let source = "fn taxed(amount: Decimal) -> Decimal = Round[2, half_even](amount * Decimal[1.2])\n\
                   fn discount(amount: Decimal) -> Decimal = Round[2, half_even](taxed(amount) * Decimal[0.9])";
     let file = format!("{store}.dv");
@@ -1425,7 +1430,7 @@ fn test_runs_only_the_examples_of_changed_code() {
 fn examples_run_as_code_of_a_target() {
     // A CBT journal: the mood after a note is the mood before plus the
     // change, kept between 0 and 10.
-    let store = store("target-examples");
+    let (_folder, store) = store("target-examples");
     let source = "fn mood(before: Int, change: Int) -> Int = if before + change < 0 then 0 else if 10 < before + change then 10 else before + change";
     let file = format!("{store}.dv");
     std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
@@ -1480,7 +1485,7 @@ fn examples_run_as_code_of_a_target() {
 #[test]
 fn update_moves_every_user_of_a_function_when_the_examples_pass() {
     // An IT task manager: the cost of a task comes from its hours.
-    let store = store("update");
+    let (_folder, store) = store("update");
     let source = "fn base(hours: Int) -> Int = hours * 2\n\
                   fn cost(hours: Int, rate: Int) -> Int = base(hours) * rate\n\
                   fn same(hours: Int) -> Int = hours + hours\n\
@@ -1513,7 +1518,7 @@ fn update_moves_every_user_of_a_function_when_the_examples_pass() {
 fn diff_shows_only_what_changed_in_a_function() {
     // A book editor counts the words of a chapter; then words are split
     // by commas too.
-    let store = store("diff");
+    let (_folder, store) = store("diff");
     let source = "fn words(text: Text) -> Int = Size(Split(text, \" \"))";
     let file = format!("{store}.dv");
     std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
@@ -1547,7 +1552,7 @@ fn diff_shows_only_what_changed_in_a_function() {
 #[test]
 fn find_lists_the_functions_of_a_type() {
     // An ERP system: an agent looks for a price rule it can reuse.
-    let store = store("find");
+    let (_folder, store) = store("find");
     let source = "fn taxed(amount: Decimal) -> Decimal = amount * Decimal[1.2]\n\
                   fn discount(amount: Decimal) -> Decimal = amount * Decimal[0.9]\n\
                   fn items(count: Int) -> Int = count + 1";
@@ -1569,7 +1574,7 @@ fn find_lists_the_functions_of_a_type() {
 fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target() {
     // A CBT journal: the last mood is the last item of a list of any
     // type, and a tag is found in a list of any type.
-    let store = store("generic");
+    let (_folder, store) = store("generic");
     let source = "fn latest(items: List<A>) -> Option<A> = Get(items, Size(items) - 1)\n\
                   fn has(items: List<A>, x: A) -> Bool = Fold(items, 1 < 0, fn(found: Bool, item: A) -> Bool = found || item == x)\n\
                   fn last_mood(moods: List<Int>) -> Option<Int> = latest(moods)\n\
@@ -1607,7 +1612,7 @@ fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target(
 fn a_variant_runs_only_its_branch_in_the_interpreter_and_in_every_target() {
     // A bug tracker: a bug is open, with who works on it, or fixed in a
     // version.
-    let store = store("variants");
+    let (_folder, store) = store("variants");
     let source = "fn fixed(version: Int) -> Enum<Text, Int> = Case[1, Enum<Text, Int>](version)\n\
                   fn label(state: Enum<Text, Int>) -> Text = Switch(state, fn(who: Text) -> Text = who, fn(version: Int) -> Text = Show(version))";
     let file = format!("{store}.dv");
@@ -1633,7 +1638,7 @@ fn a_variant_runs_only_its_branch_in_the_interpreter_and_in_every_target() {
 fn a_function_calls_itself_in_the_interpreter_and_in_every_target() {
     // Tasks of an IT task manager: a task of level n has two tasks of
     // level n - 1 under it, so a level-n task has 2^(n + 1) - 1 tasks.
-    let store = store("recursion");
+    let (_folder, store) = store("recursion");
     let source = "fn tasks(level: Int) -> Int = if level < 1 then 1 else 1 + tasks(level - 1) + tasks(level - 1)\n\
                 fn depth(n: Int) -> Int = if n < 1 then 0 else 1 + depth(n - 1)";
     let file = format!("{store}.dv");
