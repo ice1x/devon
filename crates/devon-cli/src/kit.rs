@@ -922,6 +922,12 @@ mod tests {
     }
 
     #[test]
+    fn the_zig_target_passes_the_kit() {
+        let target = Target::load(&folder("none"), "zig").unwrap();
+        assert!(check(Some(&target), &folder("zig")).unwrap() > 1000);
+    }
+
+    #[test]
     fn the_cpp_target_passes_the_kit() {
         let target = Target::load(&folder("none"), "cpp").unwrap();
         assert!(check(Some(&target), &folder("cpp")).unwrap() > 1000);

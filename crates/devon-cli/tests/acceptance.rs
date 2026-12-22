@@ -478,6 +478,21 @@ fn the_web_server_answers_through_a_route() {
     );
     answers(Command::new(built).arg("0"));
 
+    // And as a Zig web app.
+    let app = std::path::Path::new(&store).with_file_name("app.zig");
+    devon(
+        &store,
+        &["export", app.to_str().unwrap(), "--target", "zig"],
+    );
+    let built = app.with_extension("bin");
+    let emit = format!("-femit-bin={}", built.display());
+    output(
+        Command::new("zig")
+            .args(["build-exe", "-lc", &emit])
+            .arg(&app),
+    );
+    answers(Command::new(built).arg("0"));
+
     // And as a Java web app, run from source.
     let app = std::path::Path::new(&store).with_file_name("app.java");
     devon(
@@ -550,6 +565,7 @@ fn with_bindings(store: &str, args: &[&str]) -> String {
             "cpp",
             "java",
             "c",
+            "zig",
         ],
         args,
     )
@@ -567,6 +583,7 @@ fn every(store: &str, args: &[&str]) -> String {
             "cpp",
             "java",
             "c",
+            "zig",
         ],
         args,
     )
@@ -634,6 +651,10 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
     std::fs::write(&header, PARSE_H).unwrap();
     let function = format!("{}:parse_int", header.display());
     devon(&store, &["bind", &parse, &function, "--target", "c"]);
+    let file = std::path::Path::new(&store).with_file_name("parse.zig");
+    std::fs::write(&file, PARSE_ZIG).unwrap();
+    let function = format!("{}:parse", file.display());
+    devon(&store, &["bind", &parse, &function, "--target", "zig"]);
     devon(
         &store,
         &["bind", &parse, "Long:parseLong", "--target", "java"],
@@ -894,7 +915,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     demo(&store);
     let folder = std::path::Path::new(&store).with_file_name("targets");
     assert!(devon(&store, &["targets"]).starts_with(
-        "rust, c, cpp, csharp, go, haskell, java, python, scala, typescript, unison\n"
+        "rust, c, cpp, csharp, go, haskell, java, python, scala, typescript, unison, zig\n"
     ));
     let said = devon(&store, &["new-target", "loud"]);
     assert_eq!(
@@ -902,7 +923,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
         format!("python -> {}", folder.join("loud").display())
     );
     assert!(devon(&store, &["targets"]).starts_with(
-        "rust, c, cpp, csharp, go, haskell, java, loud, python, scala, typescript, unison\n"
+        "rust, c, cpp, csharp, go, haskell, java, loud, python, scala, typescript, unison, zig\n"
     ));
     let text = fail(&store, &["new-target", "loud"]);
     assert!(text.ends_with("loud is there already"), "{text}");
@@ -928,7 +949,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
-        "error: no target \"cobol\"; there are: rust, c, cpp, csharp, go, haskell, java, loud, python, scala, typescript, unison"
+        "error: no target \"cobol\"; there are: rust, c, cpp, csharp, go, haskell, java, loud, python, scala, typescript, unison, zig"
     );
 }
 
@@ -1121,6 +1142,55 @@ fn c_calls_a_bound_function_and_checks_its_type_when_it_builds() {
     // strlen takes a text, not an Int: the compiler says so.
     let wrong = bound("wrong", "Int", r#""Int""#, "string.h:strlen");
     let text = fail(&store, &["run", "--target", "c", &wrong, "5"]);
+    assert!(text.contains("error"), "{text}");
+}
+
+/// A Zig function for bindings: an error if the text is not a number.
+const PARSE_ZIG: &str = r#"const std = @import("std");
+pub fn parse(text: []const u8) !i64 {
+    return std.fmt.parseInt(i64, text, 10);
+}
+"#;
+
+#[test]
+fn zig_calls_a_bound_function_and_checks_its_type_when_it_builds() {
+    let store = store("zig-bindings");
+    let bound = |name: &str, param: &str, result: &str, function: &str| {
+        let signature =
+            format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
+        let signature = node(&store, &signature);
+        let lock = "00".repeat(32);
+        let json = format!(
+            r#"{{"kind": "External", "package": "zig", "version": "0.17", "symbol": "{name}", "lock": "{lock}", "inputs": ["{signature}"]}}"#
+        );
+        let external = node(&store, &json);
+        devon(&store, &["bind", &external, function, "--target", "zig"]);
+        external
+    };
+    let zig = |args: &[&str]| devon(&store, &[&["run", "--target", "zig"], args].concat());
+    let result = r#"{"ok": "Int", "error": "Text"}"#;
+
+    let sign = bound("sign", "Int", r#""Bool""#, "math.signbit");
+    assert_eq!(zig(&[&sign, "-5"]), "true\n");
+    // Its usize result is an Int.
+    let count = bound("count", "Text", result, "unicode.utf8CountCodepoints");
+    assert_eq!(zig(&[&count, "привет"]), "Ok(6)\n");
+    // An error is an Err for Result<T, Text>, else an error.
+    let file = std::path::Path::new(&store).with_file_name("parse.zig");
+    std::fs::write(&file, PARSE_ZIG).unwrap();
+    let function = format!("{}:parse", file.display());
+    let parse = bound("parse", "Text", result, &function);
+    assert_eq!(zig(&[&parse, "7"]), "Ok(7)\n");
+    assert_eq!(zig(&[&parse, "x"]), "Err(\"InvalidCharacter\")\n");
+    let number = bound("number", "Text", r#""Int""#, &function);
+    let text = fail(&store, &["run", "--target", "zig", &number, "x"]);
+    assert!(
+        text.ends_with(": the bound function failed: InvalidCharacter"),
+        "{text}"
+    );
+    // isDigit takes a u8, not an i64: the compiler says so.
+    let wrong = bound("wrong", "Int", r#""Bool""#, "ascii.isDigit");
+    let text = fail(&store, &["run", "--target", "zig", &wrong, "5"]);
     assert!(text.contains("error"), "{text}");
 }
 
