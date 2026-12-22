@@ -43,6 +43,8 @@ pub enum Problem {
     Unbound { depth: u32, index: u32 },
     /// `Self` has another type than the function it is in.
     Me { want: Type, got: Type },
+    /// `Case` names a case that its type does not have.
+    Case { index: u32, ty: Type },
     /// Input 0 of a `Call` is not a function.
     NotFunction { got: Type },
     /// The kind has no rule for an input 0 of this type.
@@ -128,6 +130,7 @@ impl fmt::Display for Problem {
                 write!(f, "parameter ({depth}, {index}) is outside every Fn")
             }
             Self::NotFunction { got } => write!(f, "input 0 must be a function, but it is {got}"),
+            Self::Case { index, ty } => write!(f, "the type {ty} has no case {index}"),
             Self::NoRule { got } => write!(f, "does not work when input 0 is {got}"),
         }
     }
@@ -185,6 +188,7 @@ impl<'a> Checker<'a> {
                             | Type::List(_)
                             | Type::Tuple(_)
                             | Type::Map(..)
+                            | Type::Enum(_)
                     )
                 };
                 match signature.params.iter().find(hard) {
@@ -396,6 +400,31 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         Kind::Amount => expect(inputs, &[Money]).and(Ok(Decimal)),
         Kind::Currency => expect(inputs, &[Money]).and(Ok(Text)),
         Kind::Tuple => Ok(Type::Tuple(inputs.to_vec())),
+        Kind::Case { index, ty } => match ty {
+            Type::Enum(cases) if (*index as usize) < cases.len() => {
+                expect(inputs, &cases[*index as usize..=*index as usize]).and(Ok(ty.clone()))
+            }
+            _ => Err(Problem::Case {
+                index: *index,
+                ty: ty.clone(),
+            }),
+        },
+        // Switch: one function for each case; all give the type that the
+        // first one gives.
+        Kind::Switch => match &first {
+            Type::Enum(cases) if !cases.is_empty() => {
+                let result = match inputs.get(1) {
+                    Some(Type::Fn(signature)) => signature.result.clone(),
+                    _ => Int,
+                };
+                let branches = cases
+                    .iter()
+                    .map(|case| Type::function([case.clone()], result.clone()));
+                let want: Vec<_> = std::iter::once(first.clone()).chain(branches).collect();
+                expect(inputs, &want).and(Ok(result))
+            }
+            _ => Err(Problem::NoRule { got: first }),
+        },
         Kind::Field(index) => match &first {
             Type::Tuple(items) if (*index as usize) < items.len() => {
                 expect(inputs, std::slice::from_ref(&first)).and(Ok(items[*index as usize].clone()))
@@ -535,6 +564,7 @@ fn shown(ty: &Type) -> bool {
         Type::Option(inner) | Type::List(inner) => shown(inner),
         Type::Result(ok, error) => shown(ok) && shown(error),
         Type::Tuple(items) => items.iter().all(shown),
+        Type::Enum(cases) => cases.iter().all(shown),
         Type::Map(_, value) => shown(value),
         _ => true,
     }
@@ -951,6 +981,72 @@ mod tests {
         );
         let two = g.add(Kind::Field(0), &[pair, one]);
         assert_eq!(g.problem(two), Problem::Inputs { want: 1, got: 2 });
+    }
+
+    #[test]
+    fn a_variant_is_one_case_and_switch_runs_a_branch_for_each() {
+        let g = Graph::default();
+        let (one, text) = (g.int(1), literal(&g, &Type::Text));
+        let ty = Type::Enum([Int, Type::Text].into());
+        let case = |index, input| {
+            g.add(
+                Kind::Case {
+                    index,
+                    ty: ty.clone(),
+                },
+                &[input],
+            )
+        };
+        let (number, word) = (case(0, one), case(1, text));
+        assert_eq!(g.check(number), Ok(ty.clone()));
+        assert_eq!(g.check(word), Ok(ty.clone()));
+        let wrong = case(0, text);
+        let problem = Problem::Input {
+            index: 0,
+            want: Int,
+            got: Type::Text,
+        };
+        assert_eq!(g.problem(wrong), problem);
+        let outside = case(2, one);
+        assert_eq!(
+            g.problem(outside),
+            Problem::Case {
+                index: 2,
+                ty: ty.clone()
+            }
+        );
+        assert_eq!(
+            g.check(outside).unwrap_err().to_string(),
+            format!("Case {outside:?}: the type Enum<Int, Text> has no case 2")
+        );
+        let not_enum = g.add(Kind::Case { index: 0, ty: Int }, &[one]);
+        assert_eq!(g.problem(not_enum), Problem::Case { index: 0, ty: Int });
+
+        // Switch: one function for each case, all with the same result.
+        let int = g.function(&[Int], Bool, g.add(Kind::Less, &[g.param(0, 0, Int), one]));
+        let text_branch = g.function(
+            &[Type::Text],
+            Bool,
+            g.add(Kind::Equal, &[g.param(0, 0, Type::Text), text]),
+        );
+        assert_eq!(
+            g.check(g.add(Kind::Switch, &[word, int, text_branch])),
+            Ok(Bool)
+        );
+        let short = g.add(Kind::Switch, &[word, int]);
+        assert_eq!(g.problem(short), Problem::Inputs { want: 3, got: 2 });
+        let swapped = g.add(Kind::Switch, &[word, text_branch, int]);
+        let want = Type::function([Int], Bool);
+        let problem = Problem::Input {
+            index: 1,
+            want,
+            got: Type::function([Type::Text], Bool),
+        };
+        assert_eq!(g.problem(swapped), problem);
+        assert_eq!(
+            g.problem(g.add(Kind::Switch, &[one, int])),
+            Problem::NoRule { got: Int }
+        );
     }
 
     #[test]

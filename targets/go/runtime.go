@@ -44,6 +44,12 @@ type List []Value
 
 type Tuple []Value
 
+// A value of an Enum type: its case, by place, and the value.
+type Variant struct {
+	index int
+	value Value
+}
+
 // Pairs of a key and a value, with the keys in order.
 type Map struct{ keys, values List }
 
@@ -491,6 +497,8 @@ func text(value Value) string {
 		return "[" + texts(v) + "]"
 	case Tuple:
 		return "(" + texts(v) + ")"
+	case Variant:
+		return strconv.Itoa(v.index) + "(" + inner(v.value) + ")"
 	case Map:
 		parts := make([]string, len(v.keys))
 		for at := range v.keys {
@@ -532,6 +540,9 @@ func equal(a, b Value) bool {
 		return x.site == y.site && x.env == y.env
 	case Tuple:
 		return equal(List(x), List(b.(Tuple)))
+	case Variant:
+		y := b.(Variant)
+		return x.index == y.index && equal(x.value, y.value)
 	case Map:
 		y := b.(Map)
 		return equal(x.keys, y.keys) && equal(x.values, y.values)
@@ -732,6 +743,18 @@ func inside(ty Value, s string) (Value, string, bool) {
 		return wrapped("Err", shape[2], s)
 	case shape[0] == "Map":
 		return pairs(shape[1], shape[2], s)
+	case shape[0] == "Enum":
+		// A case: its place, then its value in brackets: 1("a").
+		end := strings.IndexByte(s, '(')
+		index, err := strconv.Atoi(s[:max(end, 0)])
+		if end < 0 || err != nil || strconv.Itoa(index) != s[:end] || index < 0 || index >= len(shape)-1 {
+			return nil, "", false
+		}
+		got, rest, ok := wrapped("", shape[1+index], s[end:])
+		if !ok {
+			return nil, "", false
+		}
+		return Variant{index, got.(Opt).value}, rest, true
 	case shape[0] == "List":
 		values, rest, ok := items(s, "[", "]", func(int) Value { return shape[1] })
 		return List(values), rest, ok
@@ -833,6 +856,8 @@ func (s *Site) strict(inputs []Value) Value {
 		return List(inputs)
 	case "Tuple":
 		return Tuple(inputs)
+	case "Case":
+		return Variant{s.data.(int), inputs[0]}
 	case "ToDecimal":
 		return normal(big.NewInt(inputs[0].(int64)), 0)
 	case "ToInt":
@@ -985,6 +1010,12 @@ func (s *Site) pick(value Value, first, second func() Value) Value {
 		branch = first
 	}
 	return branch().(*Fn).call([]Value{option.value})
+}
+
+// Switch: only the function of the case runs.
+func (s *Site) choose(value Value, branches []func(*Frame) Value, e *Frame) Value {
+	c := value.(Variant)
+	return branches[c.index](e).(*Fn).call([]Value{c.value})
 }
 
 // Loop: the body gets the value so far and the step, from 0.

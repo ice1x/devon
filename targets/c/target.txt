@@ -83,6 +83,10 @@ strict(&T[{i}], {inputs})
 (truth({0}(e)) ? {1}(e) : boolean(false))
 == code Or
 (truth({0}(e)) ? boolean(true) : {1}(e))
+== data Case
+integer({index})
+== code Switch
+choose({0}(e), (Code[]){{names1}}, e)
 == code Match
 pick({0}(e), {1}, {2}, e)
 == code Fn
@@ -151,6 +155,8 @@ ty("List<", VALUES({0}), ">")
 ty("(", VALUES({items}), ")")
 == type Map
 ty("Map<", VALUES({0}, {1}), ">")
+== type Enum
+ty("Enum<", VALUES({items}), ">")
 == plain
 Int Bool Text Result
 == program

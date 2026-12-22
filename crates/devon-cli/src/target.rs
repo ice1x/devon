@@ -187,6 +187,10 @@ impl Target {
                 vec![self.shape(key, ok)?, self.shape(key, error)?],
             ),
             Type::Map(k, v) => ("Map".into(), vec![self.shape(key, k)?, self.shape(key, v)?]),
+            Type::Enum(cases) => {
+                let cases = cases.iter().map(|case| self.shape(key, case));
+                ("Enum".into(), cases.collect::<Option<_>>()?)
+            }
             ty => (ty.to_string(), vec![]),
         };
         let template = self.get(&format!("{key} {base}"))?;
@@ -272,7 +276,8 @@ impl Target {
                 | Kind::Match
                 | Kind::Call
                 | Kind::Loop
-                | Kind::Fold => {
+                | Kind::Fold
+                | Kind::Switch => {
                     format!("code {kind}")
                 }
                 Kind::External(_) => {
@@ -350,6 +355,12 @@ impl Target {
             let template = self.get(&code).ok_or_else(|| missing(*hash, node))?;
             let (all, rest) = (calls(0)?, calls(1)?);
             let (first, second, third) = (input(0), input(1), input(2));
+            // The code of the inputs after input 0, not run: Switch runs
+            // one. Template `ref` turns a node name into its code.
+            let reference = self.get("ref").unwrap_or("{name}");
+            let names1 = inputs.iter().skip(1);
+            let names1 = names1.map(|at| fill(reference, &[("name", &name(*at))]));
+            let names1 = names1.collect::<Vec<_>>().join(", ");
             let values = [
                 ("i", &*index),
                 ("kind", kind),
@@ -360,6 +371,7 @@ impl Target {
                 ("2", &third),
                 ("inputs", &all),
                 ("inputs1", &rest),
+                ("names1", &names1),
             ];
             functions +=
                 &self.function(i, &name(i), node, *hash, &fill(template, &values), keep)?;
@@ -404,7 +416,7 @@ impl Target {
                 Some(ty) => vec![("type", ty)],
                 None => return Ok(None),
             },
-            Kind::Field(index) => vec![("index", index.to_string())],
+            Kind::Field(index) | Kind::Case { index, .. } => vec![("index", index.to_string())],
             Kind::Money(currency) => vec![("currency", currency.to_string())],
             Kind::Round { places, mode } | Kind::Div { places, mode } => {
                 vec![("places", places.to_string()), ("mode", mode.to_string())]

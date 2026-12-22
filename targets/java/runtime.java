@@ -44,6 +44,9 @@ final class Main {
 
   record Tuple(List<Object> items) {}
 
+  // A value of an Enum type: its case, by place, and the value.
+  record Choice(int index, Object value) {}
+
   // Pairs of a key and a value, with the keys in order.
   record Dict(List<Object> keys, List<Object> values) {
     // The first place whose key is not less than this key.
@@ -395,6 +398,7 @@ final class Main {
     if (value instanceof Duration d) return Dec.normal(BigInteger.valueOf(d.millis), 3) + "s";
     if (value instanceof List<?> list) return "[" + texts(list) + "]";
     if (value instanceof Tuple t) return "(" + texts(t.items) + ")";
+    if (value instanceof Choice c) return c.index + "(" + inner(c.value) + ")";
     if (value instanceof Dict d) {
       List<String> parts = new ArrayList<>();
       for (int at = 0; at < d.keys.size(); at++) parts.add(inner(d.keys.get(at)) + ": " + inner(d.values.get(at)));
@@ -423,6 +427,7 @@ final class Main {
     if (a instanceof Fn x) return x.site == ((Fn) b).site && x.env == ((Fn) b).env;
     if (a instanceof Money x) return x.currency.equals(((Money) b).currency) && equal(x.amount, ((Money) b).amount);
     if (a instanceof Tuple x) return equal(x.items, ((Tuple) b).items);
+    if (a instanceof Choice x) return x.index == ((Choice) b).index && equal(x.value, ((Choice) b).value);
     if (a instanceof Dict x) return equal(x.keys, ((Dict) b).keys) && equal(x.values, ((Dict) b).values);
     if (a instanceof List<?> x) {
       List<?> y = (List<?>) b;
@@ -629,6 +634,15 @@ final class Main {
       return got != null ? got : wrapped("Err", types.get(1), s, at);
     }
     if (type.startsWith("Map<")) return pairs(types.get(0), types.get(1), s, at);
+    if (type.startsWith("Enum<")) {
+      // A case: its place, then its value in brackets: 1("a").
+      int end = s.indexOf('(', at);
+      String number = end < 0 ? "" : s.substring(at, end);
+      if (!number.matches("0|[1-9][0-9]{0,8}") || Integer.parseInt(number) >= types.size()) return null;
+      int index = Integer.parseInt(number);
+      Got got = wrapped("", types.get(index), s, end);
+      return got == null ? null : new Got(new Choice(index, ((Opt) got.value).value), got.at);
+    }
     Items got = itemsIn(s, at, '[', ']', types, true);
     return got == null ? null : new Got(got.values, got.at);
   }
@@ -706,6 +720,8 @@ final class Main {
           return List.of(inputs);
         case "Tuple":
           return new Tuple(List.of(inputs));
+        case "Case":
+          return new Choice((Integer) data, inputs[0]);
         case "ToDecimal":
           return new Dec(BigInteger.valueOf((Long) inputs[0]), 0);
         case "ToInt":
@@ -843,6 +859,12 @@ final class Main {
       if (option.tag.equals("None")) return second.get();
       boolean yes = option.tag.equals("Some") || option.tag.equals("Ok");
       return ((Fn) (yes ? first : second).get()).call(option.value);
+    }
+
+    // Switch: only the function of the case runs.
+    Object choose(Object value, Code[] branches, Frame e) {
+      Choice c = (Choice) value;
+      return ((Fn) branches[c.index].run(e)).call(c.value);
     }
 
     // Loop: the body gets the value so far and the step, from 0.

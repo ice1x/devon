@@ -358,6 +358,12 @@ struct Tuple {
   std::shared_ptr<Values> items;
 };
 
+// A value of an Enum type: its case, by place, and the value.
+struct Choice {
+  int index;
+  std::shared_ptr<Value> value;
+};
+
 // Pairs of a key and a value, with the keys in order.
 struct Dict {
   std::shared_ptr<Values> keys, values;
@@ -381,7 +387,7 @@ struct At {
 };
 
 using Variant = std::variant<std::monostate, i64, bool, string, Dec, Money, Date, DateTime,
-                             Duration, Opt, List, Tuple, Dict, std::shared_ptr<Fn>, Round, At>;
+                             Duration, Opt, List, Tuple, Choice, Dict, std::shared_ptr<Fn>, Round, At>;
 
 struct Value : Variant {
   Value() = default;
@@ -398,6 +404,7 @@ struct Value : Variant {
   Value(Opt o) : Variant(std::move(o)) {}
   Value(List l) : Variant(std::move(l)) {}
   Value(Tuple t) : Variant(std::move(t)) {}
+  Value(Choice c) : Variant(std::move(c)) {}
   Value(Dict d) : Variant(std::move(d)) {}
   Value(std::shared_ptr<Fn> f) : Variant(std::move(f)) {}
   Value(Round r) : Variant(std::move(r)) {}
@@ -471,6 +478,12 @@ struct Site {
     if (option.tag == "None") return second();
     bool yes = option.tag == "Some" || option.tag == "Ok";
     return ::call(yes ? first() : second(), {*option.value});
+  }
+
+  // Switch: only the function of the case runs.
+  Value choose(const Value &value, const std::vector<Code> &branches, const F &env) const {
+    const Choice &c = value.as<Choice>();
+    return ::call(branches[c.index](env), {*c.value});
   }
 
   // Loop: the body gets the value so far and the step, from 0.
@@ -589,6 +602,7 @@ string text(const Value &value) {
   if (value.is<Duration>()) return showDuration(value.as<Duration>());
   if (value.is<List>()) return "[" + texts(*value.as<List>().items) + "]";
   if (value.is<Tuple>()) return "(" + texts(*value.as<Tuple>().items) + ")";
+  if (value.is<Choice>()) return std::to_string(value.as<Choice>().index) + "(" + inner(*value.as<Choice>().value) + ")";
   if (value.is<Dict>()) {
     const Dict &d = value.as<Dict>();
     string out;
@@ -615,6 +629,10 @@ bool equal(const Value &a, const Value &b) {
     const Values &x = a.is<List>() ? *a.as<List>().items : *a.as<Tuple>().items;
     const Values &y = b.is<List>() ? *b.as<List>().items : *b.as<Tuple>().items;
     return std::equal(x.begin(), x.end(), y.begin(), y.end(), equal);
+  }
+  if (a.is<Choice>()) {
+    const Choice &x = a.as<Choice>(), &y = b.as<Choice>();
+    return x.index == y.index && equal(*x.value, *y.value);
   }
   if (a.is<Dict>()) {
     const Dict &x = a.as<Dict>(), &y = b.as<Dict>();
@@ -830,6 +848,17 @@ Got inside(const string &type, const string &s, size_t at) {
     return got ? got : wrapped("Err", types[1], s, at);
   }
   if (type.starts_with("Map<")) return pairs(types[0], types[1], s, at);
+  if (type.starts_with("Enum<")) {
+    // A case: its place, then its value in brackets: 1("a").
+    size_t end = s.find('(', at);
+    string number = s.substr(at, end == string::npos ? 0 : end - at);
+    bool digits = !number.empty() && number.size() < 10 && number.find_first_not_of("0123456789") == string::npos;
+    if (!digits || (number.size() > 1 && number[0] == '0') || std::stoul(number) >= types.size()) return {};
+    int index = std::stoi(number);
+    Got got = wrapped("", types[index], s, end);
+    if (!got) return {};
+    return std::pair{Value(Choice{index, got->first.as<Opt>().value}), got->second};
+  }
   auto got = itemsIn(s, at, '[', ']', types, true);
   if (!got) return {};
   return std::pair{items(got->first), got->second};
@@ -884,6 +913,7 @@ Value Site::strict(const Values &inputs) {
   if (kind == "Not") return !inputs[0].as<bool>();
   if (kind == "List") return items(inputs);
   if (kind == "Tuple") return Tuple{std::make_shared<Values>(inputs)};
+  if (kind == "Case") return Choice{int(data.as<i64>()), std::make_shared<Value>(inputs[0])};
   if (kind == "ToDecimal") return Dec{inputs[0].as<i64>(), 0};
   if (kind == "ToInt") {
     const Dec &number = inputs[0].as<Dec>();

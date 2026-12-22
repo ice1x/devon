@@ -24,7 +24,10 @@
 //! "body": false, "inputs": ["<handler>"]}`
 //!
 //! A type is a name like `"Int"`, or `{"params": [...], "result": ...}`
-//! for a function, `{"option": ...}`, `{"list": ...}`, `{"tuple": [...]}`, or `{"ok": ..., "error": ...}`.
+//! for a function, `{"option": ...}`, `{"list": ...}`, `{"tuple": [...]}`,
+//! `{"enum": [...]}`, or `{"ok": ..., "error": ...}`.
+//!
+//! `{"kind": "Case", "index": 1, "type": {"enum": ["Int", "Text"]}, "inputs": [...]}`
 
 use devon_core::{External, Hash, Kind, Node, Route, Signature, Type};
 use devon_store::Result;
@@ -79,6 +82,11 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
         "Amount" => Kind::Amount,
         "Currency" => Kind::Currency,
         "Field" => Kind::Field(number(json, "index")?),
+        "Case" => Kind::Case {
+            index: number(json, "index")?,
+            ty: to_type(&json["type"])?,
+        },
+        "Switch" => Kind::Switch,
         "Some" => Kind::Some,
         "Match" => Kind::Match,
         "Text" => Kind::Text(text(json, "value")?.into()),
@@ -191,14 +199,12 @@ fn to_type(json: &Value) -> Result<Type> {
         Value::Object(parts) if parts.contains_key("list") => {
             Ok(Type::list(to_type(&json["list"])?))
         }
-        Value::Object(parts) if parts.contains_key("tuple") => Ok(Type::Tuple(
-            json["tuple"]
-                .as_array()
-                .ok_or("\"tuple\" must be a list of types")?
-                .iter()
-                .map(to_type)
-                .collect::<Result<_>>()?,
-        )),
+        Value::Object(parts) if parts.contains_key("tuple") => {
+            Ok(Type::Tuple(types(json, "tuple")?))
+        }
+        Value::Object(parts) if parts.contains_key("enum") => {
+            Ok(Type::Enum(types(json, "enum")?.into()))
+        }
         Value::Object(parts) if parts.contains_key("key") => {
             Ok(Type::map(to_type(&json["key"])?, to_type(&json["value"])?))
         }
@@ -210,6 +216,14 @@ fn to_type(json: &Value) -> Result<Type> {
         Value::String(name) => Ok(simple(name).ok_or_else(|| format!("\"{name}\" is not a type"))?),
         other => Err(format!("{other} is not a type").into()),
     }
+}
+
+/// The list of types in field `key`.
+fn types(json: &Value, key: &str) -> Result<Vec<Type>> {
+    let list = json[key]
+        .as_array()
+        .ok_or(format!("\"{key}\" must be a list of types"))?;
+    list.iter().map(to_type).collect()
 }
 
 /// Write a node with its hash. `show` turns a hash into text.
@@ -247,6 +261,7 @@ pub fn from_node(node: &Node, show: impl Fn(Hash) -> String) -> Value {
             json!({ "type": from_type(ty) })
         }
         Kind::Field(index) => json!({ "index": index }),
+        Kind::Case { index, ty } => json!({ "index": index, "type": from_type(ty) }),
         Kind::Ok(error) => json!({ "error": from_type(error) }),
         Kind::Err(ok) => json!({ "ok": from_type(ok) }),
         _ => json!({}),
@@ -270,6 +285,7 @@ pub fn from_type(ty: &Type) -> Value {
         Type::Option(value) => json!({ "option": from_type(value) }),
         Type::List(item) => json!({ "list": from_type(item) }),
         Type::Tuple(items) => json!({ "tuple": items.iter().map(from_type).collect::<Vec<_>>() }),
+        Type::Enum(cases) => json!({ "enum": cases.iter().map(from_type).collect::<Vec<_>>() }),
         Type::Result(ok, error) => json!({ "ok": from_type(ok), "error": from_type(error) }),
         Type::Map(key, value) => json!({ "key": from_type(key), "value": from_type(value) }),
         simple => simple.to_string().into(),

@@ -52,6 +52,7 @@ data V
   | O String (Maybe V)
   | L [V]
   | Tu [V]
+  | Cs Int V
   | Mp [(V, V)]
   | F Site (Frame -> IO V) Frame
   | Ty String
@@ -283,6 +284,7 @@ text' value = case value of
   O tag (Just v) -> tag ++ "(" ++ inner v ++ ")"
   L vs -> "[" ++ intercalate ", " (map inner vs) ++ "]"
   Tu vs -> "(" ++ intercalate ", " (map inner vs) ++ ")"
+  Cs i v -> show i ++ "(" ++ inner v ++ ")"
   Mp ps -> "{" ++ intercalate ", " [inner k ++ ": " ++ inner v | (k, v) <- ps] ++ "}"
   F site _ _ -> "fn " ++ hash site
   Ty t -> t
@@ -302,6 +304,7 @@ equal a b = case (a, b) of
   (O x v, O y w) -> x == y && maybe True id (equal <$> v <*> w)
   (L xs, L ys) -> length xs == length ys && and (zipWith equal xs ys)
   (Tu xs, Tu ys) -> length xs == length ys && and (zipWith equal xs ys)
+  (Cs i v, Cs j w) -> i == j && equal v w
   (Mp xs, Mp ys) -> equal (L (map fst xs)) (L (map fst ys)) && equal (L (map snd xs)) (L (map snd ys))
   (F x _ _, F y _ _) -> hash x == hash y
   _ -> False
@@ -392,6 +395,12 @@ inside t s
   | "Option<" `isPrefixOf` t = maybe (wrapped "Some" (head types) s) (\rest -> Just (none, rest)) (stripPrefix "None" s)
   | "Result<" `isPrefixOf` t = maybe (wrapped "Err" (types !! 1) s) Just (wrapped "Ok" (head types) s)
   | "Map<" `isPrefixOf` t = pairs (head types) (types !! 1) s
+  | "Enum<" `isPrefixOf` t = do
+      -- A case: its place, then its value in brackets: 1("a").
+      let (number, rest) = span isDigit s
+      i <- if number == "0" || take 1 number /= "0" && length number `elem` [1 .. 9] then Just (read number) else Nothing
+      (O _ (Just v), after) <- if i < length types then wrapped "" (types !! i) rest else Nothing
+      Just (Cs i v, after)
   | otherwise = (\(vs, rest) -> (L vs, rest)) <$> items '[' ']' (const (Just (head types))) s
   where
     types = typeArgs t
@@ -452,6 +461,7 @@ strict site inputs = case (kind site, inputs) of
   ("Not", [B b]) -> pure (B (not b))
   ("List", _) -> pure (L inputs)
   ("Tuple", _) -> pure (Tu inputs)
+  ("Case", [v]) -> let I at = sdata site in pure (Cs (fromIntegral at) v)
   ("ToDecimal", [I n]) -> pure (D (Dec n 0))
   ("ToInt", [D (Dec units scale)])
     | scale > 0 -> failAt site "the number is not whole"
@@ -553,6 +563,11 @@ pick (O tag (Just v)) first second = do
   branch <- if tag == "Some" || tag == "Ok" then first else second
   call branch [v]
 pick _ _ second = second
+
+-- Switch: only the function of the case runs.
+choose :: V -> [Frame -> IO V] -> Frame -> IO V
+choose (Cs i v) branches e = (branches !! i) e >>= \f -> call f [v]
+choose _ _ _ = throwIO (Fault "not a case")
 
 -- Loop: the body gets the value so far and the step, from 0.
 repeat' :: V -> V -> V -> IO V

@@ -32,6 +32,14 @@ pub enum Kind {
         depth: u32,
         ty: Type,
     },
+    /// A value of case `index` of the `Enum` type `ty`, from its input.
+    Case {
+        index: u32,
+        ty: Type,
+    },
+    /// Inputs: an `Enum` value, then one function for each case. Only
+    /// the function of its case runs.
+    Switch,
     Text(String),
     Decimal(Decimal),
     Date(Date),
@@ -233,6 +241,8 @@ impl Kind {
             Self::Fn => "Fn",
             Self::Param { .. } => "Param",
             Self::Recur { .. } => "Self",
+            Self::Case { .. } => "Case",
+            Self::Switch => "Switch",
             Self::Text(_) => "Text",
             Self::Decimal(_) => "Decimal",
             Self::Date(_) => "Date",

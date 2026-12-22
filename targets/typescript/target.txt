@@ -71,6 +71,10 @@ T[{i}].truth({0}(e)) ? {1}(e) : {2}(e)
 T[{i}].truth({0}(e)) && {1}(e)
 == code Or
 T[{i}].truth({0}(e)) || {1}(e)
+== data Case
+{index}
+== code Switch
+T[{i}].choose({0}(e), [{names1}], e)
 == code Match
 T[{i}].pick({0}(e), () => {1}(e), () => {2}(e))
 == code Fn
@@ -123,6 +127,8 @@ T[{i}].framed(e, {depth}, () => {body})
 ["List", {0}]
 == type Tuple
 ["Tuple", {items}]
+== type Enum
+["Enum", {items}]
 == type Map
 ["Map", {0}, {1}]
 == plain

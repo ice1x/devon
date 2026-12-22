@@ -353,6 +353,8 @@ const Value = union(enum) {
     err: *const Value,
     list: []const Value,
     tuple: []const Value,
+    // A value of an Enum type: its case, by place, then the value.
+    choice: []const Value,
     // Pairs of a key and a value, with the keys in order.
     dict: struct { keys: []const Value, values: []const Value },
     func: *const Fn,
@@ -513,6 +515,11 @@ fn function(s: *const Site, code: Code, env: ?*Frame) Value {
 }
 
 // Match: only the branch of the case that happened runs.
+// Switch: only the function of the case runs.
+fn choose(v: Value, branches: []const Code, e: ?*Frame) Fault!Value {
+    return call(try branches[@intCast(v.choice[0].int)](e), &.{v.choice[1]});
+}
+
 fn pick(v: Value, first: Code, second: Code, e: ?*Frame) Fault!Value {
     return switch (v) {
         .none => second(e),
@@ -640,6 +647,12 @@ fn show(v: Value, b: *Buf) void {
             showItems(items, b);
             b.put(")");
         },
+        .choice => |items| {
+            show(items[0], b);
+            b.put("(");
+            showInner(items[1], b);
+            b.put(")");
+        },
         .dict => |d| {
             b.put("{");
             for (d.keys, d.values, 0..) |key, value, i| {
@@ -697,6 +710,7 @@ fn equal(a: Value, b: Value) bool {
         .money => |m| eql(u8, m.currency, b.money.currency) and decEqual(m.amount, b.money.amount),
         .list => |x| allEqual(x, b.list),
         .tuple => |x| allEqual(x, b.tuple),
+        .choice => |x| allEqual(x, b.choice),
         .dict => |d| allEqual(d.keys, b.dict.keys) and allEqual(d.values, b.dict.values),
         .func => |f| f.site == b.func.site and f.env == b.func.env,
         .datetime => |m| m.millis == b.datetime.millis,
@@ -926,6 +940,18 @@ fn inside(type_name: []const u8, s: []const u8, start: usize) ?Got {
         return wrapped("Ok(", types[0], s, start) orelse wrapped("Err(", types[1], s, start);
     }
     if (std.mem.startsWith(u8, type_name, "Map<")) return pairs(types[0], types[1], s, start);
+    if (std.mem.startsWith(u8, type_name, "Enum<")) {
+        // A case: its place, then its value in brackets: 1("a").
+        var stop = start;
+        var index: usize = 0;
+        while (stop < s.len and std.ascii.isDigit(s[stop]) and stop - start < 9) : (stop += 1) {
+            index = index * 10 + (s[stop] - '0');
+        }
+        const good = stop > start and (stop - start == 1 or s[start] != '0') and index < types.len;
+        if (!good) return null;
+        const got = wrapped("(", types[index], s, stop) orelse return null;
+        return .{ .value = .{ .choice = copyValues(&.{ mkInt(@intCast(index)), got.value.err.* }) }, .end = got.end };
+    }
     const got = itemsIn(s, start, '[', ']', types, true) orelse return null;
     return .{ .value = .{ .list = got.values }, .end = got.end };
 }
@@ -975,6 +1001,7 @@ fn strict(s: *const Site, a: []const Value) Fault!Value {
     if (is(kind, "Not")) return mkBool(!a[0].boolean);
     if (is(kind, "List")) return .{ .list = copyValues(a) };
     if (is(kind, "Tuple")) return .{ .tuple = copyValues(a) };
+    if (is(kind, "Case")) return .{ .choice = copyValues(&.{ s.data, a[0] }) };
     if (is(kind, "ToDecimal")) return mkDec(a[0].int, 0);
     if (is(kind, "ToInt")) {
         if (a[0].dec.scale > 0) return fail(s, "the number is not whole");

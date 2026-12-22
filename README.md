@@ -88,6 +88,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `Option<T>` | a value or nothing | `Some(5)`, `None` |
 | `List<T>` | values of one type, in order | `[1, 2]` |
 | `(T1, ..., Tn)` | a tuple: values read by place | `(1, abc)` |
+| `Enum<T1, ..., Tn>` | a variant: one value of one case, cases by place | `1("a")`, `0(5)` |
 | `Map<K, V>` | values found by keys, keys in order | `{"a": 1, "b": 2}` |
 | `Result<T, E>` | a good value or an error value | `Ok(5)`, `Err(no)` |
 
@@ -117,6 +118,8 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `Fold` | `List<T>`, `init: R`, `body: Fn(R, T) -> R` | `R` |
 | `Tuple` | items: `T1`... `Tn` | `(T1, ..., Tn)` |
 | `Field` | data: place; a tuple | the type at that place |
+| `Case` | data: place, `Enum` type; a value of the type at that place | that `Enum` type |
+| `Switch` | `Enum<T1, ..., Tn>`, then `Fn(T1) -> R`, ..., `Fn(Tn) -> R` | `R` |
 | `ToDecimal` | `Int` | `Decimal` |
 | `ToInt` | `Decimal` | `Int` |
 | `Amount` | `Money` | `Decimal` |
@@ -146,6 +149,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 - `Get` counts places from 0; a place outside the list gives `None`.
 - `ToInt` works only on a whole number: a fraction is an error, so nothing is rounded without a `Round`.
 - A tuple has no field names in its hash, like a function has no parameter names. `Field` reads a place from 0; a place outside the tuple is a type error.
+- A variant has no case names in its hash either: a case is a place from 0. `Switch` runs only the function of the case, so the other functions may be checks that would fail. Its text form is the place, then the value in brackets: `1("a")`.
 - `Split` cuts a text at each separator, so `Join` with the same separator gives the text back. Empty text gives one empty part. An empty separator cuts the text into characters.
 - `Sort` works on a list of a type that `Less` works on, in `Less` order. Equal items keep their order, so two equal moments at two offsets stay as they were. Money in two currencies is an error.
 - A map key is an `Int`, `Decimal`, `Date`, `Duration` or `Text`: for these, neither less nor more means equal. Keys are in `Less` order. `Put` adds a key or gives a key a new value. `Parse` takes keys only in order and each once, as `Show` writes them.
@@ -268,6 +272,7 @@ A target language is data, not code in Devon: a folder with `target.txt` and a r
 - Rust is built in, as code (see Compiled mode). Python, Go, TypeScript, Unison, C++, Java, C#, Scala, Haskell, C and Zig come with Devon as data, in `targets/`.
 - A user target lives in `targets/` next to the store. `devon new-target mine` copies Python there to start from; a folder with the name of a built-in target wins over it, so any target can be tuned. `devon targets` lists them.
 - `devon kit <target>` is the test kit every target must pass: more than 1000 small programs (limits, rounding, money, text, dates, options, loops, closures, bad arguments) run in the interpreter and in the target, and every line must be the same. A program prints one line for each case, with `\` and a new line written as two characters. `devon kit rust` runs it as generated Rust.
+- `code Switch` gets the code of its functions as `{names1}`, not run: each node name goes through the `ref` template (by default the name itself; Java has `Main::{name}`, Zig `&{name}`).
 - A bound function is `path:symbol`. The `import` template is filled for each package and put where the runtime has `{imports}`; `code bound` gets the package as `{package}` (or the `global` template if the name has no path), the rest as `{symbol}` and the whole name as text as `{function}`.
 - `devon run --target <name> <program> [args]` writes one file and runs it with the `run` command of the target; a command of more than one line has one word on each line. `devon export app.py [--target T]` writes the routes and their handlers as one web app.
 
@@ -402,7 +407,7 @@ Business nodes hold their value as text, in the form of the table above:
 {"kind": "Err", "ok": "Int", "inputs": ["<hash>"]}
 ```
 
-A type is a name like `"Int"` or `"Money"`, a function type `{"params": [...], "result": ...}`, `{"option": ...}`, `{"list": ...}`, `{"tuple": [...]}`, `{"key": ..., "value": ...}`, or `{"ok": ..., "error": ...}`. `run` reads each argument by the type in the signature: `devon run with_tax "10.99 EUR" 1.2`. The store is in `.devon/db`; `--store <path>` changes it.
+A type is a name like `"Int"` or `"Money"`, a function type `{"params": [...], "result": ...}`, `{"option": ...}`, `{"list": ...}`, `{"tuple": [...]}`, `{"enum": [...]}`, `{"key": ..., "value": ...}`, or `{"ok": ..., "error": ...}`. `run` reads each argument by the type in the signature: `devon run with_tax "10.99 EUR" 1.2`. The store is in `.devon/db`; `--store <path>` changes it.
 
 `deps` and `dependents` print one short line for each node: hash, kind, data, names. `deps` moves each step two spaces to the right. A node that is used twice is opened once.
 
@@ -424,7 +429,7 @@ fn price(amount: Decimal, rate: Decimal) -> Money = Round[2, half_even](Money[US
 
 - `+ - * < == && || !` are `Add`, `Sub`, `Mul`, `Less`, `Equal`, `And`, `Or`, `Not`. `*` binds most, then `+ -`, `< ==`, `&&`, `||`.
 - `name(args)` calls a named function or a parameter. A function calls itself by its own name: `fn fact(n: Int) -> Int = if n < 1 then 1 else n * fact(n - 1)`. `fn(x: T) -> R = ...` is a function inside a body; it calls itself with `Call(Self[0, Fn(T) -> R], x)`.
-- Every other node is `Kind[data](inputs)`: `Decimal[12.5]`, `None[Int]`, `Map[Map<Text, Int>]`, `Field[1](pair)`.
+- Every other node is `Kind[data](inputs)`: `Decimal[12.5]`, `None[Int]`, `Map[Map<Text, Int>]`, `Field[1](pair)`, `Case[1, Enum<Int, Text>](t)`, `Switch(state, fn(n: Int) -> R = ..., fn(t: Text) -> R = ...)`.
 - Text is in quotes, with `\"`, `\\` and `\n`.
 - The parameter names of a function and of the functions inside it are kept with its name. So `print` gives back the text that `add` read, and that text gives the same hashes again.
 
@@ -565,7 +570,7 @@ Do not start before the PoC is done.
 - [x] 00071 - C target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [x] 00072 - Zig target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [x] 00073 - Recursion: a `Self` node is the function it is in (by depth), so a function can call itself; the hash is still the hash of the structure; in the text syntax, in every target and in the kit
-- [ ] 00074 - Variants: type `Enum` of cases by place, each case with one value; `Case` makes one, `Switch` runs only the branch of its case; case names are labels outside the hash; in the text syntax, in every target and in the kit
+- [x] 00074 - Variants: type `Enum` of cases by place, each case with one value; `Case` makes one, `Switch` runs only the branch of its case; case names are labels outside the hash; in the text syntax, in every target and in the kit
 - [ ] 00075 - `devon test`: run the examples of every named function; a result is kept by the hash of the function and the example, so only changed code runs again
 - [ ] 00076 - Examples in targets: `devon examples <name> --target T` and `devon test --target T` run the examples as code of that target
 

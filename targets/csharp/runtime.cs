@@ -5,6 +5,7 @@ using System.Net;
 using System.Net.Sockets;
 using System.Reflection;
 using System.Text;
+using System.Text.RegularExpressions;
 
 static class Devon
 {
@@ -29,6 +30,9 @@ static class Devon
     sealed record Duration(long Millis);
 
     sealed record Tuple(List<object> Items);
+
+    // A value of an Enum type: its case, by place, and the value.
+    sealed record Choice(int Index, object Value);
 
     // Pairs of a key and a value, with the keys in order.
     sealed record Dict(List<object> Keys, List<object> Values)
@@ -359,6 +363,7 @@ static class Devon
         Duration d => Dec.Normal(d.Millis, 3) + "s",
         List<object> list => "[" + Texts(list) + "]",
         Tuple t => "(" + Texts(t.Items) + ")",
+        Choice c => c.Index + "(" + Inner(c.Value) + ")",
         Dict d => "{" + string.Join(", ", d.Keys.Zip(d.Values).Select(p => Inner(p.First) + ": " + Inner(p.Second))) + "}",
         bool b => b ? "true" : "false",
         long n => n.ToString(CultureInfo.InvariantCulture),
@@ -376,6 +381,7 @@ static class Devon
         (Opt x, Opt y) => x.Tag == y.Tag && (x.Tag == "None" || Equal(x.Value!, y.Value!)),
         (Fn x, Fn y) => x.Site == y.Site && x.Env == y.Env,
         (Tuple x, Tuple y) => Equal(x.Items, y.Items),
+        (Choice x, Choice y) => x.Index == y.Index && Equal(x.Value, y.Value),
         (Dict x, Dict y) => Equal(x.Keys, y.Keys) && Equal(x.Values, y.Values),
         (List<object> x, List<object> y) => x.Count == y.Count && x.Zip(y).All(pair => Equal(pair.First, pair.Second)),
         _ => a.Equals(b),
@@ -554,6 +560,15 @@ static class Devon
         if (type.StartsWith("Result<", StringComparison.Ordinal))
             return Wrapped("Ok", types[0], s, at) ?? Wrapped("Err", types[1], s, at);
         if (type.StartsWith("Map<", StringComparison.Ordinal)) return Pairs(types[0], types[1], s, at);
+        if (type.StartsWith("Enum<", StringComparison.Ordinal))
+        {
+            // A case: its place, then its value in brackets: 1("a").
+            int end = s.IndexOf('(', at);
+            string number = end < 0 ? "" : s[at..end];
+            if (!Regex.IsMatch(number, "^(0|[1-9][0-9]{0,8})$") || int.Parse(number) >= types.Count) return null;
+            int index = int.Parse(number);
+            return Wrapped("", types[index], s, end) is (Opt got, int after) ? (new Choice(index, got.Value!), after) : null;
+        }
         return ItemsIn(s, at, '[', ']', types, true) is (List<object> list, int stop) ? (list, stop) : null;
     }
 
@@ -606,6 +621,7 @@ static class Devon
                 case "Not": return !(bool)inputs[0];
                 case "List": return inputs.ToList();
                 case "Tuple": return new Tuple(inputs.ToList());
+                case "Case": return new Choice((int)data!, inputs[0]);
                 case "ToDecimal": return new Dec((long)inputs[0], 0);
                 case "ToInt":
                     var number = (Dec)inputs[0];
@@ -698,6 +714,13 @@ static class Devon
             if (option.Tag == "None") return second();
             bool yes = option.Tag == "Some" || option.Tag == "Ok";
             return ((Fn)(yes ? first() : second())).Call(option.Value!);
+        }
+
+        // Switch: only the function of the case runs.
+        public object Choose(object value, Code[] branches, Frame? e)
+        {
+            var c = (Choice)value;
+            return ((Fn)branches[c.Index](e)).Call(c.Value);
         }
 
         // Loop: the body gets the value so far and the step, from 0.
