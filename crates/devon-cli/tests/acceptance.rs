@@ -945,7 +945,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
         "5\n"
     );
     let said = devon(&store, &["kit", "loud"]);
-    assert!(said.starts_with("loud: 2414 cases, all the same"), "{said}");
+    assert!(said.starts_with("loud: 2441 cases, all the same"), "{said}");
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
@@ -1391,6 +1391,32 @@ fn functions_written_as_text_are_saved_run_and_printed_back() {
     // Only the parameters of the function itself are shown next to it.
     assert!(devon(&store, &["deps", "sum_to"]).contains("= sum_to(n)\n"));
     assert!(fail(&store, &["print", "nope"]).contains("no name \"nope\""));
+}
+
+#[test]
+fn a_variant_runs_only_its_branch_in_the_interpreter_and_in_every_target() {
+    // A bug tracker: a bug is open, with who works on it, or fixed in a
+    // version.
+    let store = store("variants");
+    let source = "fn fixed(version: Int) -> Enum<Text, Int> = Case[1, Enum<Text, Int>](version)\n\
+                  fn label(state: Enum<Text, Int>) -> Text = Switch(state, fn(who: Text) -> Text = who, fn(version: Int) -> Text = Show(version))";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    devon(&store, &["add", &file]);
+    assert_eq!(every(&store, &["fixed", "4"]), "1(4)");
+    assert_eq!(every(&store, &["label", r#"0("ann")"#]), "ann");
+    assert_eq!(every(&store, &["label", "1(4)"]), "4");
+    let text = every(&store, &["label", "2(4)"]);
+    assert!(
+        text.ends_with("is not a value of type Enum<Text, Int>"),
+        "{text}"
+    );
+    let printed: Vec<_> = ["fixed", "label"]
+        .iter()
+        .map(|name| devon(&store, &["print", name]))
+        .collect();
+    assert_eq!(printed.concat(), format!("{source}\n"));
 }
 
 #[test]

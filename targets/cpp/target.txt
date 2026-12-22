@@ -80,6 +80,10 @@ T[{i}].strict({inputs})
 (T[{i}].truth({0}(e)) ? {1}(e) : Value(false))
 == code Or
 (T[{i}].truth({0}(e)) ? Value(true) : {1}(e))
+== data Case
+{index}
+== code Switch
+T[{i}].choose({0}(e), {{names1}}, e)
 == code Match
 T[{i}].pick({0}(e), [&] { return {1}(e); }, [&] { return {2}(e); })
 == code Fn
@@ -152,6 +156,8 @@ ty("List", {{0}})
 ty("Tuple", {{items}})
 == type Map
 ty("Map", {{0}, {1}})
+== type Enum
+ty("Enum", {{items}})
 == plain
 Int Bool Text Option Result
 == program

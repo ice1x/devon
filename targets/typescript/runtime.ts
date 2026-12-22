@@ -337,6 +337,16 @@ class Tuple {
   }
 }
 
+// A value of an Enum type: its case, by place, and the value.
+class Variant {
+  index: number;
+  value: Value;
+  constructor(index: number, value: Value) {
+    this.index = index;
+    this.value = value;
+  }
+}
+
 // Pairs of a key and a value, with the keys in order.
 class Dict {
   keys: Value[];
@@ -368,6 +378,7 @@ function text(value: Value): string {
   if (value instanceof Opt) return value.tag === "None" ? "None" : `${value.tag}(${inner(value.value)})`;
   if (Array.isArray(value)) return "[" + value.map(inner).join(", ") + "]";
   if (value instanceof Tuple) return "(" + value.items.map(inner).join(", ") + ")";
+  if (value instanceof Variant) return `${value.index}(${inner(value.value)})`;
   if (value instanceof Dict) return "{" + value.keys.map((k: Value, at: number) => `${inner(k)}: ${inner(value.values[at])}`).join(", ") + "}";
   return String(value);
 }
@@ -387,6 +398,7 @@ function equal(a: Value, b: Value): boolean {
   if (a instanceof Span) return a.millis === b.millis;
   if (Array.isArray(a)) return a.length === b.length && a.every((item, at) => equal(item, b[at]));
   if (a instanceof Tuple) return equal(a.items, b.items);
+  if (a instanceof Variant) return a.index === b.index && equal(a.value, b.value);
   if (a instanceof Dict) return equal(a.keys, b.keys) && equal(a.values, b.values);
   return a === b;
 }
@@ -503,6 +515,13 @@ function inside(ty: Value, s: string, at: number): [Value, number] | null {
   if (kind === "Result") return wrapped("Ok", types[0], s, at) ?? wrapped("Err", types[1], s, at);
   if (kind === "List") return items(s, at, "[", "]", () => types[0]);
   if (kind === "Map") return pairs(types[0], types[1], s, at);
+  if (kind === "Enum") {
+    // A case: its place, then its value in brackets: 1("a").
+    const number = /^(0|[1-9][0-9]*)\(/.exec(s.slice(at));
+    const index = number ? Number(number[1]) : types.length;
+    const got = index < types.length ? wrapped("", types[index], s, at + number![1].length) : null;
+    return got ? [new Variant(index, got[0].value), got[1]] : null;
+  }
   const got = items(s, at, "(", ")", (n) => types[n]);
   return got && got[0].length === types.length ? [new Tuple(got[0]), got[1]] : null;
 }
@@ -587,6 +606,7 @@ class Site {
     if (kind === "Amount") return inputs[0].amount;
     if (kind === "Currency") return inputs[0].currency;
     if (kind === "Field") return inputs[0].items[this.data];
+    if (kind === "Case") return new Variant(this.data, inputs[0]);
     if (kind === "Size") return BigInt(inputs[0].length);
     if (kind === "Map") return new Dict([], []);
     if (kind === "Put") return inputs[0].put(inputs[1], inputs[2]);
@@ -683,6 +703,11 @@ class Site {
     if (value.tag === "None") return second();
     const branch = value.tag === "Some" || value.tag === "Ok" ? first() : second();
     return branch.call([value.value]);
+  }
+
+  // Switch: only the function of the case runs.
+  choose(value: Variant, branches: ((e: Frame | null) => Value)[], e: Frame | null): Value {
+    return branches[value.index](e).call([value.value]);
   }
 
   // Loop: the body gets the value so far and the step, from 0.

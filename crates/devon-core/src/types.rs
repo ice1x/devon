@@ -29,6 +29,9 @@ pub enum Type {
     Tuple(Vec<Type>),
     /// Values found by keys, with the keys in `Less` order.
     Map(Box<Type>, Box<Type>),
+    /// One value of one of these types, a case, known by its place.
+    /// A box, not a `Vec`, so `Type` stays small.
+    Enum(Box<[Type]>),
 }
 
 /// The contract of a function: parameter types and a result type.
@@ -79,6 +82,13 @@ impl fmt::Display for Type {
             }
             Self::Result(ok, error) => write!(f, "Result<{ok}, {error}>"),
             Self::Map(key, value) => write!(f, "Map<{key}, {value}>"),
+            Self::Enum(cases) => {
+                f.write_str("Enum<")?;
+                for (i, case) in cases.iter().enumerate() {
+                    write!(f, "{}{case}", if i == 0 { "" } else { ", " })?;
+                }
+                f.write_str(">")
+            }
             // The other types are printed by their names.
             simple => fmt::Debug::fmt(simple, f),
         }

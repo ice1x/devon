@@ -854,6 +854,60 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
     for arg in ["0", "21"] {
         cases.push((double, vec![arg.into()]));
     }
+
+    // Variants: a case of Int, of Text or of Option<Money>, by place.
+    let money = Type::option(Type::Money);
+    let ty = Type::Enum([Type::Int, Type::Text, money.clone()].into());
+    let case = |kit: &mut Kit, index, value| {
+        let ty = ty.clone();
+        kit.add(Kind::Case { index, ty }, &[value])
+    };
+    let none = kit.add(Kind::None(Type::Money), &[]);
+    let values = [
+        case(kit, 0, ints[2]),
+        case(kit, 1, texts[0]),
+        case(kit, 1, texts[3]),
+        case(kit, 2, none),
+    ];
+    for value in values {
+        closed(&mut cases, value);
+        closed(&mut cases, kit.add(Kind::Show, &[value]));
+        closed(&mut cases, kit.add(Kind::Equal, &[value, values[0]]));
+    }
+    // Switch runs only the function of the case: the Int one overflows.
+    let x = kit.param(0, 0, Type::Int);
+    let overflow = kit.add(Kind::Add, &[x, ints[3]]);
+    let int = kit.function(vec![Type::Int], Type::Int, overflow);
+    let word = kit.param(0, 0, Type::Text);
+    let length = kit.add(Kind::Length, &[word]);
+    let text = kit.function(vec![Type::Text], Type::Int, length);
+    let maybe = kit.param(0, 0, money.clone());
+    let shown = kit.add(Kind::Show, &[maybe]);
+    let shown = kit.add(Kind::Length, &[shown]);
+    let other = kit.function(vec![money], Type::Int, shown);
+    for value in values {
+        closed(
+            &mut cases,
+            kit.add(Kind::Switch, &[value, int, text, other]),
+        );
+    }
+    let same = kit.same(ty.clone());
+    for arg in [
+        "0(5)",
+        r#"1("a, \"b\"")"#,
+        "2(Some(1.50 USD))",
+        "2(None)",
+        "3(5)",
+        "1(a)",
+        "0(x)",
+        "01(5)",
+        "0 (5)",
+        "0(5",
+    ] {
+        cases.push((same, vec![arg.into()]));
+    }
+    let many = kit.same(Type::list(ty));
+    cases.push((many, vec![r#"[0(1), 1("]"), 2(None)]"#.into()]));
     cases
 }
 
@@ -1008,7 +1062,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("25 of 2414 cases differ:\nFn "),
+            error.starts_with("25 of 2441 cases differ:\nFn "),
             "{error}"
         );
     }

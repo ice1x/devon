@@ -115,6 +115,15 @@ impl Site {
         self.call(branch, vec![Rc::unwrap_or_clone(value)])
     }
 
+    /// `Switch`: only the function of the case runs.
+    pub fn switch(&self, value: Value, branches: &[Code], env: &Env) -> R {
+        let Value::Case(index, value) = value else {
+            return Err(self.fail(Fault::Unchecked));
+        };
+        let branch = branches[index as usize](env)?;
+        self.call(branch, vec![Rc::unwrap_or_clone(value)])
+    }
+
     /// `And`, `Or`: the second input runs only if the first does not decide.
     pub fn logic(&self, first: Value, second: impl FnOnce() -> R) -> R {
         match self.truth(first)? {
@@ -426,6 +435,7 @@ fn functions(
             | Kind::Money(_)
             | Kind::Round { .. }
             | Kind::Some
+            | Kind::Case { .. }
             | Kind::None(_)
             | Kind::Ok(_)
             | Kind::Err(_) => format!("T[{i}].strict(&[{}])", run(0)),
@@ -440,6 +450,14 @@ fn functions(
             Kind::Match => {
                 let (value, first, second) = (code(0), code(1), code(2));
                 format!("T[{i}].pick({value}(e)?, || {first}(e), || {second}(e))")
+            }
+            Kind::Switch => {
+                let branches: Vec<_> = (1..inputs.len()).map(code).collect();
+                format!(
+                    "T[{i}].switch({}(e)?, &[{}], e)",
+                    code(0),
+                    branches.join(", ")
+                )
             }
             Kind::Fn => format!("T[{i}].function({}, e)", code(0)),
             Kind::Param { .. } => format!("T[{i}].param(e)"),

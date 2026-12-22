@@ -68,6 +68,10 @@ T[{i}].strict({inputs})
 T[{i}].truth({0}(e)) and {1}(e)
 == code Or
 T[{i}].truth({0}(e)) or {1}(e)
+== data Case
+{index}
+== code Switch
+T[{i}].switch({0}(e), [{names1}], e)
 == code Match
 T[{i}].pick({0}(e), lambda: {1}(e), lambda: {2}(e))
 == code Fn
@@ -118,6 +122,8 @@ T[{i}].framed(e, {depth}, lambda: {body})
 ("Tuple", {items})
 == type Map
 ("Map", {0}, {1})
+== type Enum
+("Enum", {items})
 == plain
 Int Bool Text Option Result
 == program

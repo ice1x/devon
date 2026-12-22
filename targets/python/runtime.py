@@ -381,6 +381,8 @@ def text(value, inner=False):
         return f'"{quoted}"' if inner else value
     if isinstance(value, Fn):
         return "fn " + value.site.hash
+    if isinstance(value, tuple) and value[0] == "Case":
+        return f"{value[1]}({text(value[2], True)})"
     if isinstance(value, tuple) and value[0] == "Tuple":
         return "(" + ", ".join(text(item, True) for item in value[1:]) + ")"
     if isinstance(value, tuple):
@@ -461,6 +463,14 @@ def inside(ty, s, at):
         return wrapped("Ok", ty[1], s, at) or wrapped("Err", ty[2], s, at)
     if kind == "Map":
         return pairs(ty, s, at)
+    if kind == "Enum":
+        # A case: its place, then its value in brackets: 1("a").
+        number = re.compile("0|[1-9][0-9]*").match(s, at)
+        if not number or int(number.group()) >= len(ty) - 1:
+            return None
+        index = int(number.group())
+        got = wrapped("", ty[1 + index], s, number.end())
+        return (("Case", index, got[0][1]), got[1]) if got else None
     types = iter(ty[1:]) if kind == "Tuple" else itertools.repeat(ty[1])
     got = items(s, at, "([" [kind == "List"], ")]"[kind == "List"], types)
     if not got or kind == "List":
@@ -561,6 +571,8 @@ class Site:
             return inputs[0].currency
         if kind == "Tuple":
             return ("Tuple", *inputs)
+        if kind == "Case":
+            return ("Case", self.data, inputs[0])
         if kind == "Field":
             return inputs[0][1 + self.data]
         if kind == "Map":
@@ -651,6 +663,10 @@ class Site:
 
     def call(self, function, args):
         return function(args)
+
+    def switch(self, value, branches, env):
+        """Switch: only the function of the case runs."""
+        return branches[value[1]](env)([value[2]])
 
     def pick(self, value, first, second):
         """Match: only the branch of the case that happened runs."""

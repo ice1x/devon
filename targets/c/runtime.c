@@ -367,7 +367,7 @@ typedef struct {
 } Values;
 
 enum Tag { NIL, INT, BOOL, TEXT, DEC, MONEY, DATE, DATETIME, DURATION, NONE, SOME, OK, ERR,
-           LIST, TUPLE, DICT, FN, ROUND, AT };
+           LIST, TUPLE, CASE, DICT, FN, ROUND, AT };
 
 struct Value {
   enum Tag tag;
@@ -384,7 +384,7 @@ struct Value {
       i64 millis, offset;
     } moment;
     Value *inner;  // Some, Ok and Err
-    Values items;  // List and Tuple
+    Values items;  // List, Tuple, and Case: its place, then its value
     // Pairs of a key and a value, with the keys in order.
     struct {
       Values keys, values;
@@ -552,6 +552,11 @@ static Value pick(Value value, Code first, Code second, Frame *e) {
   return call(value.tag == ERR ? second(e) : first(e), VALUES(*value.inner));
 }
 
+// Switch: only the function of the case runs.
+static Value choose(Value value, Code *branches, Frame *e) {
+  return call(branches[value.items.at[0].n](e), VALUES(value.items.at[1]));
+}
+
 // Loop: the body gets the value so far and the step, from 0.
 static Value repeat(Values in) {
   Value value = in.at[1];
@@ -660,6 +665,7 @@ static void show(Value value, Buf *b) {
     case DURATION: showDec(normal(value.n, 3), b), say(b, "s"); break;
     case LIST: say(b, "["), inners(value.items, b), say(b, "]"); break;
     case TUPLE: say(b, "("), inners(value.items, b), say(b, ")"); break;
+    case CASE: show(value.items.at[0], b), say(b, "("), inner(value.items.at[1], b), say(b, ")"); break;
     case DICT:
       say(b, "{");
       for (size_t i = 0; i < value.dict.keys.n; i++) {
@@ -705,7 +711,8 @@ static bool equal(Value a, Value b) {
     case MONEY:
       return same(a.money.currency, b.money.currency) && decEqual(a.money.amount, b.money.amount);
     case LIST:
-    case TUPLE: return allEqual(a.items, b.items);
+    case TUPLE:
+    case CASE: return allEqual(a.items, b.items);
     case DICT: return allEqual(a.dict.keys, b.dict.keys) && allEqual(a.dict.values, b.dict.values);
     case FN: return a.fn->site == b.fn->site && a.fn->env == b.fn->env;
     case DATETIME: return a.moment.millis == b.moment.millis;
@@ -957,6 +964,14 @@ static bool inside(Text type, Text s, size_t at, Value *out, size_t *end) {
            wrapped(ERR, "Err(", types.at[1].text, s, at, out, end);
   }
   if (starts(type, "Map<")) return pairs(types.at[0].text, types.at[1].text, s, at, out, end);
+  if (starts(type, "Enum<")) {
+    // A case: its place, then its value in brackets: 1("a").
+    size_t stop = at, index = 0;
+    while (stop < s.n && s.s[stop] >= '0' && s.s[stop] <= '9' && stop - at < 9) index = index * 10 + (size_t)(s.s[stop++] - '0');
+    bool good = stop > at && (stop - at == 1 || s.s[at] != '0') && index < types.n;
+    if (!good || !wrapped(SOME, "(", types.at[index].text, s, stop, out, end)) return false;
+    return *out = (Value){CASE, .items = VALUES(integer((i64)index), *out->inner)}, true;
+  }
   if (!itemsIn(s, at, '[', ']', types, true, &items, end)) return false;
   return *out = list(items), true;
 }
@@ -1025,6 +1040,7 @@ static Value strict(const Site *site, Values in) {
   if (!strcmp(kind, "Not")) return boolean(!a[0].b);
   if (!strcmp(kind, "List")) return list(in);
   if (!strcmp(kind, "Tuple")) return (Value){TUPLE, .items = in};
+  if (!strcmp(kind, "Case")) return (Value){CASE, .items = VALUES(site->data, a[0])};
   if (!strcmp(kind, "ToDecimal")) return decimal((Dec){a[0].n, 0});
   if (!strcmp(kind, "ToInt")) {
     if (a[0].dec.scale > 0) fail(site, "the number is not whole");

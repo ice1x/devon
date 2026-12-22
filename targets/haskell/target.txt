@@ -80,6 +80,10 @@ No
 ({0} e >>= \c -> if truth c then {1} e else pure (B False))
 == code Or
 ({0} e >>= \c -> if truth c then pure (B True) else {1} e)
+== data Case
+(I {index})
+== code Switch
+({0} e >>= \v -> choose v [{names1}] e)
 == code Match
 ({0} e >>= \v -> pick v ({1} e) ({2} e))
 == code Fn
@@ -154,6 +158,8 @@ failAt s{i} "an external node needs a binding to run"
 (ty "Tuple" [{items}])
 == type Map
 (ty "Map" [{0}, {1}])
+== type Enum
+(ty "Enum" [{items}])
 == plain
 Int Bool Text Option Result
 == program

@@ -29,6 +29,8 @@ type V
   | P Nat Nat
   | L [V]
   | Tu [V]
+  -- A value of an Enum type: its case, by place, and the value.
+  | Cs Nat V
   -- Pairs of a key and a value, with the keys in order.
   | Mp [(V, V)]
   -- A type: the data of a Parse node.
@@ -343,6 +345,7 @@ show = cases
       None -> name
   L vs -> "[" Text.++ showItems vs Text.++ "]"
   Tu vs -> "(" Text.++ showItems vs Text.++ ")"
+  Cs i v -> Nat.toText i Text.++ "(" Text.++ showIn v Text.++ ")"
   Mp ps -> "{" Text.++ showPairs ps Text.++ "}"
   _ -> "?"
 
@@ -402,6 +405,7 @@ vEqual a b =
     (Op x v, Op y w) -> (x == y) && vEqual v w
     (L xs, L ys) -> listEqual xs ys
     (Tu xs, Tu ys) -> listEqual xs ys
+    (Cs i v, Cs j w) -> (i == j) && vEqual v w
     (Mp xs, Mp ys) -> listEqual (keysOf xs) (keysOf ys) && listEqual (valuesOf xs) (valuesOf ys)
     _ -> a == b
 
@@ -533,6 +537,22 @@ inside ty s =
         Some (vs, rest) -> if List.size vs == List.size types then Some (Tu vs, rest) else None
         None -> None
     Ty "Map" [k, v] -> mapPairs k v s
+    -- A case: its place, then its value in brackets: 1("a").
+    Ty "Enum" types ->
+      match Text.indexOf "(" s with
+        Some end ->
+          number = Text.take end s
+          good = (end > 0) && (end < 10) && isDigits number && ((end == 1) || (charAt 0 number != "0"))
+          match if good then Nat.fromText number else None with
+            Some i ->
+              match List.at i types with
+                Some ty ->
+                  match wrapped "" ty (Text.drop end s) with
+                    Some (Op _ v, rest) -> Some (Cs i v, rest)
+                    _ -> None
+                None -> None
+            None -> None
+        None -> None
     Ty name _ ->
       end = stop (name == "DateTime") s 0
       match read name (Text.take end s) with
@@ -679,6 +699,10 @@ strict kind hash data inputs =
     ("Not", [B b]) -> B (not b)
     ("List", vs) -> L vs
     ("Tuple", vs) -> Tu vs
+    ("Case", [v]) ->
+      match data with
+        I at -> Cs (Int.toRepresentation at) v
+        _ -> failed "bad case node"
     ("ToDecimal", [I n]) -> D (Dec (big n) 0)
     ("ToInt", [D (Dec u s)]) ->
       if s > 0 then failed "the number is not whole"
@@ -858,6 +882,16 @@ pick e value first second =
     No -> !second
     Op tag v -> if (tag == "Some") || (tag == "Ok") then apply e !first [v] else apply e !second [v]
     _ -> fail "Match needs an Option or a Result"
+
+-- Switch: only the function of the case runs.
+choose : Optional Frame -> V -> [Optional Frame ->{Fail} V] ->{Fail} V
+choose e value branches =
+  match value with
+    Cs i v ->
+      match List.at i branches with
+        Some branch -> apply e (branch e) [v]
+        None -> fail "no such case"
+    _ -> fail "Switch needs a case"
 
 -- Loop: the body gets the value so far and the step, from 0.
 loop : Optional Frame -> V -> V -> V ->{Fail} V

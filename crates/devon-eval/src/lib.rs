@@ -29,6 +29,8 @@ pub enum Value {
     Tuple(Rc<[Value]>),
     /// Pairs of a key and a value, with the keys in order.
     Map(Rc<[(Value, Value)]>),
+    /// A value of an `Enum` type: its case, by place, and the value.
+    Case(u32, Rc<Value>),
 }
 
 impl Value {
@@ -50,6 +52,9 @@ impl Value {
             (Self::List(items), Type::List(ty)) => items.iter().all(|item| item.fits(ty)),
             (Self::Map(pairs), Type::Map(key, value)) => {
                 pairs.iter().all(|(k, v)| k.fits(key) && v.fits(value))
+            }
+            (Self::Case(index, value), Type::Enum(cases)) => {
+                cases.get(*index as usize).is_some_and(|ty| value.fits(ty))
             }
             (Self::Tuple(items), Type::Tuple(types)) => {
                 items.len() == types.len() && items.iter().zip(types).all(|(v, ty)| v.fits(ty))
@@ -144,6 +149,16 @@ impl Value {
                     rest = after;
                 }
                 (Self::Map(pairs.into()), &rest[1..])
+            }
+            // A case: its place, then its value in brackets: `1("a")`.
+            Type::Enum(cases) => {
+                let (index, rest) = text.split_at(text.find('(')?);
+                let at: u32 = index
+                    .parse()
+                    .ok()
+                    .filter(|at: &u32| at.to_string() == index)?;
+                let (value, rest) = Self::read(cases.get(at as usize)?, &rest[1..])?;
+                (Self::Case(at, wrap(value)), rest.strip_prefix(')')?)
             }
             Type::Fn(_) => return None,
             simple => {
@@ -306,6 +321,7 @@ impl fmt::Display for Value {
             Self::Result(Err(error)) => write!(f, "Err({})", Inner(error)),
             Self::List(items) => write_items(f, "[", items, "]"),
             Self::Tuple(items) => write_items(f, "(", items, ")"),
+            Self::Case(index, value) => write!(f, "{index}({})", Inner(value)),
             Self::Map(pairs) => {
                 f.write_str("{")?;
                 for (i, (key, value)) in pairs.iter().enumerate() {
@@ -586,6 +602,7 @@ impl<'a> Interpreter<'a> {
             | Kind::Money(_)
             | Kind::Round { .. }
             | Kind::Some
+            | Kind::Case { .. }
             | Kind::None(_)
             | Kind::Ok(_)
             | Kind::Err(_) => {
@@ -612,6 +629,16 @@ impl<'a> Interpreter<'a> {
                     _ => return Err(fail(Fault::Unchecked)),
                 };
                 match self.input(node, branch, env)? {
+                    Value::Fn(function) => self.apply(&function, vec![Rc::unwrap_or_clone(value)]),
+                    _ => Err(fail(Fault::Unchecked)),
+                }
+            }
+            // Only the function of the case runs.
+            Kind::Switch => {
+                let Value::Case(index, value) = self.input(node, 0, env)? else {
+                    return Err(fail(Fault::Unchecked));
+                };
+                match self.input(node, 1 + index as usize, env)? {
                     Value::Fn(function) => self.apply(&function, vec![Rc::unwrap_or_clone(value)]),
                     _ => Err(fail(Fault::Unchecked)),
                 }
@@ -784,6 +811,7 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
         (Kind::Amount, [Money(amount, _)]) => Some(Decimal(*amount)),
         (Kind::Currency, [Money(_, currency)]) => Some(Text(currency.to_string().into())),
         (Kind::Tuple, items) => Some(Tuple(items.into())),
+        (Kind::Case { index, .. }, [value]) => Some(Case(*index, Rc::new(value.clone()))),
         (Kind::Field(at), [Tuple(items)]) => {
             return items.get(*at as usize).cloned().ok_or(Fault::Unchecked);
         }
@@ -1519,6 +1547,56 @@ mod tests {
     }
 
     #[test]
+    fn a_variant_runs_only_the_branch_of_its_case() {
+        let mut g = Graph::default();
+        let ty = Type::Enum([Type::Int, Type::Text].into());
+        let (one, word, max) = (g.int(1), g.text("a"), g.int(i64::MAX));
+        let number = g.add(
+            Kind::Case {
+                index: 0,
+                ty: ty.clone(),
+            },
+            &[one],
+        );
+        let text = g.add(
+            Kind::Case {
+                index: 1,
+                ty: ty.clone(),
+            },
+            &[word],
+        );
+        let show = |g: &Graph, hash| g.eval(hash).map(|v| v.to_string());
+        assert_eq!(show(&g, number), Ok("0(1)".into()));
+        assert_eq!(show(&g, text), Ok(r#"1("a")"#.into()));
+        // Int: x + 1. Text: 1 + MAX, which does not fit, so it must not run.
+        let x = g.param(0, 0);
+        let plus = g.add(Kind::Add, &[x, one]);
+        let int = g.function(1, Type::Int, plus);
+        let overflow = g.add(Kind::Add, &[one, max]);
+        let signature = Signature {
+            params: vec![Type::Text],
+            result: Type::Int,
+        };
+        let signature = g.add(Kind::Signature(signature), &[]);
+        let broken = g.add(Kind::Fn, &[signature, overflow]);
+        let first = g.add(Kind::Switch, &[number, int, broken]);
+        assert_eq!(show(&g, first), Ok("2".into()));
+        let second = g.add(Kind::Switch, &[text, int, broken]);
+        let error = show(&g, second).unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .ends_with("the result does not fit in its type"),
+            "{error}"
+        );
+        // The same cases are equal; other cases or values are not.
+        let same = g.add(Kind::Equal, &[number, number]);
+        assert_eq!(show(&g, same), Ok("true".into()));
+        let other = g.add(Kind::Equal, &[number, text]);
+        assert_eq!(show(&g, other), Ok("false".into()));
+    }
+
+    #[test]
     fn fold_runs_the_body_on_each_item() {
         let mut g = Graph::default();
         let list = [3, 4, 5].map(|n| g.int(n));
@@ -1686,6 +1764,12 @@ mod tests {
             (Type::list(pair.clone()), r#"[(1, "a"), (2, "]")]"#),
             (Type::Tuple(vec![]), "()"),
             (Type::list(Type::list(Type::Date)), "[[2026-12-21], []]"),
+            (Type::Enum([Int, Text].into()), "0(-5)"),
+            (Type::Enum([Int, Text].into()), r#"1("a)")"#),
+            (
+                Type::list(Type::Enum([Int, pair.clone()].into())),
+                r#"[1((2, "b")), 0(3)]"#,
+            ),
         ];
         for (ty, text) in forms {
             let value = Value::parse(&ty, text).unwrap();
@@ -1705,6 +1789,12 @@ mod tests {
             (pair.clone(), "(1)"),
             (pair, r#"(1, "a", 2)"#),
             (Type::Result(Box::new(Int), Box::new(Text)), "Err(no)"),
+            (Type::Enum([Int, Text].into()), "2(5)"),
+            (Type::Enum([Int, Text].into()), "1(5)"),
+            (Type::Enum([Int, Text].into()), "01(5)"),
+            (Type::Enum([Int, Text].into()), "+0(5)"),
+            (Type::Enum([Int, Text].into()), "0 (5)"),
+            (Type::Enum([Int, Text].into()), "5"),
         ] {
             assert!(Value::parse(&ty, text).is_err(), "{ty} {text}");
         }

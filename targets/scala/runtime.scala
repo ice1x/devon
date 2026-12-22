@@ -23,6 +23,9 @@ object Main {
   final case class DateTime(millis: Long, offset: Long)
   final case class Duration(millis: Long)
   final case class Tup(items: Vector[Any])
+
+  // A value of an Enum type: its case, by place, and the value.
+  final case class Choice(index: Int, value: Any)
   // Pairs of a key and a value, with the keys in order.
   final case class Dict(keys: Vector[Any], values: Vector[Any]) {
     // The first place whose key is not less than this key.
@@ -282,6 +285,7 @@ object Main {
     case Duration(millis) => s"${Dec.normal(BigInt(millis), 3)}s"
     case list: Vector[?] => list.map(inner).mkString("[", ", ", "]")
     case Tup(items) => items.map(inner).mkString("(", ", ", ")")
+    case Choice(index, value) => s"$index(${inner(value)})"
     case Dict(keys, values) => keys.zip(values).map((k, v) => inner(k) + ": " + inner(v)).mkString("{", ", ", "}")
     case other => other.toString
   }
@@ -296,6 +300,7 @@ object Main {
     case (Opt(x, v), Opt(y, w)) => x == y && (x == "None" || equal(v, w))
     case (x: Fn, y: Fn) => (x.site eq y.site) && (x.env eq y.env)
     case (Tup(x), Tup(y)) => equal(x, y)
+    case (Choice(i, v), Choice(j, w)) => i == j && equal(v, w)
     case (Dict(k, v), Dict(l, w)) => equal(k, l) && equal(v, w)
     case (x: Vector[?], y: Vector[?]) => x.length == y.length && x.zip(y).forall(equal)
     case _ => a == b
@@ -449,6 +454,13 @@ object Main {
       if (s.startsWith("None", start)) Some((NONE, start + 4)) else wrapped("Some", types(0), s, start)
     } else if (ty.startsWith("Result<")) wrapped("Ok", types(0), s, start).orElse(wrapped("Err", types(1), s, start))
     else if (ty.startsWith("Map<")) pairs(types(0), types(1), s, start)
+    else if (ty.startsWith("Enum<")) {
+      // A case: its place, then its value in brackets: 1("a").
+      val end = s.indexOf('(', start)
+      val number = if (end < 0) "" else s.substring(start, end)
+      if (!number.matches("0|[1-9][0-9]{0,8}") || number.toInt >= types.length) None
+      else wrapped("", types(number.toInt), s, end).map((got, at) => (Choice(number.toInt, got.asInstanceOf[Opt].value), at))
+    }
     else itemsIn(s, start, '[', ']', _ => Some(types(0)))
   }
 
@@ -501,6 +513,7 @@ object Main {
       case "Amount" => inputs(0).asInstanceOf[Money].amount
       case "Currency" => inputs(0).asInstanceOf[Money].currency
       case "Field" => inputs(0).asInstanceOf[Tup].items(data.asInstanceOf[Int])
+      case "Case" => Choice(data.asInstanceOf[Int], inputs(0))
       case "Map" => Dict(Vector.empty, Vector.empty)
       case "Put" => inputs(0).asInstanceOf[Dict].put(inputs(1), inputs(2))
       case "Lookup" =>
@@ -589,6 +602,12 @@ object Main {
       val option = value.asInstanceOf[Opt]
       if (option.tag == "None") second
       else (if (option.tag == "Some" || option.tag == "Ok") first else second).asInstanceOf[Fn].call(option.value)
+    }
+
+    // Switch: only the function of the case runs.
+    def choose(value: Any, branches: Array[Code], e: Frame): Any = {
+      val c = value.asInstanceOf[Choice]
+      branches(c.index)(e).asInstanceOf[Fn].call(c.value)
     }
 
     // Loop: the body gets the value so far and the step, from 0.

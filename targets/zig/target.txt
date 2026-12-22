@@ -89,6 +89,12 @@ if (truth(try {0}(e))) try {1}(e) else try {2}(e)
 if (truth(try {0}(e))) try {1}(e) else mkBool(false)
 == code Or
 if (truth(try {0}(e))) mkBool(true) else try {1}(e)
+== data Case
+mkInt({index})
+== ref
+&{name}
+== code Switch
+try choose(try {0}(e), &.{ {names1} }, e)
 == code Match
 try pick(try {0}(e), &{1}, &{2}, e)
 == code Fn
@@ -168,6 +174,8 @@ ty("List<", &.{ {0} }, ">")
 ty("(", &.{ {items} }, ")")
 == type Map
 ty("Map<", &.{ {0}, {1} }, ">")
+== type Enum
+ty("Enum<", &.{ {items} }, ">")
 == plain
 Int Bool Text Result
 == program

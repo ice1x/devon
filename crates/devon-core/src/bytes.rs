@@ -64,6 +64,10 @@ impl Node {
                 out.extend(depth.to_le_bytes());
                 write_type(&mut out, ty);
             }
+            Kind::Case { index, ty } => {
+                out.extend(index.to_le_bytes());
+                write_type(&mut out, ty);
+            }
             Kind::Signature(signature) => write_signature(&mut out, signature),
             Kind::Text(text) => write_text(&mut out, text),
             Kind::Binding { target, function } => {
@@ -229,6 +233,11 @@ impl Node {
                 depth: u32::from_le_bytes(take(b)?),
                 ty: read_type(b)?,
             },
+            61 => Kind::Case {
+                index: u32::from_le_bytes(take(b)?),
+                ty: read_type(b)?,
+            },
+            62 => Kind::Switch,
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -302,6 +311,8 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Lookup => 58,
         Kind::Keys => 59,
         Kind::Recur { .. } => 60,
+        Kind::Case { .. } => 61,
+        Kind::Switch => 62,
     }
 }
 
@@ -360,6 +371,11 @@ fn write_type(out: &mut Vec<u8>, ty: &Type) {
             write_type(out, key);
             write_type(out, value);
         }
+        Type::Enum(cases) => {
+            out.push(14);
+            out.extend((cases.len() as u32).to_le_bytes());
+            cases.iter().for_each(|case| write_type(out, case));
+        }
     }
 }
 
@@ -391,6 +407,12 @@ fn read_type(b: &mut &[u8]) -> Result<Type, DecodeError> {
                 .collect::<Result<_, _>>()?,
         ),
         [13] => Type::map(read_type(b)?, read_type(b)?),
+        [14] => Type::Enum(
+            (0..u32::from_le_bytes(take(b)?))
+                .map(|_| read_type(b))
+                .collect::<Result<Vec<_>, _>>()?
+                .into(),
+        ),
         [other] => return Err(DecodeError::Type(other)),
     })
 }
@@ -422,6 +444,8 @@ mod tests {
                 inner.clone().prop_map(Type::option),
                 inner.clone().prop_map(Type::list),
                 proptest::collection::vec(inner.clone(), 0..3).prop_map(Type::Tuple),
+                proptest::collection::vec(inner.clone(), 0..3)
+                    .prop_map(|cases| Type::Enum(cases.into())),
                 (inner.clone(), inner.clone()).prop_map(|(ok, error)| Type::result(ok, error)),
                 (inner.clone(), inner).prop_map(|(key, value)| Type::map(key, value)),
             ]
@@ -438,6 +462,7 @@ mod tests {
             any::<i64>().prop_map(Kind::Int),
             signature().prop_map(Kind::Signature),
             (any::<u32>(), ty()).prop_map(|(depth, ty)| Kind::Recur { depth, ty }),
+            (any::<u32>(), ty()).prop_map(|(index, ty)| Kind::Case { index, ty }),
             (any::<(u32, u32)>(), ty()).prop_map(|((depth, index), ty)| Kind::Param {
                 depth,
                 index,
@@ -475,6 +500,7 @@ mod tests {
                 Kind::Put,
                 Kind::Lookup,
                 Kind::Keys,
+                Kind::Switch,
                 Kind::Show,
                 Kind::If,
                 Kind::Loop,
@@ -648,9 +674,9 @@ mod tests {
         );
         assert_eq!(node(15, b"usd"), Err(DecodeError::Data));
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
-        assert_eq!(node(19, &[14]), Err(DecodeError::Type(14)));
+        assert_eq!(node(19, &[15]), Err(DecodeError::Type(15)));
         assert_eq!(node(27, &[2, 3]), Err(DecodeError::Data));
-        assert_eq!(node(61, &[]), Err(DecodeError::Kind(61)));
+        assert_eq!(node(63, &[]), Err(DecodeError::Kind(63)));
         let route = Route {
             method: "GET".into(),
             path: "/a".into(),
@@ -728,7 +754,7 @@ mod tests {
             Err(DecodeError::Length)
         );
         assert_eq!(Node::from_bytes(&[]), Err(DecodeError::Length));
-        let bad_type = [1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 14];
-        assert_eq!(Node::from_bytes(&bad_type), Err(DecodeError::Type(14)));
+        let bad_type = [1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 15];
+        assert_eq!(Node::from_bytes(&bad_type), Err(DecodeError::Type(15)));
     }
 }
