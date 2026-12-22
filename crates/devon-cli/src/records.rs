@@ -11,6 +11,7 @@ use devon_store::{NodeStore, RecordStore, Result};
 
 const EXAMPLE: &str = "example";
 const REVIEW: &str = "review";
+const RESULT: &str = "result";
 
 #[derive(Clone, PartialEq, Eq, Debug)]
 pub struct Example {
@@ -71,6 +72,32 @@ pub fn line(example: &Example, got: Result<String>) -> (bool, String) {
             format!("fail {args:?} -> {gives}, got an error: {error}"),
         ),
     }
+}
+
+/// The key of the result of an example run on `function`.
+fn result_key(function: Hash, example: &Example) -> Result<String> {
+    let Example { args, gives, .. } = example;
+    let example = serde_json::to_string(&(example.function.to_string(), args, gives))?;
+    Ok(format!("{function} {example}"))
+}
+
+/// The line kept for an example run on `function`, if it ran before.
+pub fn kept(store: &impl RecordStore, function: Hash, example: &Example) -> Result<Option<String>> {
+    let last = store
+        .versions(RESULT, &result_key(function, example)?)?
+        .pop();
+    Ok(last.and_then(|record| record.fields.into_iter().next()))
+}
+
+/// Keep the line of an example run on `function`. Code is pure, so the
+/// same hashes always give the same line.
+pub fn keep(
+    store: &mut impl RecordStore,
+    function: Hash,
+    example: &Example,
+    line: &str,
+) -> Result<()> {
+    store.write(RESULT, &result_key(function, example)?, vec![line.into()])
 }
 
 /// Set the review status of a hash.

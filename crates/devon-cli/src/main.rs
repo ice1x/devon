@@ -128,6 +128,9 @@ enum Command {
     /// Run the examples of a node. For a name, also the examples of its
     /// earlier hashes
     Examples { node: String },
+    /// Run the examples of every name. A result is kept by the hash of
+    /// the function and the example, so only changed code runs again
+    Test,
     /// Set the review status of a node, or print what a review needs
     Review {
         node: String,
@@ -363,6 +366,39 @@ fn execute<S: NodeStore + NameStore>(store: &S, hash: Hash, args: Vec<Value>) ->
 }
 
 /// `build` is the folder for compiled programs.
+/// The examples of a node, and of the earlier hashes of its name, run
+/// on the node: a changed function must still give what the old one
+/// gave. A result is kept by the hash of the node and the example, so
+/// each line says if it ran now.
+fn examples<S: NodeStore + GraphIndex + RecordStore>(
+    store: &mut S,
+    name: &str,
+    function: Hash,
+) -> Result<Vec<(bool, String)>> {
+    let mut hashes: Vec<_> = store
+        .history(name)?
+        .into_iter()
+        .map(|(_, name)| name.hash)
+        .collect();
+    hashes.push(function);
+    let mut seen = HashSet::new();
+    let mut lines = vec![];
+    for hash in hashes.into_iter().filter(|hash| seen.insert(*hash)) {
+        for example in records::examples(store, hash)? {
+            if let Some(line) = records::kept(store, function, &example)? {
+                lines.push((false, line));
+                continue;
+            }
+            let got = records::arguments(store, function, &example.args)
+                .and_then(|args| Ok(execute(store, function, args)?.to_string()));
+            let (_, line) = records::line(&example, got);
+            records::keep(store, function, &example, &line)?;
+            lines.push((true, line));
+        }
+    }
+    Ok(lines)
+}
+
 fn run<S: NodeStore + GraphIndex + RecordStore>(
     store: &mut S,
     command: Command,
@@ -418,26 +454,35 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
         }
         Command::Examples { node } => {
             let function = resolve(store, &known, &node)?;
-            // A changed function must still give what the old one gave.
-            let mut hashes: Vec<_> = store
-                .history(&node)?
+            let mut lines: Vec<_> = examples(store, &node, function)?
                 .into_iter()
-                .map(|(_, name)| name.hash)
+                .map(|(_, line)| line)
                 .collect();
-            hashes.push(function);
-            let mut seen = HashSet::new();
-            let (mut lines, mut failed) = (vec![], 0);
-            for hash in hashes.into_iter().filter(|hash| seen.insert(*hash)) {
-                for example in records::examples(store, hash)? {
-                    let got = records::arguments(store, function, &example.args)
-                        .and_then(|args| Ok(execute(store, function, args)?.to_string()));
-                    let (passed, line) = records::line(&example, got);
-                    failed += usize::from(!passed);
-                    lines.push(line);
-                }
-            }
+            let failed = lines.iter().filter(|line| line.starts_with("fail")).count();
             lines.push(format!("{} pass, {failed} fail", lines.len() - failed));
             Ok(lines.join("\n"))
+        }
+        Command::Test => {
+            let (mut lines, mut failed, mut ran) = (vec![], 0, 0);
+            for name in store.names()? {
+                for (run, line) in examples(store, &name.name, name.hash)? {
+                    ran += usize::from(run);
+                    if line.starts_with("fail") {
+                        failed += 1;
+                    }
+                    lines.push(format!("{}: {line}", name.name));
+                }
+            }
+            let kept = lines.len() - ran;
+            lines.push(format!(
+                "{} pass, {failed} fail ({ran} run, {kept} kept)",
+                lines.len() - failed
+            ));
+            let text = lines.join("\n");
+            if failed > 0 {
+                return Err(text.into());
+            }
+            Ok(text)
         }
         Command::Review { node, status, note } => {
             let hash = resolve(store, &known, &node)?;
@@ -1893,6 +1938,43 @@ mod tests {
                 .count(),
             1
         );
+    }
+
+    #[test]
+    fn test_runs_the_examples_of_every_name_and_keeps_the_results() {
+        let mut store = Memory::default();
+        let (max, five) = max(&mut store);
+        devon(&mut store, &["name", "max", &max]).unwrap();
+        devon(&mut store, &["name", "five", &five]).unwrap();
+        devon(&mut store, &["example", "--gives", "7", "max", "7", "-4"]).unwrap();
+        devon(&mut store, &["example", "--gives", "2", "max", "1", "2"]).unwrap();
+        devon(&mut store, &["example", "--gives", "5", "five"]).unwrap();
+        let lines = "five: pass [] -> 5\n\
+                     max: pass [\"1\", \"2\"] -> 2\n\
+                     max: pass [\"7\", \"-4\"] -> 7\n";
+        let all = devon(&mut store, &["test"]).unwrap();
+        assert_eq!(all, format!("{lines}3 pass, 0 fail (3 run, 0 kept)"));
+        // Nothing changed, so nothing runs again.
+        let all = devon(&mut store, &["test"]).unwrap();
+        assert_eq!(all, format!("{lines}3 pass, 0 fail (0 run, 3 kept)"));
+        // A new example runs; the others are kept.
+        devon(&mut store, &["example", "--gives", "0", "max", "0", "0"]).unwrap();
+        let all = devon(&mut store, &["test"]).unwrap();
+        assert!(all.ends_with("4 pass, 0 fail (1 run, 3 kept)"), "{all}");
+
+        // max gets a body that gives 5: its examples run again on it and
+        // fail, so test fails.
+        let signature = r#"{"kind": "Signature", "params": ["Int", "Int"], "result": "Int"}"#;
+        let signature = devon(&mut store, &["add-node", signature]).unwrap();
+        let body = format!(r#"{{"kind": "Fn", "inputs": ["{signature}", "{five}"]}}"#);
+        let changed = devon(&mut store, &["add-node", &body]).unwrap();
+        devon(&mut store, &["name", "max", &changed]).unwrap();
+        let text = error(&mut store, &["test"]);
+        assert!(
+            text.contains("max: fail [\"7\", \"-4\"] -> 7, got 5"),
+            "{text}"
+        );
+        assert!(text.ends_with("1 pass, 3 fail (3 run, 1 kept)"), "{text}");
     }
 
     #[test]
