@@ -74,17 +74,24 @@ pub fn line(example: &Example, got: Result<String>) -> (bool, String) {
     }
 }
 
-/// The key of the result of an example run on `function`.
-fn result_key(function: Hash, example: &Example) -> Result<String> {
+/// The key of the result of an example run on `function`, in the
+/// interpreter or as code of a target.
+fn result_key(target: Option<&str>, function: Hash, example: &Example) -> Result<String> {
     let Example { args, gives, .. } = example;
     let example = serde_json::to_string(&(example.function.to_string(), args, gives))?;
-    Ok(format!("{function} {example}"))
+    let target = target.map_or(String::new(), |name| format!("{name} "));
+    Ok(format!("{target}{function} {example}"))
 }
 
 /// The line kept for an example run on `function`, if it ran before.
-pub fn kept(store: &impl RecordStore, function: Hash, example: &Example) -> Result<Option<String>> {
+pub fn kept(
+    store: &impl RecordStore,
+    target: Option<&str>,
+    function: Hash,
+    example: &Example,
+) -> Result<Option<String>> {
     let last = store
-        .versions(RESULT, &result_key(function, example)?)?
+        .versions(RESULT, &result_key(target, function, example)?)?
         .pop();
     Ok(last.and_then(|record| record.fields.into_iter().next()))
 }
@@ -93,11 +100,13 @@ pub fn kept(store: &impl RecordStore, function: Hash, example: &Example) -> Resu
 /// same hashes always give the same line.
 pub fn keep(
     store: &mut impl RecordStore,
+    target: Option<&str>,
     function: Hash,
     example: &Example,
     line: &str,
 ) -> Result<()> {
-    store.write(RESULT, &result_key(function, example)?, vec![line.into()])
+    let key = result_key(target, function, example)?;
+    store.write(RESULT, &key, vec![line.into()])
 }
 
 /// Set the review status of a hash.
