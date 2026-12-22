@@ -21,7 +21,7 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// Targets that come with Devon: the name, `target.txt`, the runtime.
-const BUILT_IN: [(&str, &str, &str); 10] = [
+const BUILT_IN: [(&str, &str, &str); 11] = [
     (
         "c",
         include_str!("../../../targets/c/target.txt"),
@@ -71,6 +71,11 @@ const BUILT_IN: [(&str, &str, &str); 10] = [
         "unison",
         include_str!("../../../targets/unison/target.txt"),
         include_str!("../../../targets/unison/runtime.u"),
+    ),
+    (
+        "zig",
+        include_str!("../../../targets/zig/target.txt"),
+        include_str!("../../../targets/zig/runtime.zig"),
     ),
 ];
 
@@ -819,13 +824,14 @@ mod tests {
                 "python",
                 "scala",
                 "typescript",
-                "unison"
+                "unison",
+                "zig"
             ]
         );
         let error = Target::load(&folder, "cobol").err().unwrap().to_string();
         assert_eq!(
             error,
-            "no target \"cobol\"; there are: rust, c, cpp, csharp, go, haskell, java, python, scala, typescript, unison"
+            "no target \"cobol\"; there are: rust, c, cpp, csharp, go, haskell, java, python, scala, typescript, unison, zig"
         );
 
         copy(&folder, "python", &folder.join("python")).unwrap();
@@ -843,7 +849,8 @@ mod tests {
                 "python",
                 "scala",
                 "typescript",
-                "unison"
+                "unison",
+                "zig"
             ]
         );
         let file = folder.join("python/target.txt");
