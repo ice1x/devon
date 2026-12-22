@@ -560,6 +560,10 @@ Do not start before the PoC is done.
 - [x] 00070 - Text syntax: `devon add <file>` reads functions written as short text and saves them as nodes with names; `devon print <name>` writes a function back as the same text; text -> nodes -> text gives the same text and the same hashes
 - [x] 00071 - C target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [x] 00072 - Zig target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
+- [ ] 00073 - Recursion: a `Self` node is the function it is in (by depth), so a function can call itself; the hash is still the hash of the structure; in the text syntax, in every target and in the kit
+- [ ] 00074 - Variants: type `Enum` of cases by place, each case with one value; `Case` makes one, `Switch` runs only the branch of its case; case names are labels outside the hash; in the text syntax, in every target and in the kit
+- [ ] 00075 - `devon test`: run the examples of every named function; a result is kept by the hash of the function and the example, so only changed code runs again
+- [ ] 00076 - Examples in targets: `devon examples <name> --target T` and `devon test --target T` run the examples as code of that target
 
 Rules for this stage:
 
