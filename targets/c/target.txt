@@ -1,0 +1,169 @@
+C target of Devon. A line "== key" starts a template; it goes to the
+next such line. Devon fills in each {word} it knows. A run command of
+more than one line has one word on each line. The file is built with
+cc (C17 with GNU extensions: statement expressions), then run.
+
+Inputs are put in one list, left to right, so errors come in the same
+order as in the interpreter. A function value has no closure: it is a
+C function, the site and the frame of its outer function.
+
+A binding names a C function as `header:name`, like `stdlib.h:llabs`;
+the file includes the header. The C compiler checks the types when it
+builds. If the function sets errno, it is an Err for `Result<T, Text>`,
+else an error; the text is strerror(errno).
+
+== runtime
+runtime.c
+== extension
+c
+== run
+sh
+-c
+cc -std=gnu17 -O0 -Werror=int-conversion -Werror=incompatible-pointer-types -Werror=implicit-function-declaration -o "$0.bin" "$0" >&2 && exec "$0.bin" "$@"
+{file}
+== file
+{runtime}
+
+static void setup(void) {
+{sites}}
+
+{functions}
+{main}
+== site
+  site({i}, "{kind}", "{hash}", {data});
+== function
+// {kind} {full}
+static Value {name}(Frame *e) {
+  return {body};
+}
+
+== name
+n{i}
+== call
+{name}(e)
+== list
+VALUES({items})
+== text
+h("{hex}")
+== true
+true
+== false
+false
+== data
+nil
+== data Int
+integer(num("{n}"))
+== data Text
+{text}
+== data Decimal
+dec("{units}", {scale})
+== data Date
+date(num("{days}"))
+== data DateTime
+datetime(num("{millis}"), {offset})
+== data Duration
+duration(num("{millis}"))
+== data Field
+integer({index})
+== data Parse
+{type}
+== data Money
+txt("{currency}")
+== data Round
+rounding({places}, "{mode}")
+== data Div
+rounding({places}, "{mode}")
+== data Param
+at({depth}, {index})
+== code strict
+strict(&T[{i}], {inputs})
+== code If
+(truth({0}(e)) ? {1}(e) : {2}(e))
+== code And
+(truth({0}(e)) ? {1}(e) : boolean(false))
+== code Or
+(truth({0}(e)) ? boolean(true) : {1}(e))
+== code Match
+pick({0}(e), {1}, {2}, e)
+== code Fn
+function(&T[{i}], {0}, e)
+== code Param
+param(&T[{i}], e)
+== code Call
+({ Value f = {0}(e); call(f, {inputs1}); })
+== code Loop
+repeat({inputs})
+== code Fold
+fold({inputs})
+== import
+#include <{path}>
+== code bound
+(called(e, &T[{i}]) ? ({ errno = 0; __auto_type got = DEVON_CALL({symbol}{takes}); int error = errno; bound(&T[{i}], {result}, error, error ? nil : {gives}(got)); }) : function(&T[{i}], n{i}, NULL))
+== take
+, {from}(e->args.at[{at}])
+== from Int
+asInt
+== from Bool
+asBool
+== from Text
+asText
+== to Int
+toInt
+== to Bool
+toBool
+== to Text
+toText
+== to Result
+{0}
+== code unbound
+unbound(&T[{i}])
+== keep run
+({ Site *s = &T[{i}]; if (!s->done) s->kept = {body}, s->done = true; s->kept; })
+== keep frame
+({ Value *kept = slot(e, {depth}, &T[{i}]); if (!kept->tag) *kept = {body}; *kept; })
+== type Int
+txt("Int")
+== type Bool
+txt("Bool")
+== type Text
+txt("Text")
+== type Decimal
+txt("Decimal")
+== type Money
+txt("Money")
+== type Date
+txt("Date")
+== type DateTime
+txt("DateTime")
+== type Duration
+txt("Duration")
+== type Option
+ty("Option<", VALUES({0}), ">")
+== type Result
+ty("Result<", VALUES({0}, {1}), ">")
+== type List
+ty("List<", VALUES({0}), ">")
+== type Tuple
+ty("(", VALUES({items}), ")")
+== type Map
+ty("Map<", VALUES({0}, {1}), ">")
+== plain
+Int Bool Text Result
+== program
+int main(int argc, char **argv) {
+  setup();
+  start({params}, {root}, argc, argv);
+}
+== kit
+int main(void) {
+  setup();
+{cases}}
+== case
+  check({params}, {root}, {args});
+== app
+int main(int argc, char **argv) {
+  setup();
+{routes}  serve(argv[1]);
+}
+== route
+  route({method}, {path}, {keys}, {body}, {root}, {params});

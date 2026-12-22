@@ -467,6 +467,17 @@ fn the_web_server_answers_through_a_route() {
     output(Command::new("c++").args(compile).args([&built, &app]));
     answers(Command::new(built).arg("0"));
 
+    // And as a C web app.
+    let app = std::path::Path::new(&store).with_file_name("app.c");
+    devon(&store, &["export", app.to_str().unwrap(), "--target", "c"]);
+    let built = app.with_extension("bin");
+    output(
+        Command::new("cc")
+            .args(["-std=gnu17", "-o"])
+            .args([&built, &app]),
+    );
+    answers(Command::new(built).arg("0"));
+
     // And as a Java web app, run from source.
     let app = std::path::Path::new(&store).with_file_name("app.java");
     devon(
@@ -538,6 +549,7 @@ fn with_bindings(store: &str, args: &[&str]) -> String {
             "unison",
             "cpp",
             "java",
+            "c",
         ],
         args,
     )
@@ -554,6 +566,7 @@ fn every(store: &str, args: &[&str]) -> String {
             "unison",
             "cpp",
             "java",
+            "c",
         ],
         args,
     )
@@ -617,6 +630,10 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
     );
     devon(&store, &["bind", &parse, "strconv:Atoi", "--target", "go"]);
     devon(&store, &["bind", &parse, "string:stoll", "--target", "cpp"]);
+    let header = std::path::Path::new(&store).with_file_name("parse.h");
+    std::fs::write(&header, PARSE_H).unwrap();
+    let function = format!("{}:parse_int", header.display());
+    devon(&store, &["bind", &parse, &function, "--target", "c"]);
     devon(
         &store,
         &["bind", &parse, "Long:parseLong", "--target", "java"],
@@ -876,18 +893,16 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let store = store("targets");
     demo(&store);
     let folder = std::path::Path::new(&store).with_file_name("targets");
-    assert!(
-        devon(&store, &["targets"]).starts_with(
-            "rust, cpp, csharp, go, haskell, java, python, scala, typescript, unison\n"
-        )
-    );
+    assert!(devon(&store, &["targets"]).starts_with(
+        "rust, c, cpp, csharp, go, haskell, java, python, scala, typescript, unison\n"
+    ));
     let said = devon(&store, &["new-target", "loud"]);
     assert_eq!(
         said.trim(),
         format!("python -> {}", folder.join("loud").display())
     );
     assert!(devon(&store, &["targets"]).starts_with(
-        "rust, cpp, csharp, go, haskell, java, loud, python, scala, typescript, unison\n"
+        "rust, c, cpp, csharp, go, haskell, java, loud, python, scala, typescript, unison\n"
     ));
     let text = fail(&store, &["new-target", "loud"]);
     assert!(text.ends_with("loud is there already"), "{text}");
@@ -913,7 +928,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
-        "error: no target \"cobol\"; there are: rust, cpp, csharp, go, haskell, java, loud, python, scala, typescript, unison"
+        "error: no target \"cobol\"; there are: rust, c, cpp, csharp, go, haskell, java, loud, python, scala, typescript, unison"
     );
 }
 
@@ -1052,6 +1067,60 @@ fn cpp_calls_a_bound_function_and_checks_its_type_when_it_builds() {
     // to_string gives a text, not an Int: the compiler says so.
     let wrong = bound("wrong", "Int", r#""Int""#, "string:to_string");
     let text = fail(&store, &["run", "--target", "cpp", &wrong, "5"]);
+    assert!(text.contains("error"), "{text}");
+}
+
+/// A C function for bindings: errno is EINVAL if the text is not a number.
+const PARSE_H: &str = r#"#include <errno.h>
+#include <stdlib.h>
+static long long parse_int(const char *text) {
+  char *end;
+  errno = 0;
+  long long n = strtoll(text, &end, 10);
+  if (*text == 0 || *end != 0) errno = EINVAL;
+  return n;
+}
+"#;
+
+#[test]
+fn c_calls_a_bound_function_and_checks_its_type_when_it_builds() {
+    let store = store("c-bindings");
+    let bound = |name: &str, param: &str, result: &str, function: &str| {
+        let signature =
+            format!(r#"{{"kind": "Signature", "params": ["{param}"], "result": {result}}}"#);
+        let signature = node(&store, &signature);
+        let lock = "00".repeat(32);
+        let json = format!(
+            r#"{{"kind": "External", "package": "c", "version": "17", "symbol": "{name}", "lock": "{lock}", "inputs": ["{signature}"]}}"#
+        );
+        let external = node(&store, &json);
+        devon(&store, &["bind", &external, function, "--target", "c"]);
+        external
+    };
+    let c = |args: &[&str]| devon(&store, &[&["run", "--target", "c"], args].concat());
+
+    let abs = bound("abs", "Int", r#""Int""#, "stdlib.h:llabs");
+    assert_eq!(c(&[&abs, "-5"]), "5\n");
+    // strlen gives a size_t: it counts bytes.
+    let size = bound("size", "Text", r#""Int""#, "string.h:strlen");
+    assert_eq!(c(&[&size, "привет"]), "12\n");
+    // errno is an Err for Result<T, Text>, else an error.
+    let header = std::path::Path::new(&store).with_file_name("parse.h");
+    std::fs::write(&header, PARSE_H).unwrap();
+    let function = format!("{}:parse_int", header.display());
+    let result = r#"{"ok": "Int", "error": "Text"}"#;
+    let parse = bound("parse", "Text", result, &function);
+    assert_eq!(c(&[&parse, "7"]), "Ok(7)\n");
+    assert_eq!(c(&[&parse, "x"]), "Err(\"Invalid argument\")\n");
+    let number = bound("number", "Text", r#""Int""#, &function);
+    let text = fail(&store, &["run", "--target", "c", &number, "x"]);
+    assert!(
+        text.ends_with(": the bound function failed: Invalid argument"),
+        "{text}"
+    );
+    // strlen takes a text, not an Int: the compiler says so.
+    let wrong = bound("wrong", "Int", r#""Int""#, "string.h:strlen");
+    let text = fail(&store, &["run", "--target", "c", &wrong, "5"]);
     assert!(text.contains("error"), "{text}");
 }
 

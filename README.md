@@ -261,7 +261,7 @@ Code: `crates/devon-eval/src/compiled.rs` (generator and runtime), `crates/devon
 
 A target language is data, not code in Devon: a folder with `target.txt` and a runtime file. `target.txt` is a list of templates. A line `== key` starts one; Devon fills in each `{word}` it knows. There is one template for each kind of node that needs its own code, one for the data of a node, one for the file, and the run command. All targets get the same plan as the Rust code: one function for each node, results kept in the same places.
 
-- Rust is built in, as code (see Compiled mode). Python, Go, TypeScript, Unison, C++, Java, C#, Scala and Haskell come with Devon as data, in `targets/`.
+- Rust is built in, as code (see Compiled mode). Python, Go, TypeScript, Unison, C++, Java, C#, Scala, Haskell and C come with Devon as data, in `targets/`.
 - A user target lives in `targets/` next to the store. `devon new-target mine` copies Python there to start from; a folder with the name of a built-in target wins over it, so any target can be tuned. `devon targets` lists them.
 - `devon kit <target>` is the test kit every target must pass: more than 1000 small programs (limits, rounding, money, text, dates, options, loops, closures, bad arguments) run in the interpreter and in the target, and every line must be the same. A program prints one line for each case, with `\` and a new line written as two characters. `devon kit rust` runs it as generated Rust.
 - A bound function is `path:symbol`. The `import` template is filled for each package and put where the runtime has `{imports}`; `code bound` gets the package as `{package}` (or the `global` template if the name has no path), the rest as `{symbol}` and the whole name as text as `{function}`.
@@ -327,6 +327,13 @@ Haskell is the tenth target.
 - Each node is a function in `IO`, so errors come in the same order as in the interpreter. Results are not kept, as in Unison.
 - `devon export app.hs --target haskell` writes a web app: a small HTTP/1.1 server on the C socket calls, as `base` has no sockets. Build `app.hs` with `ghc`, then `./app 8080`.
 - A Haskell binding names a function as `Module:name` (`Data.List:reverse`), or a Prelude function by its name (`abs`). ghc checks its type when it builds. `Either String a` is a `Result`; an exception is an `Err` for `Result<T, Text>`, else an error.
+
+C is the eleventh target.
+
+- The file is built with `cc -std=gnu17`, then run. It uses statement expressions, which gcc and clang have. Decimal units are `__int128`.
+- C has no closures: a function value is a C function, its node and the frame of its outer function. Inputs go in one list, left to right, so errors come in the same order as in the interpreter. A fault jumps back with `longjmp`. Memory is never given back, as a program runs once.
+- `devon export app.c --target c` writes a web app: a small HTTP/1.1 server on POSIX sockets. Build it with `cc -std=gnu17 -o app app.c`, then `./app 8080`.
+- A C binding names a function as `header:name`: `devon bind abs stdlib.h:llabs --target c`. The file includes the header, so a header of your own works too. The compiler checks the types when it builds. It takes and gives `Int`, `Bool`, `Text` and `Result`. If the function sets `errno`, it is an `Err` for `Result<T, Text>`, else an error; the text is `strerror(errno)`.
 
 Code: `crates/devon-cli/src/target.rs` (templates), `kit.rs` (test kit), `targets/`.
 
@@ -544,7 +551,7 @@ Do not start before the PoC is done.
 - [x] 00068 - Sort: `Sort` a `List<T>` of a type that `Less` works on, in `Less` order, keeping the order of equal items; in every target and in the kit
 - [x] 00069 - Maps: type `Map<K, V>` with keys in `Less` order, text form `{a: 1, b: 2}`; `Map` makes an empty one, `Put`, `Lookup` (gives `Option<V>`), `Keys`; in every target and in the kit
 - [x] 00070 - Text syntax: `devon add <file>` reads functions written as short text and saves them as nodes with names; `devon print <name>` writes a function back as the same text; text -> nodes -> text gives the same text and the same hashes
-- [ ] 00071 - C target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
+- [x] 00071 - C target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [ ] 00072 - Zig target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 
 Rules for this stage:
