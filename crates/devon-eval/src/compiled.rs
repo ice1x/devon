@@ -6,7 +6,7 @@
 //! results.
 
 pub use crate::Env;
-use crate::{Body, Closure, EvalError, Fault, Value, frame, host, strict};
+use crate::{Body, Closure, EvalError, Fault, Frame, Value, frame, host, strict};
 use devon_core::{Checker, Hash, Kind, Lookup, Node, Signature, Type};
 use std::{cell::OnceCell, collections::HashMap, fmt::Write, process::ExitCode, rc::Rc};
 
@@ -59,6 +59,17 @@ impl Site {
             _ => None,
         };
         arg.cloned().ok_or_else(|| self.fail(Fault::Unchecked))
+    }
+
+    /// `Self`: the function value that made the frame at its depth.
+    pub fn me(&self, env: &Env) -> R {
+        let frame = match self.kind {
+            Kind::Recur { depth, .. } => frame(env, depth),
+            _ => None,
+        };
+        frame
+            .map(Frame::me)
+            .ok_or_else(|| self.fail(Fault::Unchecked))
     }
 
     fn closure(&self, body: Body, env: Env) -> R {
@@ -432,6 +443,7 @@ fn functions(
             }
             Kind::Fn => format!("T[{i}].function({}, e)", code(0)),
             Kind::Param { .. } => format!("T[{i}].param(e)"),
+            Kind::Recur { .. } => format!("T[{i}].me(e)"),
             Kind::Call => format!("T[{i}].call({}(e)?, vec![{}])", code(0), run(1)),
             Kind::Loop => format!("T[{i}].repeat({})", run(0)),
             Kind::Fold => format!("T[{i}].fold({})", run(0)),

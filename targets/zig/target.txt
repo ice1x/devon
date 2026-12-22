@@ -95,6 +95,10 @@ try pick(try {0}(e), &{1}, &{2}, e)
 function(&T[{i}], &{0}, e)
 == code Param
 param(&T[{i}], e)
+== data Self
+mkAt({depth}, 0)
+== code Self
+me(&T[{i}], e)
 == code Call
 try call(try {0}(e), {inputs1})
 == code Loop

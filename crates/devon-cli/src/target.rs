@@ -265,6 +265,7 @@ impl Target {
             let code = match &node.kind {
                 Kind::Fn
                 | Kind::Param { .. }
+                | Kind::Recur { .. }
                 | Kind::If
                 | Kind::And
                 | Kind::Or
@@ -418,6 +419,7 @@ impl Target {
                     ("type", ty),
                 ]
             }
+            Kind::Recur { depth, .. } => vec![("depth", depth.to_string())],
             _ => vec![],
         };
         let key = format!("data {}", kind.name());

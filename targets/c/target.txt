@@ -89,6 +89,10 @@ pick({0}(e), {1}, {2}, e)
 function(&T[{i}], {0}, e)
 == code Param
 param(&T[{i}], e)
+== data Self
+at({depth}, 0)
+== code Self
+me(&T[{i}], e)
 == code Call
 ({ Value f = {0}(e); call(f, {inputs1}); })
 == code Loop

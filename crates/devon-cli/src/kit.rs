@@ -820,6 +820,40 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
     for arg in ["0", "-3", "100", "20000"] {
         cases.push((sum_to, vec![arg.into()]));
     }
+
+    // Recursion through Self, until the calls go too deep (1000 calls).
+    // sum(n) = if n < 1 then 0 else n + sum(n - 1)
+    let int_to_int = Type::function([Type::Int], Type::Int);
+    let me = |kit: &mut Kit, depth| {
+        let ty = int_to_int.clone();
+        kit.add(Kind::Recur { depth, ty }, &[])
+    };
+    let (zero, one) = (kit.add(Kind::Int(0), &[]), kit.add(Kind::Int(1), &[]));
+    let (two, n) = (kit.add(Kind::Int(2), &[]), kit.param(0, 0, Type::Int));
+    let (less, before) = (
+        kit.add(Kind::Less, &[n, one]),
+        kit.add(Kind::Sub, &[n, one]),
+    );
+    let again = [me(kit, 0), before];
+    let again = kit.add(Kind::Call, &again);
+    let plus = kit.add(Kind::Add, &[n, again]);
+    let body = kit.add(Kind::If, &[less, zero, plus]);
+    let sum = kit.function(vec![Type::Int], Type::Int, body);
+    for arg in ["0", "10", "999", "1000"] {
+        cases.push((sum, vec![arg.into()]));
+    }
+    // Self one function out: double(n) = inner(n), where
+    // inner(x) = if x < 1 then 0 else 2 + double(x - 1).
+    let again = [me(kit, 1), before];
+    let again = kit.add(Kind::Call, &again);
+    let plus = kit.add(Kind::Add, &[two, again]);
+    let body = kit.add(Kind::If, &[less, zero, plus]);
+    let inner = kit.function(vec![Type::Int], Type::Int, body);
+    let call = kit.add(Kind::Call, &[inner, n]);
+    let double = kit.function(vec![Type::Int], Type::Int, call);
+    for arg in ["0", "21"] {
+        cases.push((double, vec![arg.into()]));
+    }
     cases
 }
 
@@ -974,7 +1008,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("19 of 2408 cases differ:\nFn "),
+            error.starts_with("25 of 2414 cases differ:\nFn "),
             "{error}"
         );
     }

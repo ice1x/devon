@@ -86,6 +86,10 @@ No
 pure (F s{i} {0} e)
 == code Param
 param s{i} e
+== data Self
+(P {depth} 0)
+== code Self
+me s{i} e
 == code Call
 ({0} e >>= \f -> sequence {inputs1} >>= call f)
 == code Loop

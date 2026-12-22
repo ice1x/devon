@@ -60,6 +60,10 @@ impl Node {
                 out.extend(index.to_le_bytes());
                 write_type(&mut out, ty);
             }
+            Kind::Recur { depth, ty } => {
+                out.extend(depth.to_le_bytes());
+                write_type(&mut out, ty);
+            }
             Kind::Signature(signature) => write_signature(&mut out, signature),
             Kind::Text(text) => write_text(&mut out, text),
             Kind::Binding { target, function } => {
@@ -221,6 +225,10 @@ impl Node {
             57 => Kind::Put,
             58 => Kind::Lookup,
             59 => Kind::Keys,
+            60 => Kind::Recur {
+                depth: u32::from_le_bytes(take(b)?),
+                ty: read_type(b)?,
+            },
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -293,6 +301,7 @@ fn tag(kind: &Kind) -> u8 {
         Kind::Put => 57,
         Kind::Lookup => 58,
         Kind::Keys => 59,
+        Kind::Recur { .. } => 60,
     }
 }
 
@@ -428,6 +437,7 @@ mod tests {
         prop_oneof![
             any::<i64>().prop_map(Kind::Int),
             signature().prop_map(Kind::Signature),
+            (any::<u32>(), ty()).prop_map(|(depth, ty)| Kind::Recur { depth, ty }),
             (any::<(u32, u32)>(), ty()).prop_map(|((depth, index), ty)| Kind::Param {
                 depth,
                 index,
@@ -640,7 +650,7 @@ mod tests {
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(19, &[14]), Err(DecodeError::Type(14)));
         assert_eq!(node(27, &[2, 3]), Err(DecodeError::Data));
-        assert_eq!(node(60, &[]), Err(DecodeError::Kind(60)));
+        assert_eq!(node(61, &[]), Err(DecodeError::Kind(61)));
         let route = Route {
             method: "GET".into(),
             path: "/a".into(),

@@ -497,11 +497,13 @@ typedef struct Kept {
   struct Kept *next;
 } Kept;
 
+// The arguments of one call, the frame of the function around it, and
+// the function that made it, for Self.
 struct Frame {
   Values args;
   Frame *outer;
   Kept *kept;
-  const Site *callee;
+  Fn *me;
 };
 
 struct Fn {
@@ -515,10 +517,18 @@ static Frame *frame(Frame *env, int depth) {
   return env;
 }
 
+// How many calls can be inside each other, as in the interpreter.
+static const int deep = 1000;
+static int calls;
+
 static Value call(Value function, Values args) {
+  if (calls >= deep) fail(function.fn->site, "the calls go too deep");
   Frame *f = grab(sizeof(Frame));
-  *f = (Frame){args, function.fn->env, NULL, function.fn->site};
-  return function.fn->code(f);
+  *f = (Frame){args, function.fn->env, NULL, function.fn};
+  calls++;
+  Value out = function.fn->code(f);
+  calls--;
+  return out;
 }
 
 static bool truth(Value value) { return value.b; }
@@ -532,6 +542,9 @@ static Value function(const Site *site, Code code, Frame *env) {
   *fn = (Fn){site, code, env};
   return (Value){FN, .fn = fn};
 }
+
+// Self: the function value that made the frame at this depth.
+static Value me(const Site *site, Frame *env) { return (Value){FN, .fn = frame(env, site->data.at.depth)->me}; }
 
 // Match: only the branch of the case that happened runs.
 static Value pick(Value value, Code first, Code second, Frame *e) {
@@ -568,7 +581,7 @@ static Value *slot(Frame *env, int depth, const Site *site) {
 static Value unbound(const Site *site) { fail(site, "an external node needs a binding to run"); }
 
 // Whether this frame is a call of the function of this site.
-static bool called(Frame *e, const Site *site) { return e && e->callee == site; }
+static bool called(Frame *e, const Site *site) { return e && e->me->site == site; }
 
 static bool starts(Text t, const char *prefix) {
   size_t n = strlen(prefix);
@@ -1114,6 +1127,7 @@ static Value strict(const Site *site, Values in) {
 
 // Read the arguments by the types of the parameters, run, give the text.
 static Text run(Values params, Code program, Values args) {
+  calls = 0;  // a fault jumps out of calls without counting them down
   Value *all = grab((params.n + 1) * sizeof(Value));
   for (size_t i = 0; i < params.n; i++) all[i] = readArg(params.at[i], args.at[i]);
   Value value = program(NULL);
@@ -1208,6 +1222,7 @@ static int respond(Text method, Text path, Pair *query, size_t queries, Text bod
     jmp_buf here;
     catcher = &here;
     if (setjmp(here)) return *answer = cstr(faultText), status;
+    calls = 0;
     for (size_t i = 0; i < n; i++) args[i] = readArg(route->params.at[i], args[i]);
     status = 500;
     Value value = call(route->handler(NULL), (Values){args, n});

@@ -439,11 +439,19 @@ func parseDuration(text string) (Duration, bool) {
 	return Duration{millis.Int64()}, true
 }
 
+// The arguments of one call, the frame of the function around it, and
+// the function that made it, for Self.
 type Frame struct {
 	args  []Value
 	outer *Frame
 	cache map[*Site]Value
+	me    *Fn
 }
+
+// How many calls can be inside each other, as in the interpreter.
+const deep = 1000
+
+var calls = 0
 
 func frame(env *Frame, depth int) *Frame {
 	for ; depth > 0; depth-- {
@@ -459,7 +467,12 @@ type Fn struct {
 }
 
 func (f *Fn) call(args []Value) Value {
-	return f.code(&Frame{args, f.env, map[*Site]Value{}})
+	if calls >= deep {
+		panic(f.site.fail("the calls go too deep"))
+	}
+	calls++
+	defer func() { calls-- }()
+	return f.code(&Frame{args, f.env, map[*Site]Value{}, f})
 }
 
 // The text form of a value, the same as in the interpreter.
@@ -946,6 +959,11 @@ func (s *Site) truth(value Value) bool { return value.(bool) }
 func (s *Site) param(env *Frame) Value {
 	at := s.data.([2]int)
 	return frame(env, at[0]).args[at[1]]
+}
+
+// Self: the function value that made the frame at this depth.
+func (s *Site) me(env *Frame) Value {
+	return frame(env, s.data.(int)).me
 }
 
 func (s *Site) function(code func(*Frame) Value, env *Frame) Value {
