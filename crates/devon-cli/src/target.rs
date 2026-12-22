@@ -421,15 +421,8 @@ impl Target {
             Kind::Round { places, mode } | Kind::Div { places, mode } => {
                 vec![("places", places.to_string()), ("mode", mode.to_string())]
             }
-            Kind::Param { depth, index, ty } => {
-                let Some(ty) = self.ty(ty) else {
-                    return Ok(None);
-                };
-                vec![
-                    ("depth", depth.to_string()),
-                    ("index", index.to_string()),
-                    ("type", ty),
-                ]
+            Kind::Param { depth, index, .. } => {
+                vec![("depth", depth.to_string()), ("index", index.to_string())]
             }
             Kind::Recur { depth, .. } => vec![("depth", depth.to_string())],
             _ => vec![],

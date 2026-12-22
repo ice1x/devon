@@ -945,7 +945,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
         "5\n"
     );
     let said = devon(&store, &["kit", "loud"]);
-    assert!(said.starts_with("loud: 2441 cases, all the same"), "{said}");
+    assert!(said.starts_with("loud: 2453 cases, all the same"), "{said}");
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
@@ -1563,6 +1563,44 @@ fn find_lists_the_functions_of_a_type() {
         devon(&store, &["find", "Fn(Int) -> Int"]).lines().count(),
         2
     );
+}
+
+#[test]
+fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target() {
+    // A CBT journal: the last mood is the last item of a list of any
+    // type, and a tag is found in a list of any type.
+    let store = store("generic");
+    let source = "fn latest(items: List<A>) -> Option<A> = Get(items, Size(items) - 1)\n\
+                  fn has(items: List<A>, x: A) -> Bool = Fold(items, 1 < 0, fn(found: Bool, item: A) -> Bool = found || item == x)\n\
+                  fn last_mood(moods: List<Int>) -> Option<Int> = latest(moods)\n\
+                  fn tagged(tags: List<Text>, tag: Text) -> Bool = has(tags, tag)";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    let added = devon(&store, &["add", &file]);
+    assert_eq!(every(&store, &["last_mood", "[3, 7]"]), "Some(7)");
+    assert_eq!(every(&store, &["last_mood", "[]"]), "None");
+    assert_eq!(
+        every(&store, &["tagged", r#"["sleep", "work"]"#, "work"]),
+        "true"
+    );
+    assert_eq!(every(&store, &["tagged", "[]", "work"]), "false");
+    let printed: Vec<_> = ["latest", "has", "last_mood", "tagged"]
+        .iter()
+        .map(|name| devon(&store, &["print", name]))
+        .collect();
+    assert_eq!(printed.concat(), format!("{source}\n"));
+    // Other parameter names give the same hash.
+    let renamed = source.replace("items", "list").replace("found", "seen");
+    std::fs::write(&file, &renamed).unwrap();
+    assert_eq!(devon(&store, &["add", &file]), added);
+    // A type parameter is only equal to itself, and a program needs
+    // real types.
+    std::fs::write(&file, "fn bad(x: A) -> A = x + 1").unwrap();
+    let text = fail(&store, &["add", &file]);
+    assert!(text.ends_with("does not work when input 0 is A"), "{text}");
+    let text = fail(&store, &["run", "latest", "[1]"]);
+    assert_eq!(text, "error: a value of type List<A> cannot be an argument");
 }
 
 #[test]

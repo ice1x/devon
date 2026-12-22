@@ -1197,6 +1197,23 @@ mod tests {
     }
 
     #[test]
+    fn a_type_parameter_is_one_capital_letter_in_json() {
+        let mut store = Memory::default();
+        let json = r#"{"kind": "Signature", "params": ["A", {"list": "B"}], "result": "A"}"#;
+        let hash = devon(&mut store, &["add-node", json]).unwrap();
+        let shown = devon(&mut store, &["show", &hash]).unwrap();
+        assert!(
+            shown.contains(r#""params":["A",{"list":"B"}],"result":"A""#),
+            "{shown}"
+        );
+        let json = r#"{"kind": "Signature", "params": ["AB"], "result": "Int"}"#;
+        assert_eq!(
+            error(&mut store, &["add-node", json]),
+            "\"AB\" is not a type"
+        );
+    }
+
+    #[test]
     fn find_lists_the_named_functions_of_a_type() {
         let mut store = Memory::default();
         let (max, five) = max(&mut store);

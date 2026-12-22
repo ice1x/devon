@@ -368,6 +368,14 @@ fn list(mut rest: &str, close: char) -> Option<(Vec<Type>, &str)> {
     Some((items, &rest[1..]))
 }
 
+/// A type parameter: one capital letter, `A` for the first.
+pub fn var(name: &str) -> Option<Type> {
+    match name.as_bytes() {
+        [letter @ b'A'..=b'Z'] => Some(Type::Var(letter - b'A')),
+        _ => None,
+    }
+}
+
 /// A type at the start of the text, and the rest of the text.
 pub fn read_type(text: &str) -> Option<(Type, &str)> {
     if let Some(rest) = text.strip_prefix('(') {
@@ -389,6 +397,9 @@ pub fn read_type(text: &str) -> Option<(Type, &str)> {
         Type::Duration,
     ];
     if let Some(ty) = simple.into_iter().find(|ty| ty.to_string() == name) {
+        return Some((ty, rest));
+    }
+    if let Some(ty) = var(name) {
         return Some((ty, rest));
     }
     if name == "Fn" {
