@@ -908,6 +908,48 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
     }
     let many = kit.same(Type::list(ty));
     cases.push((many, vec![r#"[0(1), 1("]"), 2(None)]"#.into()]));
+
+    // Generic functions: a call puts real types in place of A and B.
+    let (a, b) = (Type::Var(0), Type::Var(1));
+    let items = kit.param(0, 0, Type::list(a.clone()));
+    let zero = kit.add(Kind::Get, &[items, ints[0]]);
+    let first = kit.function(vec![Type::list(a.clone())], Type::option(a.clone()), zero);
+    // has(items: List<A>, x: A): Equal on A inside a Fold.
+    let (found, item) = (kit.param(0, 0, Type::Bool), kit.param(0, 1, a.clone()));
+    let x = kit.param(1, 1, a.clone());
+    let same = kit.add(Kind::Equal, &[item, x]);
+    let step = kit.add(Kind::Or, &[found, same]);
+    let step = kit.function(vec![Type::Bool, a.clone()], Type::Bool, step);
+    let no = kit.add(Kind::Less, &[ints[1], ints[0]]);
+    let all = kit.add(Kind::Fold, &[items, no, step]);
+    let has = kit.function(vec![Type::list(a.clone()), a.clone()], Type::Bool, all);
+    // apply(f: Fn(A) -> B, x: A) -> B, and show(x: A) -> Text.
+    let f = Type::function([a.clone()], b.clone());
+    let inputs = [kit.param(0, 0, f.clone()), kit.param(0, 1, a.clone())];
+    let call = kit.add(Kind::Call, &inputs);
+    let apply = kit.function(vec![f, a.clone()], b, call);
+    let x = kit.param(0, 0, a.clone());
+    let shown = kit.add(Kind::Show, &[x]);
+    let show = kit.function(vec![a], Type::Text, shown);
+    let lists = [
+        kit.add(Kind::List(Type::Int), &[ints[2], ints[3]]),
+        kit.add(Kind::List(Type::Text), &[texts[3], texts[1]]),
+        kit.add(Kind::List(Type::Text), &[]),
+    ];
+    for list in lists {
+        closed(&mut cases, kit.add(Kind::Call, &[first, list]));
+        closed(&mut cases, kit.add(Kind::Call, &[show, list]));
+    }
+    for (list, x) in [
+        (lists[0], ints[3]),
+        (lists[0], ints[0]),
+        (lists[1], texts[1]),
+    ] {
+        closed(&mut cases, kit.add(Kind::Call, &[has, list, x]));
+    }
+    for (function, x) in [(int, ints[2]), (int, ints[1]), (text, texts[2])] {
+        closed(&mut cases, kit.add(Kind::Call, &[apply, function, x]));
+    }
     cases
 }
 
@@ -1062,7 +1104,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("25 of 2441 cases differ:\nFn "),
+            error.starts_with("25 of 2453 cases differ:\nFn "),
             "{error}"
         );
     }
