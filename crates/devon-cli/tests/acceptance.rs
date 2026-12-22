@@ -1422,6 +1422,62 @@ fn test_runs_only_the_examples_of_changed_code() {
 }
 
 #[test]
+fn examples_run_as_code_of_a_target() {
+    // A CBT journal: the mood after a note is the mood before plus the
+    // change, kept between 0 and 10.
+    let store = store("target-examples");
+    let source = "fn mood(before: Int, change: Int) -> Int = if before + change < 0 then 0 else if 10 < before + change then 10 else before + change";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    devon(&store, &["add", &file]);
+    devon(&store, &["example", "--gives", "7", "mood", "5", "2"]);
+    devon(&store, &["example", "--gives", "0", "mood", "1", "-3"]);
+    devon(&store, &["example", "--gives", "10", "mood", "9", "4"]);
+    for target in [
+        "rust",
+        "python",
+        "go",
+        "typescript",
+        "unison",
+        "cpp",
+        "java",
+        "c",
+        "zig",
+    ] {
+        let all = devon(&store, &["test", "--target", target]);
+        assert!(
+            all.ends_with("3 pass, 0 fail (3 run, 0 kept)\n"),
+            "{target} {all}"
+        );
+    }
+    // A result is kept for each target on its own.
+    let all = devon(&store, &["test", "--target", "python"]);
+    assert!(all.ends_with("3 pass, 0 fail (0 run, 3 kept)\n"), "{all}");
+    let all = devon(&store, &["test"]);
+    assert!(all.ends_with("3 pass, 0 fail (3 run, 0 kept)\n"), "{all}");
+
+    // A target that prints more than the result fails the examples.
+    devon(&store, &["new-target", "loud"]);
+    let folder = std::path::Path::new(&store).with_file_name("targets");
+    let file = folder.join("loud/target.txt");
+    let templates = std::fs::read_to_string(&file).unwrap();
+    let templates = templates.replace(
+        "start({params}, {root})",
+        "print(\"result:\", end=\" \")\n    start({params}, {root})",
+    );
+    std::fs::write(&file, templates).unwrap();
+    let text = devon(&store, &["examples", "mood", "--target", "loud"]);
+    assert!(
+        text.contains("fail [\"5\", \"2\"] -> 7, got result: 7"),
+        "{text}"
+    );
+    assert!(text.ends_with("0 pass, 3 fail\n"), "{text}");
+    let text = fail(&store, &["test", "--target", "loud"]);
+    assert!(text.ends_with("0 pass, 3 fail (0 run, 3 kept)"), "{text}");
+}
+
+#[test]
 fn a_variant_runs_only_its_branch_in_the_interpreter_and_in_every_target() {
     // A bug tracker: a bug is open, with who works on it, or fixed in a
     // version.

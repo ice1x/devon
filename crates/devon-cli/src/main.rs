@@ -127,10 +127,19 @@ enum Command {
     },
     /// Run the examples of a node. For a name, also the examples of its
     /// earlier hashes
-    Examples { node: String },
+    Examples {
+        node: String,
+        /// Run them as code in this language
+        #[arg(long)]
+        target: Option<String>,
+    },
     /// Run the examples of every name. A result is kept by the hash of
     /// the function and the example, so only changed code runs again
-    Test,
+    Test {
+        /// Run them as code in this language
+        #[arg(long)]
+        target: Option<String>,
+    },
     /// Set the review status of a node, or print what a review needs
     Review {
         node: String,
@@ -365,7 +374,25 @@ fn execute<S: NodeStore + NameStore>(store: &S, hash: Hash, args: Vec<Value>) ->
     Ok(interpreter.run_program(hash, args)?)
 }
 
-/// `build` is the folder for compiled programs.
+/// Run a program as code of a target. `build` is the folder for
+/// compiled programs.
+fn in_target<S: NodeStore + NameStore>(
+    store: &S,
+    build: &Path,
+    name: &str,
+    hash: Hash,
+    args: &[String],
+) -> Result<String> {
+    let get = |hash| store.node(hash);
+    if name == "rust" {
+        let source = generate(&get, hash, &|node| bound(store, TARGET, node))?;
+        return build::run(build, &format!("p{hash}"), &source, args);
+    }
+    let target = Target::load(&targets(build), name)?;
+    let source = target.program(&get, hash, &|node| bound(store, name, node))?;
+    build::script(build, &target, &format!("p{hash}"), &source, args)
+}
+
 /// The examples of a node, and of the earlier hashes of its name, run
 /// on the node: a changed function must still give what the old one
 /// gave. A result is kept by the hash of the node and the example, so
@@ -374,6 +401,7 @@ fn examples<S: NodeStore + GraphIndex + RecordStore>(
     store: &mut S,
     name: &str,
     function: Hash,
+    (build, target): (&Path, Option<&str>),
 ) -> Result<Vec<(bool, String)>> {
     let mut hashes: Vec<_> = store
         .history(name)?
@@ -385,14 +413,17 @@ fn examples<S: NodeStore + GraphIndex + RecordStore>(
     let mut lines = vec![];
     for hash in hashes.into_iter().filter(|hash| seen.insert(*hash)) {
         for example in records::examples(store, hash)? {
-            if let Some(line) = records::kept(store, function, &example)? {
+            if let Some(line) = records::kept(store, target, function, &example)? {
                 lines.push((false, line));
                 continue;
             }
-            let got = records::arguments(store, function, &example.args)
-                .and_then(|args| Ok(execute(store, function, args)?.to_string()));
+            let got =
+                records::arguments(store, function, &example.args).and_then(|args| match target {
+                    Some(name) => in_target(store, build, name, function, &example.args),
+                    None => Ok(execute(store, function, args)?.to_string()),
+                });
             let (_, line) = records::line(&example, got);
-            records::keep(store, function, &example, &line)?;
+            records::keep(store, target, function, &example, &line)?;
             lines.push((true, line));
         }
     }
@@ -452,9 +483,9 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             let got = execute(store, function, values).map(|value| value.to_string());
             Ok(records::line(&example, got).1)
         }
-        Command::Examples { node } => {
+        Command::Examples { node, target } => {
             let function = resolve(store, &known, &node)?;
-            let mut lines: Vec<_> = examples(store, &node, function)?
+            let mut lines: Vec<_> = examples(store, &node, function, (build, target.as_deref()))?
                 .into_iter()
                 .map(|(_, line)| line)
                 .collect();
@@ -462,10 +493,12 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             lines.push(format!("{} pass, {failed} fail", lines.len() - failed));
             Ok(lines.join("\n"))
         }
-        Command::Test => {
+        Command::Test { target } => {
             let (mut lines, mut failed, mut ran) = (vec![], 0, 0);
             for name in store.names()? {
-                for (run, line) in examples(store, &name.name, name.hash)? {
+                for (run, line) in
+                    examples(store, &name.name, name.hash, (build, target.as_deref()))?
+                {
                     ran += usize::from(run);
                     if line.starts_with("fail") {
                         failed += 1;
@@ -515,7 +548,7 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
                 },
                 build,
             )?;
-            let examples = run(store, Command::Examples { node }, build)?;
+            let examples = run(store, Command::Examples { node, target: None }, build)?;
             lines.push(format!(
                 "examples: {}",
                 examples.lines().last().unwrap_or_default()
@@ -584,7 +617,13 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
                         node: Some(node.clone()),
                     })?,
                 ),
-                ("examples", text(Command::Examples { node: node.clone() })?),
+                (
+                    "examples",
+                    text(Command::Examples {
+                        node: node.clone(),
+                        target: None,
+                    })?,
+                ),
                 ("used by", text(Command::Dependents { node: node.clone() })?),
                 ("body", text(Command::Deps { node, depth: 9 })?),
             ];
@@ -630,18 +669,8 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             let values = params.iter().zip(&args);
             let values = values.map(|(ty, text)| Value::parse(ty, text));
             let values = values.collect::<std::result::Result<_, _>>()?;
-            let get = |hash| store.node(hash);
-            match target.as_deref() {
-                Some("rust") => {
-                    let source = generate(&get, hash, &|node| bound(store, TARGET, node))?;
-                    return build::run(build, &format!("p{hash}"), &source, &args);
-                }
-                Some(name) => {
-                    let target = Target::load(&targets(build), name)?;
-                    let source = target.program(&get, hash, &|node| bound(store, name, node))?;
-                    return build::script(build, &target, &format!("p{hash}"), &source, &args);
-                }
-                None => {}
+            if let Some(name) = target {
+                return in_target(store, build, &name, hash, &args);
             }
             Ok(execute(store, hash, values)?.to_string())
         }
@@ -1957,6 +1986,10 @@ mod tests {
         // Nothing changed, so nothing runs again.
         let all = devon(&mut store, &["test"]).unwrap();
         assert_eq!(all, format!("{lines}3 pass, 0 fail (0 run, 3 kept)"));
+        // A result in the interpreter is not a result in a target.
+        let text = error(&mut store, &["test", "--target", "cobol"]);
+        assert!(text.contains("got an error: no target \"cobol\""), "{text}");
+        assert!(text.ends_with("0 pass, 3 fail (3 run, 0 kept)"), "{text}");
         // A new example runs; the others are kept.
         devon(&mut store, &["example", "--gives", "0", "max", "0", "0"]).unwrap();
         let all = devon(&mut store, &["test"]).unwrap();

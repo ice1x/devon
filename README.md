@@ -34,6 +34,7 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 - **Example**: a function hash, arguments and the result, in the text forms of their types. `devon example --gives 120 factorial 5` saves it and says `pass` or `fail`. The same arguments again replace the result.
 - `devon examples <name>` runs the examples of the current hash and of every older hash of the name. So a new body must give what the old one gave.
 - `devon test` does this for every name and fails if one example fails. A result is kept as a record, by the hash of the function and the example. Code is pure, so only changed code runs again; the last line says how many ran and how many were kept.
+- `--target T` runs the examples as code of that target, for `examples` and `test`. A result is kept for each target on its own.
 - A binding is checked on save: its signature, then the examples of its external node. A binding that breaks an example is not saved.
 - **Review**: the status of one hash, `approved` or `rejected`, with a note. A hash with no review is `open`, so every change needs a new review. `devon review <name>` prints what a review looks at: the hash, the hash before and whether the signature changed, the examples, the status.
 - **Knowledge link**: a name or a hash `IMPLEMENTS` a requirement, is `DOCUMENTED_BY` a text, or was `DECIDED_IN` a decision. The target is free text: `REQ-12`, a URL, `ADR 7`. `devon link factorial implements REQ-12`.
@@ -366,8 +367,8 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `name <name> <hash> [--params a,b]` | Set or move a name |
 | `history <name>` | Print every hash a name had, oldest first |
 | `example --gives <result> <function> [args]` | Save an example and say if it passes |
-| `examples <name or hash>` | Run the examples, also of older hashes of the name |
-| `test` | Run the examples of every name; kept results do not run again |
+| `examples <name or hash> [--target T]` | Run the examples, also of older hashes of the name |
+| `test [--target T]` | Run the examples of every name; kept results do not run again |
 | `review <name or hash> [approved\|rejected] [--note text]` | Set a review status, print what a review needs |
 | `link <name or hash> implements\|documented-by\|decided-in <target>` | Link a node to a requirement, a text or a decision |
 | `links [name or hash]` | Print links, and which are stale |
@@ -574,7 +575,7 @@ Do not start before the PoC is done.
 - [x] 00073 - Recursion: a `Self` node is the function it is in (by depth), so a function can call itself; the hash is still the hash of the structure; in the text syntax, in every target and in the kit
 - [x] 00074 - Variants: type `Enum` of cases by place, each case with one value; `Case` makes one, `Switch` runs only the branch of its case; case names are labels outside the hash; in the text syntax, in every target and in the kit
 - [x] 00075 - `devon test`: run the examples of every named function; a result is kept by the hash of the function and the example, so only changed code runs again
-- [ ] 00076 - Examples in targets: `devon examples <name> --target T` and `devon test --target T` run the examples as code of that target
+- [x] 00076 - Examples in targets: `devon examples <name> --target T` and `devon test --target T` run the examples as code of that target
 - [ ] 00077 - Update: `devon update <name> <hash>` moves the name to the new hash, makes new hashes for every named function that uses the old one, moves their names, and runs their examples; nothing is saved if a type or an example breaks
 - [ ] 00078 - Diff: `devon diff <old> <new>` prints only the nodes that differ between two hashes, as text, so a review reads the change and not the whole function
 - [ ] 00079 - Find by type: `devon find "Fn(Int) -> Int"` lists the named functions with that signature; the search uses the signature hash
