@@ -20,7 +20,7 @@ use devon_store::{
 use records::{Example, Link};
 use serde_json::json;
 use short::Hashes;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use target::Target;
@@ -191,6 +191,9 @@ enum Command {
     Reindex,
     /// Show which named nodes would change if `old` became `new`
     Replace { old: String, new: String },
+    /// Move a name to a new hash, and every named node that uses the old
+    /// one to a new hash too, if the types match and the examples pass
+    Update { name: String, node: String },
     /// Set or move a name
     Name {
         name: String,
@@ -213,6 +216,46 @@ fn resolve(store: &impl NameStore, known: &Hashes, text: &str) -> Result<Hash> {
         Some(name) => Ok(name.hash),
         None => known.find(text),
     }
+}
+
+/// Every node that uses `old`, also through other nodes, and `old`. The
+/// new node must have the same type.
+fn above<S: NodeStore + GraphIndex>(store: &S, old: Hash, new: Hash) -> Result<HashSet<Hash>> {
+    let get = |hash| store.node(hash);
+    let mut checker = Checker::new(&get);
+    let (was, will) = (checker.check_part(old)?, checker.check_part(new)?);
+    if was != will {
+        return Err(format!("the types differ: {} and {}", was.ty, will.ty).into());
+    }
+    let (mut changed, mut todo) = (HashSet::from([old]), vec![old]);
+    while let Some(hash) = todo.pop() {
+        let users = store.dependents(hash)?;
+        todo.extend(users.into_iter().filter(|user| changed.insert(*user)));
+    }
+    Ok(changed)
+}
+
+/// Save `hash` again with the new inputs; `moved` gives the new hash of
+/// each node done so far.
+fn rewrite<S: NodeStore + GraphIndex>(
+    store: &mut S,
+    hash: Hash,
+    changed: &HashSet<Hash>,
+    moved: &mut HashMap<Hash, Hash>,
+) -> Result<Hash> {
+    if let Some(new) = moved.get(&hash) {
+        return Ok(*new);
+    }
+    if !changed.contains(&hash) {
+        return Ok(hash);
+    }
+    let mut node = stored(store, hash)?;
+    for input in &mut node.inputs {
+        *input = rewrite(store, *input, changed, moved)?;
+    }
+    let new = save(store, &node)?;
+    moved.insert(hash, new);
+    Ok(new)
 }
 
 /// The node with this hash, or an error.
@@ -751,19 +794,7 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
         // A preview: nothing is stored.
         Command::Replace { old, new } => {
             let (old, new) = (resolve(store, &known, &old)?, resolve(store, &known, &new)?);
-            let get = |hash| store.node(hash);
-            let mut checker = Checker::new(&get);
-            let (was, will) = (checker.check_part(old)?, checker.check_part(new)?);
-            if was != will {
-                let text = format!("the types differ: {} and {}", was.ty, will.ty);
-                return Err(text.into());
-            }
-            // Every node above `old` would get a new hash.
-            let (mut changed, mut todo) = (HashSet::from([old]), vec![old]);
-            while let Some(hash) = todo.pop() {
-                let users = store.dependents(hash)?;
-                todo.extend(users.into_iter().filter(|user| changed.insert(*user)));
-            }
+            let changed = above(store, old, new)?;
             let names = store.names()?;
             let named = names.iter().filter(|name| changed.contains(&name.hash));
             let (count, named) = (named.clone().count(), named.map(|name| name.hash));
@@ -774,6 +805,46 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             for hash in named.collect::<BTreeSet<_>>() {
                 lines.push(line(store, &known, hash)?);
             }
+            Ok(lines.join("\n"))
+        }
+        // New nodes are saved first; names move only if every example
+        // passes. Nodes without a name harm nothing.
+        Command::Update { name, node } => {
+            let old = store
+                .name(&name)?
+                .ok_or(format!("no name \"{name}\""))?
+                .hash;
+            let new = resolve(store, &known, &node)?;
+            let changed = above(store, old, new)?;
+            let mut moved = HashMap::from([(old, new)]);
+            let mut names = vec![];
+            for name in store.names()? {
+                if changed.contains(&name.hash) {
+                    let hash = rewrite(store, name.hash, &changed, &mut moved)?;
+                    names.push(Name { hash, ..name });
+                }
+            }
+            names.sort_by(|a, b| a.name.cmp(&b.name));
+            let mut failed = vec![];
+            for name in &names {
+                for (_, line) in examples(store, &name.name, name.hash, (build, None))? {
+                    if line.starts_with("fail") {
+                        failed.push(format!("{}: {line}", name.name));
+                    }
+                }
+            }
+            if !failed.is_empty() {
+                failed.push("no name moved".into());
+                return Err(failed.join("\n").into());
+            }
+            let mut known = Hashes(store.hashes()?);
+            let mut lines = vec![];
+            for name in names {
+                known.add(name.hash);
+                lines.push(format!("{} -> {}", name.name, known.short(name.hash)));
+                store.set(name)?;
+            }
+            lines.push(format!("{} names moved", lines.len()));
             Ok(lines.join("\n"))
         }
         Command::Name { name, node, params } => {
@@ -1307,6 +1378,66 @@ mod tests {
             text,
             format!("Add #{}: the result does not fit in its type", &sum[..8])
         );
+    }
+
+    #[test]
+    fn update_moves_every_name_above_and_runs_their_examples() {
+        let mut store = Memory::default();
+        let [two, three, sum, product] = square(&mut store);
+        let mut add = |json: &str| devon(&mut store, &["add-node", json]).unwrap();
+        let nine = add(&format!(
+            r#"{{"kind": "Mul", "inputs": ["{three}", "{three}"]}}"#
+        ));
+        let five = add(r#"{"kind": "Int", "value": 5}"#);
+        let four = add(r#"{"kind": "Int", "value": 4}"#);
+        let flag = add(&format!(
+            r#"{{"kind": "Less", "inputs": ["{two}", "{three}"]}}"#
+        ));
+        let other = add(&format!(
+            r#"{{"kind": "Sub", "inputs": ["{five}", "{three}"]}}"#
+        ));
+        for (name, hash) in [
+            ("two", &two),
+            ("sum", &sum),
+            ("square", &product),
+            ("nine", &nine),
+        ] {
+            devon(&mut store, &["name", name, hash]).unwrap();
+        }
+        devon(&mut store, &["example", "--gives", "25", "square"]).unwrap();
+        let names = store.names().unwrap();
+
+        // 4 gives a square of 49, so the example breaks: no name moves.
+        let text = error(&mut store, &["update", "two", &four]);
+        assert!(text.contains("square: fail [] -> 25, got 49"), "{text}");
+        assert!(text.ends_with("no name moved"), "{text}");
+        let text = error(&mut store, &["update", "two", &flag]);
+        assert_eq!(text, "the types differ: Int and Bool");
+        assert_eq!(store.names().unwrap(), names);
+
+        // 5 - 3 is 2 too: every name above `two` moves, `nine` does not.
+        let text = devon(&mut store, &["update", "two", &other]).unwrap();
+        let hash = |store: &Memory, name: &str| {
+            let names = store.names().unwrap();
+            names
+                .into_iter()
+                .find(|n| n.name == name)
+                .unwrap()
+                .hash
+                .to_string()
+        };
+        let want = ["square", "sum", "two"].map(|name| {
+            let new = hash(&store, name);
+            format!("{name} -> {}", &new[..8])
+        });
+        assert_eq!(text, format!("{}\n3 names moved", want.join("\n")));
+        assert!(hash(&store, "two").starts_with(&other));
+        assert!(hash(&store, "nine").starts_with(&nine));
+        assert!(!hash(&store, "square").starts_with(&product));
+        assert_eq!(devon(&mut store, &["run", "square"]).unwrap(), "25");
+        assert_eq!(devon(&mut store, &["run", &product]).unwrap(), "25");
+        let text = error(&mut store, &["update", "zero", &other]);
+        assert_eq!(text, "no name \"zero\"");
     }
 
     #[test]

@@ -1478,6 +1478,38 @@ fn examples_run_as_code_of_a_target() {
 }
 
 #[test]
+fn update_moves_every_user_of_a_function_when_the_examples_pass() {
+    // An IT task manager: the cost of a task comes from its hours.
+    let store = store("update");
+    let source = "fn base(hours: Int) -> Int = hours * 2\n\
+                  fn cost(hours: Int, rate: Int) -> Int = base(hours) * rate\n\
+                  fn same(hours: Int) -> Int = hours + hours\n\
+                  fn more(hours: Int) -> Int = hours * 3";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    devon(&store, &["add", &file]);
+    devon(&store, &["example", "--gives", "60", "cost", "3", "10"]);
+    let old = devon(&store, &["show", "cost"]);
+
+    // A body that gives more breaks the example of `cost`.
+    let text = fail(&store, &["update", "base", "more"]);
+    assert!(
+        text.contains("cost: fail [\"3\", \"10\"] -> 60, got 90"),
+        "{text}"
+    );
+    assert_eq!(devon(&store, &["show", "cost"]), old);
+
+    // The same result with a new body: `base` and `cost` move.
+    let text = devon(&store, &["update", "base", "same"]);
+    assert!(text.ends_with("2 names moved\n"), "{text}");
+    assert_ne!(devon(&store, &["show", "cost"]), old);
+    assert_eq!(devon(&store, &["run", "cost", "3", "10"]), "60\n");
+    let all = devon(&store, &["test"]);
+    assert!(all.contains("cost: pass"), "{all}");
+}
+
+#[test]
 fn a_variant_runs_only_its_branch_in_the_interpreter_and_in_every_target() {
     // A bug tracker: a bug is open, with who works on it, or fixed in a
     // version.
