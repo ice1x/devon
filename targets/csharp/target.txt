@@ -78,6 +78,10 @@ T[{i}].Strict({inputs})
 (T[{i}].Truth({0}(e)) ? {1}(e) : false)
 == code Or
 (T[{i}].Truth({0}(e)) ? true : {1}(e))
+== data Case
+{index}
+== code Switch
+T[{i}].Choose({0}(e), new Code[] {{names1}}, e)
 == code Match
 T[{i}].Pick({0}(e), () => {1}(e), () => {2}(e))
 == code Fn
@@ -128,6 +132,8 @@ ty("List", {0})
 ty("Tuple", new string[] {{items}})
 == type Map
 ty("Map", {0}, {1})
+== type Enum
+ty("Enum", new string[] {{items}})
 == plain
 Int Bool Text Option Result
 == program

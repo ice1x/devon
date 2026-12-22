@@ -338,9 +338,10 @@ fn set_data(json: &mut Json, kind: &str, data: &str) -> Result<()> {
         "Parse" | "List" | "None" | "Map" => json["type"] = ty(data)?,
         "Ok" => json["error"] = ty(data)?,
         "Err" => json["ok"] = ty(data)?,
-        "Self" => {
-            let (depth, of) = data.split_once(", ").ok_or("want [depth, type]")?;
-            json["depth"] = depth.parse::<u32>()?.into();
+        "Self" | "Case" => {
+            let (number, of) = data.split_once(", ").ok_or("want [number, type]")?;
+            let key = if kind == "Self" { "depth" } else { "index" };
+            json[key] = number.parse::<u32>()?.into();
             json["type"] = ty(of)?;
         }
         "Round" | "Div" => {
@@ -401,6 +402,7 @@ fn read_type(text: &str) -> Option<(Type, &str)> {
         ("List", 1) => Type::list(items.remove(0)),
         ("Result", 2) => Type::result(items.remove(0), items.remove(0)),
         ("Map", 2) => Type::map(items.remove(0), items.remove(0)),
+        ("Enum", _) => Type::Enum(items.into()),
         _ => return None,
     };
     Some((ty, rest))
@@ -563,6 +565,7 @@ fn data(kind: &Kind) -> Option<String> {
         Kind::Parse(ty) | Kind::List(ty) | Kind::None(ty) | Kind::Map(ty) => ty.to_string(),
         Kind::Ok(ty) | Kind::Err(ty) => ty.to_string(),
         Kind::Recur { depth, ty } => format!("{depth}, {ty}"),
+        Kind::Case { index, ty } => format!("{index}, {ty}"),
         _ => return None,
     })
 }
@@ -595,6 +598,7 @@ fn twice(x: Int) -> Int = apply(fn(y: Int) -> Int = y * 2, x)
 fn first(items: List<(Text, Int)>) -> Option<Int> = Match(Get(items, 0), fn(pair: (Text, Int)) -> Option<Int> = Some(Field[1](pair)), None[Int])
 fn fact(n: Int) -> Int = if n < 1 then 1 else n * fact(n - 1)
 fn count(n: Int) -> Int = Call(fn(k: Int) -> Int = if k < 1 then 0 else 1 + Call(Self[0, Fn(Int) -> Int], k - 1), n)
+fn size(n: Int) -> Int = Switch(Case[0, Enum<Int, Text>](n), fn(x: Int) -> Int = x, fn(t: Text) -> Int = Length(t))
 "#;
 
     fn added(store: &mut Memory) -> Vec<(String, Hash)> {
@@ -630,6 +634,7 @@ fn count(n: Int) -> Int = Call(fn(k: Int) -> Int = if k < 1 then 0 else 1 + Call
         // A function calls itself by its own name.
         assert_eq!(run("fact", vec![Int(5)]), "120");
         assert_eq!(run("count", vec![Int(4)]), "4");
+        assert_eq!(run("size", vec![Int(7)]), "7");
     }
 
     #[test]

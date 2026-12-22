@@ -89,6 +89,10 @@ func() Value {
 		}
 		return {1}(e)
 	}()
+== data Case
+{index}
+== code Switch
+T[{i}].choose({0}(e), []func(*Frame) Value{{names1}}, e)
 == code Match
 T[{i}].pick({0}(e), func() Value { return {1}(e) }, func() Value { return {2}(e) })
 == code Fn
@@ -139,6 +143,8 @@ T[{i}].framed(e, {depth}, func() Value { return {body} })
 []Value{"List", {0}}
 == type Tuple
 []Value{"Tuple", {items}}
+== type Enum
+[]Value{"Enum", {items}}
 == type Map
 []Value{"Map", {0}, {1}}
 == plain

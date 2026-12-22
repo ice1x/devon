@@ -248,6 +248,7 @@ fn line(store: &(impl NodeStore + NameStore), known: &Hashes, hash: Hash) -> Res
         Kind::None(ty) | Kind::Ok(ty) | Kind::Err(ty) | Kind::Map(ty) => line += &format!(" {ty}"),
         Kind::Param { depth, index, ty } => line += &format!(" {depth}.{index}: {ty}"),
         Kind::Recur { depth, ty } => line += &format!(" {depth}: {ty}"),
+        Kind::Case { index, ty } => line += &format!(" {index} of {ty}"),
         Kind::Signature(signature) => line += &format!(" {}", Type::Fn(Box::new(signature))),
         _ => {}
     }
