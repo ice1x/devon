@@ -38,6 +38,7 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 - `--target T` runs the examples as code of that target, for `examples` and `test`. A result is kept for each target on its own.
 - A binding is checked on save: its signature, then the examples of its external node. A binding that breaks an example is not saved.
 - **Review**: the status of one hash, `approved` or `rejected`, with a note. A hash with no review is `open`, so every change needs a new review. `devon review <name>` prints what a review looks at: the hash, the hash before and whether the signature changed, the examples, the status.
+- `devon diff <old> <new>` walks two nodes side by side and prints only the pairs that differ, with their place (input numbers from the root). Equal hashes are skipped at once, so a review reads the change and not the whole function.
 - **Knowledge link**: a name or a hash `IMPLEMENTS` a requirement, is `DOCUMENTED_BY` a text, or was `DECIDED_IN` a decision. The target is free text: `REQ-12`, a URL, `ADR 7`. `devon link factorial implements REQ-12`.
 - A link keeps the hash it was made at. When the name moves, the link is stale: `devon links` says `stale: now <hash>`, and `review` counts stale links. Making the link again moves it to the new hash. A link to a hash never becomes stale, because a hash never changes.
 - Records should live in rhizodat. Its Rust API cannot do this yet (no light build for one embedded drevo, no list of versions, no list of a type: ice1x/rhizodat#146). Until then they are in the same drevo graph as the nodes, behind the `RecordStore` trait, so the move changes one file.
@@ -367,6 +368,7 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `print <name>` | Write a named function as text |
 | `name <name> <hash> [--params a,b]` | Set or move a name |
 | `update <name> <hash>` | Move a name and every name that uses it, if the examples pass |
+| `diff <old> <new>` | Print only the nodes that differ, and where they are |
 | `history <name>` | Print every hash a name had, oldest first |
 | `example --gives <result> <function> [args]` | Save an example and say if it passes |
 | `examples <name or hash> [--target T]` | Run the examples, also of older hashes of the name |
@@ -579,7 +581,7 @@ Do not start before the PoC is done.
 - [x] 00075 - `devon test`: run the examples of every named function; a result is kept by the hash of the function and the example, so only changed code runs again
 - [x] 00076 - Examples in targets: `devon examples <name> --target T` and `devon test --target T` run the examples as code of that target
 - [x] 00077 - Update: `devon update <name> <hash>` moves the name to the new hash, makes new hashes for every named function that uses the old one, moves their names, and runs their examples; no name moves if a type or an example breaks
-- [ ] 00078 - Diff: `devon diff <old> <new>` prints only the nodes that differ between two hashes, as text, so a review reads the change and not the whole function
+- [x] 00078 - Diff: `devon diff <old> <new>` prints only the nodes that differ between two hashes, one line each, so a review reads the change and not the whole function
 - [ ] 00079 - Find by type: `devon find "Fn(Int) -> Int"` lists the named functions with that signature; the search uses the signature hash
 - [ ] 00080 - Type parameters: a function can take `T` in its signature and work for any type; type parameters are positions, so names do not change the hash; in the text syntax, in every target and in the kit
 
