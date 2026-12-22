@@ -575,6 +575,10 @@ Do not start before the PoC is done.
 - [x] 00074 - Variants: type `Enum` of cases by place, each case with one value; `Case` makes one, `Switch` runs only the branch of its case; case names are labels outside the hash; in the text syntax, in every target and in the kit
 - [x] 00075 - `devon test`: run the examples of every named function; a result is kept by the hash of the function and the example, so only changed code runs again
 - [ ] 00076 - Examples in targets: `devon examples <name> --target T` and `devon test --target T` run the examples as code of that target
+- [ ] 00077 - Update: `devon update <name> <hash>` moves the name to the new hash, makes new hashes for every named function that uses the old one, moves their names, and runs their examples; nothing is saved if a type or an example breaks
+- [ ] 00078 - Diff: `devon diff <old> <new>` prints only the nodes that differ between two hashes, as text, so a review reads the change and not the whole function
+- [ ] 00079 - Find by type: `devon find "Fn(Int) -> Int"` lists the named functions with that signature; the search uses the signature hash
+- [ ] 00080 - Type parameters: a function can take `T` in its signature and work for any type; type parameters are positions, so names do not change the hash; in the text syntax, in every target and in the kit
 
 Rules for this stage:
 
