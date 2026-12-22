@@ -45,7 +45,8 @@ impl Value {
             | (Self::Date(_), Type::Date)
             | (Self::DateTime(_), Type::DateTime)
             | (Self::Duration(_), Type::Duration)
-            | (Self::Option(None), Type::Option(_)) => true,
+            | (Self::Option(None), Type::Option(_))
+            | (_, Type::Var(_)) => true,
             (Self::Option(Some(value)), Type::Option(ty))
             | (Self::Result(Ok(value)), Type::Result(ty, _))
             | (Self::Result(Err(value)), Type::Result(_, ty)) => value.fits(ty),
@@ -77,7 +78,9 @@ impl Value {
             Type::Money => text.split_once(' ').and_then(|(amount, currency)| {
                 Some(Self::Money(amount.parse().ok()?, currency.parse().ok()?))
             }),
-            Type::Fn(_) => return Err(format!("a value of type {ty} cannot be an argument")),
+            _ if ty.any(&|ty| matches!(ty, Type::Fn(_) | Type::Var(_))) => {
+                return Err(format!("a value of type {ty} cannot be an argument"));
+            }
             _ => match Self::read(ty, text) {
                 Some((value, "")) => Some(value),
                 _ => None,

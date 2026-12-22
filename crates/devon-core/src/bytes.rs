@@ -376,6 +376,7 @@ fn write_type(out: &mut Vec<u8>, ty: &Type) {
             out.extend((cases.len() as u32).to_le_bytes());
             cases.iter().for_each(|case| write_type(out, case));
         }
+        Type::Var(at) => out.extend([15, *at]),
     }
 }
 
@@ -413,6 +414,7 @@ fn read_type(b: &mut &[u8]) -> Result<Type, DecodeError> {
                 .collect::<Result<Vec<_>, _>>()?
                 .into(),
         ),
+        [15] => Type::Var(take::<1>(b)?[0]),
         [other] => return Err(DecodeError::Type(other)),
     })
 }
@@ -432,7 +434,16 @@ mod tests {
     fn ty() -> impl Strategy<Value = Type> {
         use Type::*;
         let leaf = proptest::sample::select(vec![
-            Int, Bool, Text, Decimal, Money, Date, DateTime, Duration,
+            Int,
+            Bool,
+            Text,
+            Decimal,
+            Money,
+            Date,
+            DateTime,
+            Duration,
+            Var(0),
+            Var(3),
         ]);
         leaf.prop_recursive(3, 12, 3, |inner| {
             prop_oneof![
@@ -674,7 +685,7 @@ mod tests {
         );
         assert_eq!(node(15, b"usd"), Err(DecodeError::Data));
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
-        assert_eq!(node(19, &[15]), Err(DecodeError::Type(15)));
+        assert_eq!(node(19, &[16]), Err(DecodeError::Type(16)));
         assert_eq!(node(27, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(63, &[]), Err(DecodeError::Kind(63)));
         let route = Route {
@@ -754,7 +765,7 @@ mod tests {
             Err(DecodeError::Length)
         );
         assert_eq!(Node::from_bytes(&[]), Err(DecodeError::Length));
-        let bad_type = [1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 15];
-        assert_eq!(Node::from_bytes(&bad_type), Err(DecodeError::Type(15)));
+        let bad_type = [1, 9, 0, 0, 0, 0, 0, 0, 0, 0, 16];
+        assert_eq!(Node::from_bytes(&bad_type), Err(DecodeError::Type(16)));
     }
 }

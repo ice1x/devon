@@ -29,6 +29,7 @@
 //!
 //! `{"kind": "Case", "index": 1, "type": {"enum": ["Int", "Text"]}, "inputs": [...]}`
 
+use crate::syntax::var;
 use devon_core::{External, Hash, Kind, Node, Route, Signature, Type};
 use devon_store::Result;
 use serde_json::{Value, json};
@@ -213,7 +214,9 @@ fn to_type(json: &Value) -> Result<Type> {
             to_type(&json["error"])?,
         )),
         Value::Object(_) => Ok(Type::Fn(Box::new(signature(json)?))),
-        Value::String(name) => Ok(simple(name).ok_or_else(|| format!("\"{name}\" is not a type"))?),
+        Value::String(name) => Ok(simple(name)
+            .or_else(|| var(name))
+            .ok_or_else(|| format!("\"{name}\" is not a type"))?),
         other => Err(format!("{other} is not a type").into()),
     }
 }

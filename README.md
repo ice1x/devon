@@ -76,6 +76,9 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 - Arithmetic is checked: a result that does not fit in its type is an error.
 - `Self` is the function it is in, `depth` functions out, as a value: so a function can call itself. Its type must be the type of that function. The hash is still the hash of the structure, as `Self` has no hash of its own function inside it.
 - At most 1000 calls can be inside each other. One more is the error `the calls go too deep`, at the function that is called, in every target the same.
+- **Type parameters**: a signature may use `A`, `B`, ... in place of types, so one function works for any type: `fn first(items: List<A>) -> Option<A>`. A type parameter is a place, like `Param`, so it has no name in the hash.
+- Inside the function, `A` is only equal to itself: `Equal`, `Show` and lists work on it, `Add` or `Less` do not. A `Call` of a function that reads nothing from around it puts the types of the inputs in place of its type parameters. A type parameter cannot become a type with a function inside, and the inputs must tell every type parameter of the result.
+- A function given as a parameter keeps its type parameters fixed, and a program needs real types: `run` cannot read an argument of type `A`.
 - All nodes are pure: no I/O, no shared state.
 
 ### Business types
@@ -96,6 +99,7 @@ Each type has one exact meaning, in whole numbers only, so every target language
 | `Enum<T1, ..., Tn>` | a variant: one value of one case, cases by place | `1("a")`, `0(5)` |
 | `Map<K, V>` | values found by keys, keys in order | `{"a": 1, "b": 2}` |
 | `Result<T, E>` | a good value or an error value | `Ok(5)`, `Err(no)` |
+| `A`, `B`, ... | a type parameter of a function, by place: `A` is the first | |
 
 | Kind | Inputs | Output |
 |---|---|---|
@@ -440,6 +444,7 @@ fn price(amount: Decimal, rate: Decimal) -> Money = Round[2, half_even](Money[US
 - `name(args)` calls a named function or a parameter. A function calls itself by its own name: `fn fact(n: Int) -> Int = if n < 1 then 1 else n * fact(n - 1)`. `fn(x: T) -> R = ...` is a function inside a body; it calls itself with `Call(Self[0, Fn(T) -> R], x)`.
 - Every other node is `Kind[data](inputs)`: `Decimal[12.5]`, `None[Int]`, `Map[Map<Text, Int>]`, `Field[1](pair)`, `Case[1, Enum<Int, Text>](t)`, `Switch(state, fn(n: Int) -> R = ..., fn(t: Text) -> R = ...)`.
 - Text is in quotes, with `\"`, `\\` and `\n`.
+- One capital letter is a type parameter: `fn has(items: List<A>, x: A) -> Bool = Fold(items, 1 < 0, fn(found: Bool, item: A) -> Bool = found || item == x)`.
 - The parameter names of a function and of the functions inside it are kept with its name. So `print` gives back the text that `add` read, and that text gives the same hashes again.
 
 Code: `crates/devon-cli/src/syntax.rs`.
@@ -585,7 +590,7 @@ Do not start before the PoC is done.
 - [x] 00077 - Update: `devon update <name> <hash>` moves the name to the new hash, makes new hashes for every named function that uses the old one, moves their names, and runs their examples; no name moves if a type or an example breaks
 - [x] 00078 - Diff: `devon diff <old> <new>` prints only the nodes that differ between two hashes, one line each, so a review reads the change and not the whole function
 - [x] 00079 - Find by type: `devon find "Fn(Int) -> Int"` lists the named functions with that signature; the search uses the signature hash
-- [ ] 00080 - Type parameters: a function can take `T` in its signature and work for any type; type parameters are positions, so names do not change the hash; in the text syntax, in every target and in the kit
+- [x] 00080 - Type parameters: a function can take `T` in its signature and work for any type; type parameters are positions, so names do not change the hash; in the text syntax, in every target and in the kit
 
 Rules for this stage:
 

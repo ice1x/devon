@@ -1,6 +1,7 @@
 //! Type checks. The type of a node comes from its kind and its inputs.
 
-use crate::{Hash, Kind, Node, Type};
+use crate::types::Found;
+use crate::{Hash, Kind, Node, Signature, Type};
 use std::collections::{BTreeMap, HashMap};
 use std::{error::Error, fmt};
 
@@ -53,6 +54,11 @@ pub enum Problem {
     NotExternal,
     /// A route gives another number of values than its handler takes.
     Values { want: usize, got: usize },
+    /// A call would put a type with a function inside in place of a type
+    /// parameter.
+    Generic { ty: Type },
+    /// A call cannot tell a type parameter of its result from its inputs.
+    Unsolved { ty: Type },
 }
 
 /// The parameters that a node reads from functions around it:
@@ -132,6 +138,13 @@ impl fmt::Display for Problem {
             Self::NotFunction { got } => write!(f, "input 0 must be a function, but it is {got}"),
             Self::Case { index, ty } => write!(f, "the type {ty} has no case {index}"),
             Self::NoRule { got } => write!(f, "does not work when input 0 is {got}"),
+            Self::Generic { ty } => {
+                write!(
+                    f,
+                    "a type parameter cannot be {ty}: it has a function inside"
+                )
+            }
+            Self::Unsolved { ty } => write!(f, "the inputs do not tell the type {ty}"),
         }
     }
 }
@@ -263,8 +276,10 @@ impl<'a> Checker<'a> {
                     _ => {}
                 }
                 let mut types = Vec::with_capacity(node.inputs.len());
+                let mut closed = false;
                 for input in &node.inputs {
                     let input = self.check_part(*input)?;
+                    closed = closed || types.is_empty() && input.free.is_empty();
                     for (key, ty) in input.free {
                         if free.insert(key, ty.clone()).is_some_and(|old| old != ty) {
                             let (depth, index) = key;
@@ -272,6 +287,12 @@ impl<'a> Checker<'a> {
                         }
                     }
                     types.push(input.ty);
+                }
+                // A closed function reads nothing from around it, so its type
+                // parameters are its own: the call makes them real.
+                if let (Kind::Call, true, Some(Type::Fn(signature))) = (kind, closed, types.first())
+                {
+                    types[0] = real(signature, &types[1..]).map_err(fail)?;
                 }
                 let ty = rule(kind, &types).map_err(fail)?;
                 Checked { ty, free }
@@ -460,7 +481,9 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         // Only the types with a text form of their own.
         Kind::Show if shown(&first) => expect(inputs, &[first]).and(Ok(Text)),
         Kind::Show => Err(Problem::NoRule { got: first }),
-        Kind::Parse(ty) if shown(ty) => expect(inputs, &[Text]).and(Ok(Type::option(ty.clone()))),
+        Kind::Parse(ty) if shown(ty) && !ty.any(&|ty| matches!(ty, Type::Var(_))) => {
+            expect(inputs, &[Text]).and(Ok(Type::option(ty.clone())))
+        }
         Kind::Parse(ty) => Err(Problem::NoRule { got: ty.clone() }),
         Kind::And | Kind::Or => expect(inputs, &[Bool, Bool]).and(Ok(Bool)),
         Kind::Equal => match first {
@@ -557,6 +580,25 @@ const KEYS: [Type; 5] = [
     Type::Text,
 ];
 
+/// The type of a generic function at one call: the types of the inputs
+/// take the place of its type parameters.
+fn real(signature: &Signature, inputs: &[Type]) -> Result<Type, Problem> {
+    let mut found = Found::new();
+    for (param, input) in signature.params.iter().zip(inputs) {
+        param.bind(input, &mut found);
+    }
+    let function = |ty: &Type| matches!(ty, Type::Fn(_));
+    if let Some(ty) = found.values().find(|ty| ty.any(&function)) {
+        return Err(Problem::Generic { ty: ty.clone() });
+    }
+    let var = |ty: &Type| matches!(ty, Type::Var(at) if !found.contains_key(at));
+    if signature.result.any(&var) {
+        let ty = signature.result.clone();
+        return Err(Problem::Unsolved { ty });
+    }
+    Ok(Type::Fn(Box::new(signature.clone())).put(&found))
+}
+
 /// Does the type have a text form? Every type but a function has one.
 fn shown(ty: &Type) -> bool {
     match ty {
@@ -589,7 +631,6 @@ fn expect(inputs: &[Type], want: &[Type]) -> Result<(), Problem> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Signature;
     use std::cell::RefCell;
 
     /// A small node store for tests.
@@ -1808,5 +1849,91 @@ mod tests {
         };
         assert_eq!(Checker::new(&get).check(top), Ok(Int));
         assert_eq!(*reads.borrow(), 41);
+    }
+
+    #[test]
+    fn a_call_puts_real_types_in_place_of_type_parameters() {
+        use Type::{Text, Tuple, Var};
+        let g = Graph::default();
+        let (a, b) = (Var(0), Var(1));
+        // first(items: List<A>) -> Option<A>
+        let items = g.param(0, 0, Type::list(a.clone()));
+        let get = g.add(Kind::Get, &[items, g.int(0)]);
+        let first = g.function(&[Type::list(a.clone())], Type::option(a.clone()), get);
+        let first_type = Type::function([Type::list(a.clone())], Type::option(a.clone()));
+        assert_eq!(g.check(first), Ok(first_type));
+        let numbers = g.add(Kind::List(Int), &[g.int(1)]);
+        assert_eq!(
+            g.check(g.add(Kind::Call, &[first, numbers])),
+            Ok(Type::option(Int))
+        );
+        let words = g.add(Kind::List(Text), &[g.add(Kind::Text("a".into()), &[])]);
+        assert_eq!(
+            g.check(g.add(Kind::Call, &[first, words])),
+            Ok(Type::option(Text))
+        );
+
+        // swap(pair: (A, B)) -> (B, A)
+        let pair = Tuple(vec![a.clone(), b.clone()]);
+        let p = g.param(0, 0, pair.clone());
+        let swapped = g.add(
+            Kind::Tuple,
+            &[g.add(Kind::Field(1), &[p]), g.add(Kind::Field(0), &[p])],
+        );
+        let swap = g.function(&[pair], Tuple(vec![b.clone(), a.clone()]), swapped);
+        let real = g.add(Kind::Tuple, &[g.int(1), g.add(Kind::Text("x".into()), &[])]);
+        assert_eq!(
+            g.check(g.add(Kind::Call, &[swap, real])),
+            Ok(Tuple(vec![Text, Int]))
+        );
+
+        // same(x: A, y: A) -> A: both inputs must get the same type.
+        let same = g.function(&[a.clone(), a.clone()], a.clone(), g.param(0, 0, a.clone()));
+        let text = g.add(Kind::Text("x".into()), &[]);
+        let call = g.add(Kind::Call, &[same, g.int(1), text]);
+        let want = Problem::Input {
+            index: 2,
+            want: Int,
+            got: Text,
+        };
+        assert_eq!(g.problem(call), want);
+        // A type parameter cannot be a function, so Equal never sees one.
+        let call = g.add(Kind::Call, &[same, first, first]);
+        let got = Type::function([Type::list(a.clone())], Type::option(a.clone()));
+        assert_eq!(g.problem(call), Problem::Generic { ty: got });
+        // nothing() -> Option<A>: the call cannot tell what A is.
+        let nothing = g.function(
+            &[],
+            Type::option(a.clone()),
+            g.add(Kind::None(a.clone()), &[]),
+        );
+        let call = g.add(Kind::Call, &[nothing]);
+        assert_eq!(
+            g.problem(call),
+            Problem::Unsolved {
+                ty: Type::option(a.clone())
+            }
+        );
+
+        // Inside the function a type parameter is only equal to itself.
+        let x = g.param(0, 0, a.clone());
+        let add = g.add(Kind::Add, &[x, x]);
+        assert_eq!(g.problem(add), Problem::NoRule { got: a.clone() });
+        let bad = g.function(std::slice::from_ref(&a), a.clone(), g.int(1));
+        assert!(matches!(g.problem(bad), Problem::Input { index: 1, .. }));
+        let equal = g.add(Kind::Equal, &[x, x]);
+        assert_eq!(g.check_part(equal).map(|c| c.ty), Ok(Bool));
+        let parse = g.add(Kind::Parse(a.clone()), &[text]);
+        assert_eq!(g.problem(parse), Problem::NoRule { got: a.clone() });
+        // A function given as a parameter is not made real by a call:
+        // apply(f: Fn(A) -> A, n: Int) cannot give n to f.
+        let f = g.param(0, 0, Type::function([a.clone()], a.clone()));
+        let call = g.add(Kind::Call, &[f, g.param(0, 1, Int)]);
+        let apply = g.function(
+            &[Type::function([a.clone()], a.clone()), Int],
+            a.clone(),
+            call,
+        );
+        assert!(g.check(apply).is_err());
     }
 }
