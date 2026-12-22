@@ -945,7 +945,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
         "5\n"
     );
     let said = devon(&store, &["kit", "loud"]);
-    assert!(said.starts_with("loud: 2408 cases, all the same"), "{said}");
+    assert!(said.starts_with("loud: 2414 cases, all the same"), "{said}");
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
@@ -1391,4 +1391,27 @@ fn functions_written_as_text_are_saved_run_and_printed_back() {
     // Only the parameters of the function itself are shown next to it.
     assert!(devon(&store, &["deps", "sum_to"]).contains("= sum_to(n)\n"));
     assert!(fail(&store, &["print", "nope"]).contains("no name \"nope\""));
+}
+
+#[test]
+fn a_function_calls_itself_in_the_interpreter_and_in_every_target() {
+    // Tasks of an IT task manager: a task of level n has two tasks of
+    // level n - 1 under it, so a level-n task has 2^(n + 1) - 1 tasks.
+    let store = store("recursion");
+    let source = "fn tasks(level: Int) -> Int = if level < 1 then 1 else 1 + tasks(level - 1) + tasks(level - 1)\n\
+                fn depth(n: Int) -> Int = if n < 1 then 0 else 1 + depth(n - 1)";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    devon(&store, &["add", &file]);
+    assert_eq!(every(&store, &["tasks", "10"]), "2047");
+    assert_eq!(every(&store, &["depth", "999"]), "999");
+    // 1000 calls inside each other at most: the same error everywhere.
+    let text = every(&store, &["depth", "1000"]);
+    assert!(text.ends_with(": the calls go too deep"), "{text}");
+    let printed: Vec<_> = ["tasks", "depth"]
+        .iter()
+        .map(|name| devon(&store, &["print", name]))
+        .collect();
+    assert_eq!(printed.concat(), format!("{source}\n"));
 }

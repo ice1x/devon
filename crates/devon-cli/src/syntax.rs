@@ -4,8 +4,9 @@
 //!
 //! `+ - * < == && || !` are `Add`, `Sub`, `Mul`, `Less`, `Equal`, `And`,
 //! `Or` and `Not`. `name(args)` calls a named function or a parameter.
-//! `fn(x: Int) -> Int = ...` is a function inside a body. Every other
-//! node is `Kind[data](inputs)`, like `Round[2, half_even](x)`.
+//! `fn(x: Int) -> Int = ...` is a function inside a body. A function
+//! calls itself by its own name (a `Self` node). Every other node is
+//! `Kind[data](inputs)`, like `Round[2, half_even](x)`.
 //!
 //! Names are labels outside the hash. The parameter names of a function
 //! and of the functions inside it are kept with its name, in the order
@@ -51,7 +52,7 @@ where
         let name = reader
             .ident()
             .ok_or_else(|| reader.error("a function name"))?;
-        let hash = reader.function()?;
+        let hash = reader.function(Some(name.clone()))?;
         let params = std::mem::take(&mut reader.names);
         reader.store.set(Name {
             name: name.clone(),
@@ -63,12 +64,15 @@ where
     Ok(added)
 }
 
+/// The parameters of a function, and its own name and type if it has a name.
+type Scope = (Vec<(String, Type)>, Option<(String, Type)>);
+
 struct Reader<'a, S> {
     text: &'a str,
     at: usize,
     store: &'a mut S,
-    /// The parameters of the functions around, the nearest last.
-    scopes: Vec<Vec<(String, Type)>>,
+    /// The functions around, the nearest last.
+    scopes: Vec<Scope>,
     /// Every parameter name so far, in the order of the text.
     names: Vec<String>,
 }
@@ -147,7 +151,7 @@ impl<'a, S: NodeStore + GraphIndex + NameStore> Reader<'a, S> {
     }
 
     /// `(a: Int, b: Int) -> Int = body`, after `fn` and the name.
-    fn function(&mut self) -> Result<Hash> {
+    fn function(&mut self, own: Option<String>) -> Result<Hash> {
         self.expect("(")?;
         let mut params = vec![];
         while !self.eat(")") {
@@ -164,7 +168,11 @@ impl<'a, S: NodeStore + GraphIndex + NameStore> Reader<'a, S> {
         let types: Vec<_> = params.iter().map(|(_, ty)| nodes::from_type(ty)).collect();
         self.names
             .extend(params.iter().map(|(name, _)| name.clone()));
-        self.scopes.push(params);
+        let ty = Type::function(
+            params.iter().map(|(_, ty)| ty.clone()).collect::<Vec<_>>(),
+            result.clone(),
+        );
+        self.scopes.push((params, own.map(|own| (own, ty))));
         let body = self.expr(0);
         self.scopes.pop();
         let signature =
@@ -228,23 +236,27 @@ impl<'a, S: NodeStore + GraphIndex + NameStore> Reader<'a, S> {
                 let other = self.expr(0)?;
                 return self.kind("If", &[cond, then, other]);
             }
-            "fn" => return self.function(),
+            "fn" => return self.function(None),
             _ => {}
         }
-        let param = self
+        // A parameter, or the function itself, the nearest first.
+        let local = self
             .scopes
             .iter()
             .rev()
             .enumerate()
-            .find_map(|(depth, scope)| {
-                let index = scope.iter().position(|(param, _)| *param == name)?;
-                Some((depth, index, scope[index].1.clone()))
+            .find_map(|(depth, (params, own))| {
+                if let Some(index) = params.iter().position(|(param, _)| *param == name) {
+                    let ty = nodes::from_type(&params[index].1);
+                    return Some(
+                        json!({ "kind": "Param", "depth": depth, "index": index, "type": ty }),
+                    );
+                }
+                let (_, ty) = own.as_ref().filter(|(own, _)| *own == name)?;
+                Some(json!({ "kind": "Self", "depth": depth, "type": nodes::from_type(ty) }))
             });
-        let callee = match param {
-            Some((depth, index, ty)) => {
-                let ty = nodes::from_type(&ty);
-                self.node(json!({ "kind": "Param", "depth": depth, "index": index, "type": ty }))?
-            }
+        let callee = match local {
+            Some(json) => self.node(json)?,
             None => match self.store.name(&name)? {
                 Some(named) => named.hash,
                 None => return self.generic(&name, start),
@@ -326,6 +338,11 @@ fn set_data(json: &mut Json, kind: &str, data: &str) -> Result<()> {
         "Parse" | "List" | "None" | "Map" => json["type"] = ty(data)?,
         "Ok" => json["error"] = ty(data)?,
         "Err" => json["ok"] = ty(data)?,
+        "Self" => {
+            let (depth, of) = data.split_once(", ").ok_or("want [depth, type]")?;
+            json["depth"] = depth.parse::<u32>()?.into();
+            json["type"] = ty(of)?;
+        }
         "Round" | "Div" => {
             let (places, mode) = data.split_once(", ").ok_or("want [places, mode]")?;
             json["places"] = places.parse::<u32>()?.into();
@@ -408,7 +425,10 @@ pub fn print<S: NodeStore + NameStore>(store: &S, name: &str) -> Result<String> 
         scopes: vec![],
         fresh: 0,
     };
-    Ok(format!("fn {name}{}", writer.function(root.hash)?))
+    Ok(format!(
+        "fn {name}{}",
+        writer.function(root.hash, Some(name.into()))?
+    ))
 }
 
 struct Writer<'a, S> {
@@ -417,7 +437,8 @@ struct Writer<'a, S> {
     named: HashMap<Hash, String>,
     /// The parameter names kept with the name, in the order of the text.
     names: std::vec::IntoIter<String>,
-    scopes: Vec<Vec<String>>,
+    /// The parameter names of the functions around, and their own names.
+    scopes: Vec<(Vec<String>, Option<String>)>,
     /// The number of the last made-up parameter name.
     fresh: usize,
 }
@@ -431,7 +452,7 @@ impl<S: NodeStore> Writer<'_, S> {
     }
 
     /// `(a: Int, b: Int) -> Int = body`
-    fn function(&mut self, hash: Hash) -> Result<String> {
+    fn function(&mut self, hash: Hash, own: Option<String>) -> Result<String> {
         let node = self.node(hash)?;
         let (Kind::Fn, [signature, body]) = (&node.kind, &node.inputs[..]) else {
             return Err(format!("{hash} is not a function").into());
@@ -449,11 +470,17 @@ impl<S: NodeStore> Writer<'_, S> {
             params.push(format!("{name}: {ty}"));
             names.push(name);
         }
-        self.scopes.push(names);
+        self.scopes.push((names, own));
         let body = self.expr(*body, 0);
         self.scopes.pop();
         let result = &signature.result;
         Ok(format!("({}) -> {result} = {}", params.join(", "), body?))
+    }
+
+    /// The own name of the function `depth` functions out, if it has one.
+    fn own(&self, depth: u32) -> Option<String> {
+        let scope = self.scopes.len().checked_sub(depth as usize + 1)?;
+        self.scopes[scope].1.clone()
     }
 
     fn list(&mut self, inputs: &[Hash]) -> Result<String> {
@@ -472,7 +499,7 @@ impl<S: NodeStore> Writer<'_, S> {
             (Kind::Text(text), _) => (quote(text), ATOM),
             (Kind::Param { depth, index, .. }, _) => {
                 let scope = self.scopes.len().checked_sub(*depth as usize + 1);
-                let name = scope.and_then(|scope| self.scopes[scope].get(*index as usize));
+                let name = scope.and_then(|scope| self.scopes[scope].0.get(*index as usize));
                 let name = name.ok_or("a parameter outside every function")?;
                 (name.clone(), ATOM)
             }
@@ -485,7 +512,10 @@ impl<S: NodeStore> Writer<'_, S> {
                 );
                 (text, 0)
             }
-            (Kind::Fn, _) => (format!("fn{}", self.function(hash)?), 0),
+            (Kind::Recur { depth, .. }, _) if self.own(*depth).is_some() => {
+                (self.own(*depth).unwrap(), ATOM)
+            }
+            (Kind::Fn, _) => (format!("fn{}", self.function(hash, None)?), 0),
             (Kind::Not, [value]) => (format!("!{}", self.expr(*value, NOT)?), NOT),
             (_, [a, b]) if infix.is_some() => {
                 let (text, _, strength) = infix.unwrap();
@@ -495,7 +525,11 @@ impl<S: NodeStore> Writer<'_, S> {
             }
             (Kind::Call, [callee, args @ ..])
                 if self.named.contains_key(callee)
-                    || matches!(self.node(*callee)?.kind, Kind::Param { .. }) =>
+                    || match self.node(*callee)?.kind {
+                        Kind::Param { .. } => true,
+                        Kind::Recur { depth, .. } => self.own(depth).is_some(),
+                        _ => false,
+                    } =>
             {
                 let callee = self.expr(*callee, ATOM)?;
                 (format!("{callee}({})", self.list(args)?), ATOM)
@@ -528,6 +562,7 @@ fn data(kind: &Kind) -> Option<String> {
         Kind::Round { places, mode } | Kind::Div { places, mode } => format!("{places}, {mode}"),
         Kind::Parse(ty) | Kind::List(ty) | Kind::None(ty) | Kind::Map(ty) => ty.to_string(),
         Kind::Ok(ty) | Kind::Err(ty) => ty.to_string(),
+        Kind::Recur { depth, ty } => format!("{depth}, {ty}"),
         _ => return None,
     })
 }
@@ -558,6 +593,8 @@ fn tags(key: Text) -> List<Text> = Keys(Put(Map[Map<Text, Int>], key, 1))
 fn apply(f: Fn(Int) -> Int, x: Int) -> Int = f(f(x))
 fn twice(x: Int) -> Int = apply(fn(y: Int) -> Int = y * 2, x)
 fn first(items: List<(Text, Int)>) -> Option<Int> = Match(Get(items, 0), fn(pair: (Text, Int)) -> Option<Int> = Some(Field[1](pair)), None[Int])
+fn fact(n: Int) -> Int = if n < 1 then 1 else n * fact(n - 1)
+fn count(n: Int) -> Int = Call(fn(k: Int) -> Int = if k < 1 then 0 else 1 + Call(Self[0, Fn(Int) -> Int], k - 1), n)
 "#;
 
     fn added(store: &mut Memory) -> Vec<(String, Hash)> {
@@ -590,6 +627,9 @@ fn first(items: List<(Text, Int)>) -> Option<Int> = Match(Get(items, 0), fn(pair
         assert_eq!(run("biggest", vec![Int(3), Int(9), Int(4)]), "9");
         assert_eq!(run("sum_to", vec![Int(3)]), "12");
         assert_eq!(run("twice", vec![Int(5)]), "20");
+        // A function calls itself by its own name.
+        assert_eq!(run("fact", vec![Int(5)]), "120");
+        assert_eq!(run("count", vec![Int(4)]), "4");
     }
 
     #[test]

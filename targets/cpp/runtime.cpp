@@ -425,10 +425,13 @@ Value ty(const string &name, const Values &inner = {}) {
   return inner.empty() ? text : text + ">";
 }
 
+// The arguments of one call, the frame of the function around it, and
+// the function that made it, for Self.
 struct Frame {
   Values args;
   F outer;
   std::map<const Site *, Value> cache;
+  Value me;
 };
 
 const F &frame(const F &env, int depth) {
@@ -437,10 +440,11 @@ const F &frame(const F &env, int depth) {
   return *at;
 }
 
-Value call(const Value &function, Values args) {
-  const Fn &fn = *function.as<std::shared_ptr<Fn>>();
-  return fn.code(std::make_shared<Frame>(Frame{std::move(args), fn.env, {}}));
-}
+// How many calls can be inside each other, as in the interpreter.
+const int deep = 1000;
+int calls = 0;
+
+Value call(const Value &function, Values args);
 
 struct Site {
   string kind, hash;
@@ -456,6 +460,8 @@ struct Site {
     const At &at = data.as<At>();
     return frame(env, at.depth)->args[at.index];
   }
+  // Self: the function value that made the frame at this depth.
+  Value me(const F &env) const { return frame(env, data.as<At>().depth)->me; }
   Value function(Code code, const F &env) { return std::make_shared<Fn>(Fn{this, std::move(code), env}); }
   Value call(const Value &function, Values args) const { return ::call(function, std::move(args)); }
 
@@ -515,6 +521,16 @@ struct Site {
         nullptr);
   }
 };
+
+Value call(const Value &function, Values args) {
+  const Fn &fn = *function.as<std::shared_ptr<Fn>>();
+  if (calls >= deep) throw fn.site->fail("the calls go too deep");
+  calls++;
+  struct Back {
+    ~Back() { calls--; }
+  } back;
+  return fn.code(std::make_shared<Frame>(Frame{std::move(args), fn.env, {}, function}));
+}
 
 // Code to take an argument of a bound function and to give its result.
 #define DEVON_CALL(f, ...) f(__VA_ARGS__)

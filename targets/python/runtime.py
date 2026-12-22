@@ -308,10 +308,17 @@ class Fault(Exception):
 
 
 class Frame:
-    """The arguments of one call, and the frame of the function around it."""
+    """The arguments of one call, the frame of the function around it,
+    and the function that made it, for Self."""
 
-    def __init__(self, args, outer):
-        self.args, self.outer, self.cache = args, outer, {}
+    def __init__(self, args, outer, me):
+        self.args, self.outer, self.cache, self.me = args, outer, {}, me
+
+
+# How many calls can be inside each other, as in the interpreter.
+DEEP = 1000
+calls = 0
+sys.setrecursionlimit(100_000)
 
 
 def frame(env, depth):
@@ -328,7 +335,14 @@ class Fn:
         return isinstance(other, Fn) and self.site is other.site and self.env is other.env
 
     def __call__(self, args):
-        return self.code(Frame(args, self.env))
+        global calls
+        if calls >= DEEP:
+            raise self.site.fail("the calls go too deep")
+        calls += 1
+        try:
+            return self.code(Frame(args, self.env, self))
+        finally:
+            calls -= 1
 
 
 class Map:
@@ -630,6 +644,10 @@ class Site:
 
     def function(self, code, env):
         return Fn(self, code, env)
+
+    def me(self, env):
+        """Self: the function value that made the frame at this depth."""
+        return frame(env, self.data).me
 
     def call(self, function, args):
         return function(args)

@@ -3,6 +3,7 @@
 //! `{"kind": "Int", "value": 5}`
 //! `{"kind": "Add", "inputs": ["<hash>", "<hash>"]}`
 //! `{"kind": "Param", "depth": 0, "index": 1, "type": "Int"}`
+//! `{"kind": "Self", "depth": 0, "type": {"params": ["Int"], "result": "Int"}}`
 //! `{"kind": "Signature", "params": ["Int"], "result": "Bool"}`
 //!
 //! `{"kind": "Decimal", "value": "12.50"}`: also `Text`, `Date`,
@@ -129,6 +130,10 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
             index: number(json, "index")?,
             ty: to_type(&json["type"])?,
         },
+        "Self" => Kind::Recur {
+            depth: number(json, "depth")?,
+            ty: to_type(&json["type"])?,
+        },
         other => return Err(format!("unknown kind \"{other}\"").into()),
     };
     let inputs = match &json["inputs"] {
@@ -214,6 +219,7 @@ pub fn from_node(node: &Node, show: impl Fn(Hash) -> String) -> Value {
         Kind::Param { depth, index, ty } => {
             json!({ "depth": depth, "index": index, "type": from_type(ty) })
         }
+        Kind::Recur { depth, ty } => json!({ "depth": depth, "type": from_type(ty) }),
         Kind::Signature(signature) => from_signature(signature),
         Kind::Text(text) => json!({ "value": text }),
         Kind::Decimal(decimal) => json!({ "value": decimal.to_string() }),

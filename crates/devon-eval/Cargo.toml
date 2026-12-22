@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 devon-core = { version = "0.0.0", path = "../devon-core" }
+stacker = "0.1.25"
 
 [dev-dependencies]
 devon-store = { path = "../devon-store" }

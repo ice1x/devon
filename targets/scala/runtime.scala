@@ -251,14 +251,25 @@ object Main {
     if (!text.endsWith("s")) None
     else parseDec(text.dropRight(1)).flatMap(_.raised(3)).filter(_.isValidLong).map(m => Duration(m.toLong))
 
-  final class Frame(val args: Array[Any], val outer: Frame) {
+  // The arguments of one call, the frame of the function around it, and
+  // the function that made it, for Self.
+  final class Frame(val args: Array[Any], val outer: Frame, val me: Fn) {
     val cache = mutable.HashMap[Site, Any]()
   }
+
+  // How many calls can be inside each other, as in the interpreter.
+  val Deep = 1000
+  var calls = 0
 
   def frame(env: Frame, depth: Int): Frame = if (depth == 0) env else frame(env.outer, depth - 1)
 
   final class Fn(val site: Site, code: Code, val env: Frame) {
-    def call(args: Any*): Any = code(new Frame(args.toArray, env))
+    def call(args: Any*): Any = {
+      if (calls >= Deep) throw site.fail("the calls go too deep")
+      calls += 1
+      try code(new Frame(args.toArray, env, this))
+      finally calls -= 1
+    }
   }
 
   // The text form of a value, the same as in the interpreter.
@@ -565,6 +576,9 @@ object Main {
       val at = data.asInstanceOf[At]
       frame(env, at.depth).args(at.index)
     }
+
+    // Self: the function value that made the frame at this depth.
+    def me(env: Frame): Any = frame(env, data.asInstanceOf[At].depth).me
 
     def function(code: Code, env: Frame): Any = new Fn(this, code, env)
 

@@ -339,16 +339,24 @@ final class Main {
     return new Duration(millis.longValue());
   }
 
+  // The arguments of one call, the frame of the function around it, and
+  // the function that made it, for Self.
   static final class Frame {
     final Object[] args;
     final Frame outer;
     final Map<Site, Object> cache = new HashMap<>();
+    final Fn me;
 
-    Frame(Object[] args, Frame outer) {
+    Frame(Object[] args, Frame outer, Fn me) {
       this.args = args;
       this.outer = outer;
+      this.me = me;
     }
   }
+
+  // How many calls can be inside each other, as in the interpreter.
+  static final int DEEP = 1000;
+  static int calls = 0;
 
   static Frame frame(Frame env, int depth) {
     for (; depth > 0; depth--) env = env.outer;
@@ -367,7 +375,13 @@ final class Main {
     }
 
     Object call(Object... args) {
-      return code.run(new Frame(args, env));
+      if (calls >= DEEP) throw site.fail("the calls go too deep");
+      calls++;
+      try {
+        return code.run(new Frame(args, env, this));
+      } finally {
+        calls--;
+      }
     }
   }
 
@@ -808,6 +822,11 @@ final class Main {
     Object param(Frame env) {
       At at = (At) data;
       return frame(env, at.depth).args[at.index];
+    }
+
+    // Self: the function value that made the frame at this depth.
+    Object me(Frame env) {
+      return frame(env, ((At) data).depth).me;
     }
 
     Object function(Code code, Frame env) {

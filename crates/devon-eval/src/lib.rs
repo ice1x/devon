@@ -196,22 +196,48 @@ enum Body {
     Host(HostFn),
 }
 
+/// How many calls can be inside each other. Every target has the same
+/// limit, so a recursion that never ends is the same error everywhere.
+pub const DEEP: u32 = 1000;
+
+thread_local!(static CALLS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) });
+
 impl Closure {
     /// Call the function in a new frame. `run` runs a body that is a node.
     fn apply(&self, args: Vec<Value>, run: &mut dyn FnMut(Hash, &Env) -> Run) -> Run {
+        let kind = match self.body {
+            Body::Host(_) => "External",
+            _ => "Fn",
+        };
+        let fail = |fault| EvalError::Node {
+            hash: self.function,
+            kind,
+            fault,
+        };
+        let calls = CALLS.get();
+        if calls >= DEEP {
+            return Err(fail(Fault::Deep));
+        }
+        CALLS.set(calls + 1);
         let frame = |args| {
             let (outer, cache) = (self.env.clone(), RefCell::default());
-            Some(Rc::new(Frame { args, outer, cache }))
+            let (function, body) = (self.function, self.body);
+            Some(Rc::new(Frame {
+                args,
+                outer,
+                cache,
+                function,
+                body,
+            }))
         };
-        match self.body {
+        // A deep call needs more stack than a thread has: grow it.
+        let result = stacker::maybe_grow(1 << 20, 64 << 20, || match self.body {
             Body::Node(body) => run(body, &frame(args)),
             Body::Code(code) => code(&frame(args)),
-            Body::Host(host) => host(&args).map_err(|error| EvalError::Node {
-                hash: self.function,
-                kind: "External",
-                fault: Fault::Host(error),
-            }),
-        }
+            Body::Host(host) => host(&args).map_err(|error| fail(Fault::Host(error))),
+        });
+        CALLS.set(calls);
+        result
     }
 }
 
@@ -223,6 +249,21 @@ pub struct Frame {
     outer: Env,
     /// Results of nodes that read the arguments of this frame.
     cache: RefCell<HashMap<Hash, Value>>,
+    /// The function that made this frame, for `Self`.
+    function: Hash,
+    body: Body,
+}
+
+impl Frame {
+    /// The function value that made this frame: `Self`.
+    pub(crate) fn me(&self) -> Value {
+        let (function, body, env) = (self.function, self.body, self.outer.clone());
+        Value::Fn(Rc::new(Closure {
+            function,
+            body,
+            env,
+        }))
+    }
 }
 
 pub type Env = Option<Rc<Frame>>;
@@ -350,6 +391,8 @@ pub enum Fault {
     Fraction,
     /// A target language cannot run this node yet.
     Target(String),
+    /// More than `DEEP` calls are inside each other.
+    Deep,
 }
 
 impl fmt::Display for EvalError {
@@ -379,6 +422,7 @@ impl fmt::Display for Fault {
             Self::Unchecked => "the node does not type-check",
             Self::Zero => "division by zero",
             Self::Fraction => "the number is not whole",
+            Self::Deep => "the calls go too deep",
         })
     }
 }
@@ -599,6 +643,9 @@ impl<'a> Interpreter<'a> {
                 let arg = frame(env, *depth).and_then(|f| f.args.get(*index as usize));
                 arg.cloned().ok_or_else(|| fail(Fault::Unchecked))
             }
+            Kind::Recur { depth, .. } => frame(env, *depth)
+                .map(Frame::me)
+                .ok_or_else(|| fail(Fault::Unchecked)),
             Kind::Call => {
                 let Value::Fn(function) = self.input(node, 0, env)? else {
                     return Err(fail(Fault::Unchecked));
@@ -1000,6 +1047,31 @@ mod tests {
         let made = g.add(Kind::Call, &[outer, three]);
         let call = g.add(Kind::Call, &[made, seven]);
         assert_eq!(g.eval(call), Ok(Value::Int(73)));
+    }
+
+    #[test]
+    fn a_function_calls_itself_until_the_calls_go_too_deep() {
+        let mut g = Graph::default();
+        // sum(n) = if n < 1 then 0 else n + sum(n - 1)
+        let (n, zero, one) = (g.param(0, 0), g.int(0), g.int(1));
+        let me = Type::function([Type::Int], Type::Int);
+        let me = g.add(Kind::Recur { depth: 0, ty: me }, &[]);
+        let less = g.add(Kind::Less, &[n, one]);
+        let before = g.add(Kind::Sub, &[n, one]);
+        let again = g.add(Kind::Call, &[me, before]);
+        let plus = g.add(Kind::Add, &[n, again]);
+        let body = g.add(Kind::If, &[less, zero, plus]);
+        let sum = g.function(1, Type::Int, body);
+        assert_eq!(call(&mut g, sum, &[10]), Ok(Value::Int(55)));
+        // DEEP calls in all: the first and DEEP - 1 more.
+        let deepest = i64::from(DEEP) - 1;
+        let want = deepest * (deepest + 1) / 2;
+        assert_eq!(call(&mut g, sum, &[deepest]), Ok(Value::Int(want)));
+        let error = call(&mut g, sum, &[deepest + 1]).unwrap_err();
+        let text = format!("Fn {sum:?}: the calls go too deep");
+        assert_eq!(error.to_string(), text);
+        // The count goes back after an error.
+        assert_eq!(call(&mut g, sum, &[3]), Ok(Value::Int(6)));
     }
 
     /// A function of `n` that loops `n` times from `start` with `body`.

@@ -283,17 +283,25 @@ class Opt {
   }
 }
 
+// The arguments of one call, the frame of the function around it, and
+// the function that made it, for Self.
 class Frame {
   cache = new Map<Site, Value>();
 
   readonly args: Value[];
   readonly outer: Frame | null;
+  readonly me: Fn;
 
-  constructor(args: Value[], outer: Frame | null) {
+  constructor(args: Value[], outer: Frame | null, me: Fn) {
     this.args = args;
     this.outer = outer;
+    this.me = me;
   }
 }
+
+// How many calls can be inside each other, as in the interpreter.
+const DEEP = 1000;
+let calls = 0;
 
 function frame(env: Frame | null, depth: number): Frame {
   for (let i = 0; i < depth; i++) env = env!.outer;
@@ -312,7 +320,13 @@ class Fn {
   }
 
   call(args: Value[]): Value {
-    return this.code(new Frame(args, this.env));
+    if (calls >= DEEP) throw this.site.fail("the calls go too deep");
+    calls++;
+    try {
+      return this.code(new Frame(args, this.env, this));
+    } finally {
+      calls--;
+    }
   }
 }
 
@@ -649,6 +663,11 @@ class Site {
   param(env: Frame): Value {
     const [depth, index] = this.data;
     return frame(env, depth).args[index];
+  }
+
+  // Self: the function value that made the frame at this depth.
+  me(env: Frame): Fn {
+    return frame(env, this.data).me;
   }
 
   function(code: (e: Frame) => Value, env: Frame | null): Fn {
