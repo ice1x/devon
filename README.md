@@ -544,6 +544,8 @@ Do not start before the PoC is done.
 - [x] 00068 - Sort: `Sort` a `List<T>` of a type that `Less` works on, in `Less` order, keeping the order of equal items; in every target and in the kit
 - [x] 00069 - Maps: type `Map<K, V>` with keys in `Less` order, text form `{a: 1, b: 2}`; `Map` makes an empty one, `Put`, `Lookup` (gives `Option<V>`), `Keys`; in every target and in the kit
 - [x] 00070 - Text syntax: `devon add <file>` reads functions written as short text and saves them as nodes with names; `devon print <name>` writes a function back as the same text; text -> nodes -> text gives the same text and the same hashes
+- [ ] 00071 - C target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
+- [ ] 00072 - Zig target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 
 Rules for this stage:
 
