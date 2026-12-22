@@ -1394,6 +1394,34 @@ fn functions_written_as_text_are_saved_run_and_printed_back() {
 }
 
 #[test]
+fn test_runs_only_the_examples_of_changed_code() {
+    // An ERP system: a price with tax, and a discount on top of it.
+    let store = store("test");
+    let source = "fn taxed(amount: Decimal) -> Decimal = Round[2, half_even](amount * Decimal[1.2])\n\
+                  fn discount(amount: Decimal) -> Decimal = Round[2, half_even](taxed(amount) * Decimal[0.9])";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    devon(&store, &["add", &file]);
+    devon(&store, &["example", "--gives", "12", "taxed", "10"]);
+    devon(&store, &["example", "--gives", "10.8", "discount", "10"]);
+    let all = devon(&store, &["test"]);
+    assert!(all.ends_with("2 pass, 0 fail (2 run, 0 kept)\n"), "{all}");
+    // The results are kept in the store, so a new run runs nothing.
+    let all = devon(&store, &["test"]);
+    assert!(all.ends_with("2 pass, 0 fail (0 run, 2 kept)\n"), "{all}");
+    // A new tax changes both hashes: both run again, and both fail.
+    std::fs::write(&file, source.replace("1.2", "1.25")).unwrap();
+    devon(&store, &["add", &file]);
+    let text = fail(&store, &["test"]);
+    assert!(
+        text.contains("taxed: fail [\"10\"] -> 12, got 12.5"),
+        "{text}"
+    );
+    assert!(text.ends_with("0 pass, 2 fail (2 run, 0 kept)"), "{text}");
+}
+
+#[test]
 fn a_variant_runs_only_its_branch_in_the_interpreter_and_in_every_target() {
     // A bug tracker: a bug is open, with who works on it, or fixed in a
     // version.
