@@ -26,6 +26,7 @@ Name: the first trees appeared in the Devonian period, and drevo means "tree". I
 - A name is a label stored outside the nodes: `name -> hash`. Parameter names are labels too.
 - Renaming changes no hash. "Updating" a function means moving its name to a new hash.
 - A name keeps its history: every hash it had, with the time. `devon history <name>`.
+- `devon update <name> <hash>` moves the name, and gives a new hash to every named node that uses the old one, so they use the new code. The types must be the same. The examples of every moved name run first; if one fails, no name moves.
 
 ### Records
 
@@ -365,6 +366,7 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `add <file>` | Read functions written as text, save them with names |
 | `print <name>` | Write a named function as text |
 | `name <name> <hash> [--params a,b]` | Set or move a name |
+| `update <name> <hash>` | Move a name and every name that uses it, if the examples pass |
 | `history <name>` | Print every hash a name had, oldest first |
 | `example --gives <result> <function> [args]` | Save an example and say if it passes |
 | `examples <name or hash> [--target T]` | Run the examples, also of older hashes of the name |
@@ -576,7 +578,7 @@ Do not start before the PoC is done.
 - [x] 00074 - Variants: type `Enum` of cases by place, each case with one value; `Case` makes one, `Switch` runs only the branch of its case; case names are labels outside the hash; in the text syntax, in every target and in the kit
 - [x] 00075 - `devon test`: run the examples of every named function; a result is kept by the hash of the function and the example, so only changed code runs again
 - [x] 00076 - Examples in targets: `devon examples <name> --target T` and `devon test --target T` run the examples as code of that target
-- [ ] 00077 - Update: `devon update <name> <hash>` moves the name to the new hash, makes new hashes for every named function that uses the old one, moves their names, and runs their examples; nothing is saved if a type or an example breaks
+- [x] 00077 - Update: `devon update <name> <hash>` moves the name to the new hash, makes new hashes for every named function that uses the old one, moves their names, and runs their examples; no name moves if a type or an example breaks
 - [ ] 00078 - Diff: `devon diff <old> <new>` prints only the nodes that differ between two hashes, as text, so a review reads the change and not the whole function
 - [ ] 00079 - Find by type: `devon find "Fn(Int) -> Int"` lists the named functions with that signature; the search uses the signature hash
 - [ ] 00080 - Type parameters: a function can take `T` in its signature and work for any type; type parameters are positions, so names do not change the hash; in the text syntax, in every target and in the kit
