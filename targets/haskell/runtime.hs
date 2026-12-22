@@ -9,6 +9,7 @@ import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as C
 import Data.Char (chr, digitToInt, isDigit, isHexDigit)
 import Data.Bits (shiftL, testBit)
+import Data.IORef (IORef, newIORef, readIORef, writeIORef)
 import Data.List (intercalate, isInfixOf, isPrefixOf, isSuffixOf, nub, sortBy, stripPrefix)
 import qualified Data.Text as Tx
 import qualified Data.Text.Encoding as Te
@@ -19,6 +20,7 @@ import GHC.IO.Handle.FD (fdToHandle)
 import System.Environment (getArgs)
 import System.Exit (exitWith, ExitCode (..))
 import System.IO
+import System.IO.Unsafe (unsafePerformIO)
 import Text.Printf (printf)
 import Prelude
 import qualified Prelude as MP
@@ -34,7 +36,9 @@ data Dec = Dec Integer Int deriving Eq
 
 data Site = Site {kind :: String, hash :: String, sdata :: V}
 
-data Frame = Top | Frame [V] Frame
+-- The arguments of one call, the frame of the function around it, and
+-- the function that made it, for Self.
+data Frame = Top | Frame [V] Frame V
 
 data V
   = I Integer
@@ -511,15 +515,35 @@ truth (B b) = b
 truth _ = False
 
 frameArgs :: Frame -> Int -> [V]
-frameArgs (Frame args _) 0 = args
-frameArgs (Frame _ outer) depth = frameArgs outer (depth - 1)
+frameArgs (Frame args _ _) 0 = args
+frameArgs (Frame _ outer _) depth = frameArgs outer (depth - 1)
 frameArgs Top _ = []
 
 param :: Site -> Frame -> IO V
 param site env = let P depth at = sdata site in pure (frameArgs env depth !! at)
 
+-- Self: the function value that made the frame at this depth.
+me :: Site -> Frame -> IO V
+me site env = let P depth _ = sdata site in pure (made env depth)
+  where
+    made (Frame _ _ f) 0 = f
+    made (Frame _ outer _) d = made outer (d - 1)
+    made Top _ = No
+
+-- How many calls can be inside each other, as in the interpreter.
+deep :: Int
+deep = 1000
+
+{-# NOINLINE calls #-}
+calls :: IORef Int
+calls = unsafePerformIO (newIORef 0)
+
 call :: V -> [V] -> IO V
-call (F _ code env) args = code (Frame args env)
+call f@(F site code env) args = do
+  n <- readIORef calls
+  unless (n < deep) (failAt site "the calls go too deep")
+  writeIORef calls (n + 1)
+  code (Frame args env f) `finally` writeIORef calls n
 call _ _ = throwIO (Fault "not a function")
 
 -- Match: only the branch of the case that happened runs.

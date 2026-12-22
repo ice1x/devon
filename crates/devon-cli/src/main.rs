@@ -247,6 +247,7 @@ fn line(store: &(impl NodeStore + NameStore), known: &Hashes, hash: Hash) -> Res
         Kind::Round { places, mode } => line += &format!(" {places} {mode}"),
         Kind::None(ty) | Kind::Ok(ty) | Kind::Err(ty) | Kind::Map(ty) => line += &format!(" {ty}"),
         Kind::Param { depth, index, ty } => line += &format!(" {depth}.{index}: {ty}"),
+        Kind::Recur { depth, ty } => line += &format!(" {depth}: {ty}"),
         Kind::Signature(signature) => line += &format!(" {}", Type::Fn(Box::new(signature))),
         _ => {}
     }
@@ -1165,6 +1166,20 @@ mod tests {
             "Fn(Int, Int) -> Int"
         );
         assert_eq!(devon(&mut store, &["check", &five]).unwrap(), "Int");
+
+        // Self is a node of its own, with JSON and a line in deps.
+        let me = r#"{"kind": "Self", "depth": 0, "type": {"params": ["Int"], "result": "Int"}}"#;
+        let me = devon(&mut store, &["add-node", me]).unwrap();
+        let shown = devon(&mut store, &["show", &me]).unwrap();
+        assert!(shown.contains(r#""kind":"Self""#), "{shown}");
+        assert_eq!(devon(&mut store, &["add-node", &shown]).unwrap(), me);
+        let line = devon(&mut store, &["deps", &me, "--depth", "0"]).unwrap();
+        assert!(line.ends_with(" Self 0: Fn(Int) -> Int"), "{line}");
+        let text = error(&mut store, &["check", &me]);
+        assert!(
+            text.ends_with("Self at depth 0 is outside every Fn"),
+            "{text}"
+        );
 
         // A parameter outside every function can be stored, but it is not a program.
         let open = r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Int"}"#;

@@ -7,6 +7,8 @@ The JVM has limits on the size of a method and of a class. So each node
 is one method, each site is a small object of its own, and each case of
 the test kit is a class of its own.
 
+The stack is big (-Xss256m), as in the Java target.
+
 A binding names a public static JVM method as `Class:name`, like
 `java.lang.Math:abs`; a class of `java.lang` may be short: `Math:abs`.
 Values are changed and checked on every call. An exception is an Err for
@@ -21,6 +23,8 @@ scala
 run
 --server=false
 --quiet
+--java-opt
+-Xss256m
 {file}
 --
 == file
@@ -88,6 +92,10 @@ S{i}.T.pick({0}(e), {1}(e), {2}(e))
 S{i}.T.function({0}, e)
 == code Param
 S{i}.T.param(e)
+== data Self
+At({depth}, 0)
+== code Self
+S{i}.T.me(e)
 == code Call
 S{i}.T.call({0}(e), {inputs1})
 == code Loop

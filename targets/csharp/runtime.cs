@@ -309,10 +309,13 @@ static class Devon
         return new Duration((long)millis.Value);
     }
 
-    sealed class Frame(object[] args, Frame? outer)
+    // The arguments of one call, the frame of the function around it, and
+    // the function that made it, for Self.
+    sealed class Frame(object[] args, Frame? outer, Fn me)
     {
         public readonly object[] Args = args;
         public readonly Frame? Outer = outer;
+        public readonly Fn Me = me;
         public readonly Dictionary<Site, object> Cache = new(ReferenceEqualityComparer.Instance);
     }
 
@@ -326,8 +329,24 @@ static class Devon
     {
         public readonly Site Site = site;
         public readonly Frame? Env = env;
-        public object Call(params object[] args) => code(new Frame(args, Env));
+        public object Call(params object[] args)
+        {
+            if (calls >= Deep) throw Site.Fail("the calls go too deep");
+            calls++;
+            try
+            {
+                return code(new Frame(args, Env, this));
+            }
+            finally
+            {
+                calls--;
+            }
+        }
     }
+
+    // How many calls can be inside each other, as in the interpreter.
+    const int Deep = 1000;
+    static int calls = 0;
 
     // The text form of a value, the same as in the interpreter.
     static string Text(object value) => value switch
@@ -574,7 +593,7 @@ static class Devon
         object? kept;
         bool done;
 
-        Fault Fail(string message) => new($"{Kind} {Hash}: {message}");
+        public Fault Fail(string message) => new($"{Kind} {Hash}: {message}");
 
         public object Strict(object[] inputs)
         {
@@ -664,6 +683,9 @@ static class Devon
             var at = (At)data!;
             return At_(env, at.Depth)!.Args[at.Index];
         }
+
+        // Self: the function value that made the frame at this depth.
+        public object Me(Frame? env) => At_(env, ((At)data!).Depth)!.Me;
 
         public object Function(Code code, Frame? env) => new Fn(this, code, env);
 

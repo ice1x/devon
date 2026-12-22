@@ -41,6 +41,8 @@ pub enum Problem {
     Conflict { depth: u32, index: u32 },
     /// A parameter points outside every `Fn` around it.
     Unbound { depth: u32, index: u32 },
+    /// `Self` has another type than the function it is in.
+    Me { want: Type, got: Type },
     /// Input 0 of a `Call` is not a function.
     NotFunction { got: Type },
     /// The kind has no rule for an input 0 of this type.
@@ -54,6 +56,9 @@ pub enum Problem {
 /// The parameters that a node reads from functions around it:
 /// (depth, index) and the type it expects there.
 pub type Free = BTreeMap<(u32, u32), Type>;
+
+/// The index in `Free` of a `Self` node: it reads the function itself.
+pub const SELF: u32 = u32::MAX;
 
 /// The result of checking one node.
 #[derive(Clone, PartialEq, Eq, Debug)]
@@ -112,6 +117,12 @@ impl fmt::Display for Problem {
                     f,
                     "parameter ({depth}, {index}) is used with two different types"
                 )
+            }
+            Self::Me { want, got } => {
+                write!(f, "Self is used as {got}, but the function is {want}")
+            }
+            Self::Unbound { depth, index: SELF } => {
+                write!(f, "Self at depth {depth} is outside every Fn")
             }
             Self::Unbound { depth, index } => {
                 write!(f, "parameter ({depth}, {index}) is outside every Fn")
@@ -240,8 +251,12 @@ impl<'a> Checker<'a> {
             }
             kind => {
                 let mut free = Free::new();
-                if let Kind::Param { depth, index, ty } = kind {
-                    free.insert((*depth, *index), ty.clone());
+                match kind {
+                    Kind::Param { depth, index, ty } => {
+                        drop(free.insert((*depth, *index), ty.clone()))
+                    }
+                    Kind::Recur { depth, ty } => drop(free.insert((*depth, SELF), ty.clone())),
+                    _ => {}
                 }
                 let mut types = Vec::with_capacity(node.inputs.len());
                 for input in &node.inputs {
@@ -293,15 +308,19 @@ impl<'a> Checker<'a> {
             return Err(fail(Problem::Input { index, want, got }));
         }
         let mut free = Free::new();
+        let ty = Type::Fn(Box::new(signature.clone()));
         for ((depth, index), got) in body.free {
             if depth > 0 {
                 free.insert((depth - 1, index), got);
+            } else if index == SELF {
+                if got != ty {
+                    return Err(fail(Problem::Me { want: ty, got }));
+                }
             } else if signature.params.get(index as usize) != Some(&got) {
                 let want = signature.params.get(index as usize).cloned();
                 return Err(fail(Problem::Param { index, want, got }));
             }
         }
-        let ty = Type::Fn(Box::new(signature));
         Ok(Checked { ty, free })
     }
 
@@ -326,6 +345,10 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
         Kind::DateTime(_) => literal(DateTime),
         Kind::Duration(_) => literal(Duration),
         Kind::Param { ty, .. } => literal(ty.clone()),
+        Kind::Recur { ty, .. } => match ty {
+            Type::Fn(_) => literal(ty.clone()),
+            got => Err(Problem::NotFunction { got: got.clone() }),
+        },
         Kind::None(ty) => literal(Type::option(ty.clone())),
         Kind::Map(ty) => match ty {
             Type::Map(key, _) if KEYS.contains(key.as_ref()) => literal(ty.clone()),
@@ -1501,6 +1524,61 @@ mod tests {
         assert_eq!(g.problem(param), Problem::Unbound { depth: 0, index: 2 });
         let deep = g.function(&[Int], Int, g.param(1, 0, Int));
         assert_eq!(g.problem(deep), Problem::Unbound { depth: 0, index: 0 });
+    }
+
+    #[test]
+    fn a_function_can_call_itself_through_self() {
+        let g = Graph::default();
+        let me = |depth, ty| g.add(Kind::Recur { depth, ty }, &[]);
+        let int_to_int = Type::function([Int], Int);
+        // factorial(n) = if n < 1 then 1 else n * factorial(n - 1)
+        let n = g.param(0, 0, Int);
+        let less = g.add(Kind::Less, &[n, g.int(1)]);
+        let before = g.add(Kind::Sub, &[n, g.int(1)]);
+        let again = g.add(Kind::Call, &[me(0, int_to_int.clone()), before]);
+        let times = g.add(Kind::Mul, &[n, again]);
+        let body = g.add(Kind::If, &[less, g.int(1), times]);
+        let factorial = g.function(&[Int], Int, body);
+        assert_eq!(g.check(factorial), Ok(int_to_int.clone()));
+        // Self reads the frame of its function, like a parameter.
+        let get = |h| Ok(g.0.borrow().get(&h).cloned());
+        assert_eq!(Checker::new(&get).reach(again), Ok(Some(0)));
+
+        // Self must have the type of the function it is in.
+        let wrong = g.function(
+            &[Bool],
+            Int,
+            g.add(Kind::Call, &[me(0, int_to_int.clone()), g.int(1)]),
+        );
+        let want = Type::function([Bool], Int);
+        let problem = Problem::Me {
+            want,
+            got: int_to_int.clone(),
+        };
+        assert_eq!(g.problem(wrong), problem);
+        assert_eq!(
+            problem_text(&g, wrong),
+            "Self is used as Fn(Int) -> Int, but the function is Fn(Bool) -> Int"
+        );
+        // It must be a function and inside one.
+        assert_eq!(g.problem(me(0, Int)), Problem::NotFunction { got: Int });
+        let outside = me(0, int_to_int.clone());
+        assert_eq!(
+            g.problem(outside),
+            Problem::Unbound {
+                depth: 0,
+                index: SELF
+            }
+        );
+        assert_eq!(
+            problem_text(&g, outside),
+            "Self at depth 0 is outside every Fn"
+        );
+    }
+
+    fn problem_text(g: &Graph, hash: Hash) -> String {
+        let text = g.check(hash).unwrap_err().to_string();
+        text.split_once(": ").unwrap().1.to_owned()
     }
 
     #[test]

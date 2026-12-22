@@ -60,6 +60,7 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 | `Signature` | data: parameter types, result type | |
 | `Fn` | signature, body | `Fn(...)` |
 | `Param` | data: `depth`, `index`, type | that type |
+| `Self` | data: `depth`, function type | that type |
 
 - Types: `Int` (64-bit signed), `Bool`, `Fn(T1, ..., Tn) -> T`, and the business types below.
 - `Param` is a position, not a name. `depth` 0 is the nearest `Fn` around it, 1 is the next one out. A `Loop` body reads a value of the outer function with `depth = 1`.
@@ -68,7 +69,9 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 - `And` runs `b` only if `a` is true; `Or` runs `b` only if `a` is false. So `b` may be a check that fails when `a` decides.
 - `Loop` runs its body `count` times. The body gets the value so far and the step number, from 0. A count below 1 runs nothing.
 - Arithmetic is checked: a result that does not fit in its type is an error.
-- All nodes are pure: no I/O, no shared state. No recursion; use `Loop`.
+- `Self` is the function it is in, `depth` functions out, as a value: so a function can call itself. Its type must be the type of that function. The hash is still the hash of the structure, as `Self` has no hash of its own function inside it.
+- At most 1000 calls can be inside each other. One more is the error `the calls go too deep`, at the function that is called, in every target the same.
+- All nodes are pure: no I/O, no shared state.
 
 ### Business types
 
@@ -242,12 +245,13 @@ Three roles. Each is a Rust trait with an in-memory version (for tests) and a dr
 - A tree-walking interpreter. Input: a hash or a name, and argument values.
 - It keeps results inside one run, so a shared node runs once. A node that reads no parameters has one result for the run. A node that reads parameters has one result for each call it depends on, so a loop does not compute again what stays the same between steps.
 - An error shows the hash and kind of the failed node.
+- A deep call grows the stack of the thread when it is low (crate `stacker`), so 1000 calls inside each other fit in every thread.
 
 ### Compiled mode
 
 `devon run --target rust <program> [args]` makes Rust from the graph, builds it with cargo and runs it. It gives the same results and the same errors as the interpreter.
 
-- Each node becomes one Rust function. Control nodes (`If`, `Match`, `Call`, `Loop`, `Fn`, `Param`) become plain Rust code. The rules of all other nodes are one function, `strict`, used by both modes, so the two modes cannot drift apart.
+- Each node becomes one Rust function. Control nodes (`If`, `Match`, `Call`, `Loop`, `Fn`, `Param`, `Self`) become plain Rust code. The rules of all other nodes are one function, `strict`, used by both modes, so the two modes cannot drift apart.
 - The generated code keeps the values of the interpreter (one `Value` type). Typed Rust would be faster, but it is not needed yet.
 - Results are kept like in the interpreter, but only where a node can be asked for again: a node read once in its own frame is not kept.
 - Builds are cached by hash. All programs are in one cargo project, `build/` next to the store, one file `src/bin/p<hash>.rs` each. The same program with the same bindings is built once; the runtime is built once for all programs.
@@ -306,7 +310,7 @@ Java is the seventh target.
 
 - The file is run from source with `java` (Java 16 or newer). Decimals use `BigInteger`.
 - Java limits the size of a method and of a class, so each node is one method, and each site and each kit case is a small class of its own.
-- `devon export app.java --target java` writes a web app on `com.sun.net.httpserver`: `java app.java 8080`.
+- `devon export app.java --target java` writes a web app on `com.sun.net.httpserver`: `java -Xss256m app.java 8080`. The big stack is for 1000 calls inside each other before the JIT compiles the code (the default stack ran out in the kit).
 - A Java binding names a public static method as `Class:name`: `devon bind parse java.lang.Long:parseLong --target java`. A class of `java.lang` may be short: `Math:abs`. What it gives is checked on every call, as in Python: `null` and an empty `Optional` are `None`, and an exception is an `Err` for `Result<T, Text>`.
 
 C# is the eighth target.
@@ -318,7 +322,7 @@ C# is the eighth target.
 Scala is the ninth target.
 
 - The file is run with `scala run` (Scala 3, scala-cli). It has the same plan as Java, for the same limits of the JVM.
-- `devon export app.scala --target scala` writes a web app on `com.sun.net.httpserver`: `scala run app.scala -- 8080`.
+- `devon export app.scala --target scala` writes a web app on `com.sun.net.httpserver`: `scala run --java-opt -Xss256m app.scala -- 8080`.
 - A Scala binding names a public static JVM method as `Class:name`, as in Java: `devon bind parse java.lang.Long:parseLong --target scala`. What it gives is checked on every call.
 
 Haskell is the tenth target.
@@ -419,7 +423,7 @@ fn price(amount: Decimal, rate: Decimal) -> Money = Round[2, half_even](Money[US
 ```
 
 - `+ - * < == && || !` are `Add`, `Sub`, `Mul`, `Less`, `Equal`, `And`, `Or`, `Not`. `*` binds most, then `+ -`, `< ==`, `&&`, `||`.
-- `name(args)` calls a named function or a parameter. `fn(x: T) -> R = ...` is a function inside a body.
+- `name(args)` calls a named function or a parameter. A function calls itself by its own name: `fn fact(n: Int) -> Int = if n < 1 then 1 else n * fact(n - 1)`. `fn(x: T) -> R = ...` is a function inside a body; it calls itself with `Call(Self[0, Fn(T) -> R], x)`.
 - Every other node is `Kind[data](inputs)`: `Decimal[12.5]`, `None[Int]`, `Map[Map<Text, Int>]`, `Field[1](pair)`.
 - Text is in quotes, with `\"`, `\\` and `\n`.
 - The parameter names of a function and of the functions inside it are kept with its name. So `print` gives back the text that `add` read, and that text gives the same hashes again.
@@ -560,7 +564,7 @@ Do not start before the PoC is done.
 - [x] 00070 - Text syntax: `devon add <file>` reads functions written as short text and saves them as nodes with names; `devon print <name>` writes a function back as the same text; text -> nodes -> text gives the same text and the same hashes
 - [x] 00071 - C target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
 - [x] 00072 - Zig target, made with 00041: passes the kit; a web app with the same routes and errors; bindings
-- [ ] 00073 - Recursion: a `Self` node is the function it is in (by depth), so a function can call itself; the hash is still the hash of the structure; in the text syntax, in every target and in the kit
+- [x] 00073 - Recursion: a `Self` node is the function it is in (by depth), so a function can call itself; the hash is still the hash of the structure; in the text syntax, in every target and in the kit
 - [ ] 00074 - Variants: type `Enum` of cases by place, each case with one value; `Case` makes one, `Switch` runs only the branch of its case; case names are labels outside the hash; in the text syntax, in every target and in the kit
 - [ ] 00075 - `devon test`: run the examples of every named function; a result is kept by the hash of the function and the example, so only changed code runs again
 - [ ] 00076 - Examples in targets: `devon examples <name> --target T` and `devon test --target T` run the examples as code of that target

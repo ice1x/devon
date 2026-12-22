@@ -84,6 +84,10 @@ T[{i}].Pick({0}(e), () => {1}(e), () => {2}(e))
 T[{i}].Function({0}, e)
 == code Param
 T[{i}].Param(e)
+== data Self
+new At({depth}, 0)
+== code Self
+T[{i}].Me(e)
 == code Call
 T[{i}].Call({0}(e), {inputs1})
 == code Loop

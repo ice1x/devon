@@ -23,6 +23,7 @@ type V
   | Du Int
   | No
   | Op Text V
+  -- A function: "<kind> <hash>", its code and the frames around it.
   | F Text (Optional Frame ->{Fail} V) (Optional Frame)
   | R Nat Text
   | P Nat Nat
@@ -33,7 +34,9 @@ type V
   -- A type: the data of a Parse node.
   | Y Ty
 
-type Frame = Frame [V] (Optional Frame)
+-- The arguments of one call, the frame of the function around it, the
+-- function that made it (for Self) and how many calls are open.
+type Frame = Frame [V] (Optional Frame) V Nat
 
 -- A program of the test kit, the types of its parameters, its arguments.
 type Case = Case [Ty] (Optional Frame ->{Fail} V) [Text]
@@ -334,7 +337,10 @@ show = cases
   Du m -> decText (normal (big m) 3) Text.++ "s"
   No -> "None"
   Op tag v -> tag Text.++ "(" Text.++ showIn v Text.++ ")"
-  F shown _ _ -> shown
+  F name _ _ ->
+    match Text.indexOf " " name with
+      Some at -> "fn " Text.++ Text.drop (at Nat.+ 1) name
+      None -> name
   L vs -> "[" Text.++ showItems vs Text.++ "]"
   Tu vs -> "(" Text.++ showItems vs Text.++ ")"
   Mp ps -> "{" Text.++ showPairs ps Text.++ "}"
@@ -764,7 +770,7 @@ truth = cases
 frame : Nat -> Optional Frame -> [V]
 frame depth env =
   match env with
-    Some (Frame argv outer) -> if depth == 0 then argv else frame (Nat.drop depth 1) outer
+    Some (Frame argv outer _ _) -> if depth == 0 then argv else frame (Nat.drop depth 1) outer
     None -> []
 
 param : V -> Optional Frame ->{Fail} V
@@ -776,11 +782,30 @@ param data env =
         None -> fail "a parameter is missing"
     _ -> fail "bad parameter node"
 
-apply : V -> [V] ->{Fail} V
-apply function argv =
+-- How many calls can be inside each other, as in the interpreter.
+deep = 1000
+
+-- Call a function from the frame of the caller, which counts the calls.
+apply : Optional Frame -> V -> [V] ->{Fail} V
+apply caller function argv =
+  calls = match caller with
+    Some (Frame _ _ _ n) -> n
+    None -> 0
   match function with
-    F _ code env -> code (Some (Frame argv env))
+    F name code env ->
+      if calls >= deep then fail (name Text.++ ": the calls go too deep")
+      else code (Some (Frame argv env function (calls Nat.+ 1)))
     _ -> fail "this value is not a function"
+
+-- Self: the function value that made the frame at this depth.
+me : V -> Optional Frame ->{Fail} V
+me data env =
+  made depth = cases
+    Some (Frame _ outer f _) -> if depth == 0 then f else made (Nat.drop depth 1) outer
+    None -> fail "Self is outside every function"
+  match data with
+    P depth _ -> made depth env
+    _ -> fail "bad Self node"
 
 -- A bound function gets Unison values and gives one back.
 arg : Nat -> [V] ->{Fail} V
@@ -827,19 +852,19 @@ toResult ok error = cases
   Left v -> Op "Err" (error v)
 
 -- Match: only the branch of the case that happened runs.
-pick : V -> '{Fail} V -> '{Fail} V ->{Fail} V
-pick value first second =
+pick : Optional Frame -> V -> '{Fail} V -> '{Fail} V ->{Fail} V
+pick e value first second =
   match value with
     No -> !second
-    Op tag v -> if (tag == "Some") || (tag == "Ok") then apply !first [v] else apply !second [v]
+    Op tag v -> if (tag == "Some") || (tag == "Ok") then apply e !first [v] else apply e !second [v]
     _ -> fail "Match needs an Option or a Result"
 
 -- Loop: the body gets the value so far and the step, from 0.
-loop : V -> V -> V ->{Fail} V
-loop count value body =
+loop : Optional Frame -> V -> V -> V ->{Fail} V
+loop e count value body =
   go step value =
     match count with
-      I n -> if step < n then go (step Int.+ +1) (apply body [value, I step]) else value
+      I n -> if step < n then go (step Int.+ +1) (apply e body [value, I step]) else value
       _ -> value
   go +0 value
 
@@ -865,11 +890,11 @@ joinText by = cases
   _ +: rest -> joinText by rest
 
 -- Fold: the body gets the value so far and each item.
-fold : V -> V -> V ->{Fail} V
-fold list value body =
+fold : Optional Frame -> V -> V -> V ->{Fail} V
+fold e list value body =
   go items value =
     match items with
-      item +: rest -> go rest (apply body [value, item])
+      item +: rest -> go rest (apply e body [value, item])
       _ -> value
   match list with
     L items -> go items value
@@ -879,7 +904,7 @@ fold list value body =
 invoke : (Optional Frame ->{Fail} V) -> [V] ->{Fail} V
 invoke program values =
   match program None with
-    F _ code env -> code (Some (Frame values env))
+    F name code env -> apply None (F name code env) values
     value -> value
 
 caught : '{Fail} a -> Either Text a

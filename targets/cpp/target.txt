@@ -86,6 +86,10 @@ T[{i}].pick({0}(e), [&] { return {1}(e); }, [&] { return {2}(e); })
 T[{i}].function({0}, e)
 == code Param
 T[{i}].param(e)
+== data Self
+At{{depth}, 0}
+== code Self
+T[{i}].me(e)
 == code Call
 T[{i}].call({0}(e), {inputs1})
 == code Loop

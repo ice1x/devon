@@ -461,12 +461,18 @@ fn fail(s: *const Site, message: []const u8) Fault {
 // Results kept in a frame, one for each site.
 const Kept = struct { site: *const Site, value: Value, next: ?*Kept };
 
+// The arguments of one call, the frame of the function around it, and
+// the function that made it, for Self.
 const Frame = struct {
     args: []const Value,
     outer: ?*Frame,
     kept: ?*Kept = null,
-    callee: ?*const Site,
+    me: *const Fn,
 };
+
+// How many calls can be inside each other, as in the interpreter.
+const deep = 1000;
+var calls: u32 = 0;
 
 const Fn = struct { site: *const Site, code: Code, env: ?*Frame };
 
@@ -478,10 +484,18 @@ fn frameAt(env: ?*Frame, depth: usize) *Frame {
 }
 
 fn call(callee: Value, args: []const Value) Fault!Value {
-    const f = gpa.create(Frame) catch @panic("out of memory");
     const fun = callee.func;
-    f.* = .{ .args = copyValues(args), .outer = fun.env, .callee = fun.site };
+    if (calls >= deep) return fail(fun.site, "the calls go too deep");
+    const f = gpa.create(Frame) catch @panic("out of memory");
+    f.* = .{ .args = copyValues(args), .outer = fun.env, .me = fun };
+    calls += 1;
+    defer calls -= 1;
     return fun.code(f);
+}
+
+// Self: the function value that made the frame at this depth.
+fn me(s: *const Site, env: ?*Frame) Value {
+    return .{ .func = frameAt(env, s.data.at.depth).me };
 }
 
 fn truth(v: Value) bool {
@@ -542,7 +556,7 @@ fn unbound(s: *const Site) Fault!Value {
 
 // Whether this frame is a call of the function of this site.
 fn called(e: ?*Frame, s: *const Site) bool {
-    return if (e) |f| f.callee == s else false;
+    return if (e) |f| f.me.site == s else false;
 }
 
 // The result of a bound Zig function. An error is an Err for

@@ -26,6 +26,12 @@ pub enum Kind {
         index: u32,
         ty: Type,
     },
+    /// The function this node is in, `depth` functions out, as a value,
+    /// so a function can call itself. It holds the function type.
+    Recur {
+        depth: u32,
+        ty: Type,
+    },
     Text(String),
     Decimal(Decimal),
     Date(Date),
@@ -226,6 +232,7 @@ impl Kind {
             Self::Signature(_) => "Signature",
             Self::Fn => "Fn",
             Self::Param { .. } => "Param",
+            Self::Recur { .. } => "Self",
             Self::Text(_) => "Text",
             Self::Decimal(_) => "Decimal",
             Self::Date(_) => "Date",
