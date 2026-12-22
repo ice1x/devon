@@ -817,8 +817,8 @@ mod tests {
 
     #[test]
     fn a_target_in_the_folder_wins_and_new_ones_are_listed() {
-        let folder = std::env::temp_dir().join(format!("devon-targets-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
+        let dir = tempfile::tempdir().unwrap();
+        let folder = dir.path().join("targets");
         assert_eq!(
             names(&folder),
             [
