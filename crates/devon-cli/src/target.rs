@@ -21,7 +21,12 @@ use std::collections::HashMap;
 use std::path::Path;
 
 /// Targets that come with Devon: the name, `target.txt`, the runtime.
-const BUILT_IN: [(&str, &str, &str); 9] = [
+const BUILT_IN: [(&str, &str, &str); 10] = [
+    (
+        "c",
+        include_str!("../../../targets/c/target.txt"),
+        include_str!("../../../targets/c/runtime.c"),
+    ),
     (
         "cpp",
         include_str!("../../../targets/cpp/target.txt"),
@@ -805,6 +810,7 @@ mod tests {
         assert_eq!(
             names(&folder),
             [
+                "c",
                 "cpp",
                 "csharp",
                 "go",
@@ -819,7 +825,7 @@ mod tests {
         let error = Target::load(&folder, "cobol").err().unwrap().to_string();
         assert_eq!(
             error,
-            "no target \"cobol\"; there are: rust, cpp, csharp, go, haskell, java, python, scala, typescript, unison"
+            "no target \"cobol\"; there are: rust, c, cpp, csharp, go, haskell, java, python, scala, typescript, unison"
         );
 
         copy(&folder, "python", &folder.join("python")).unwrap();
@@ -827,6 +833,7 @@ mod tests {
         assert_eq!(
             names(&folder),
             [
+                "c",
                 "cpp",
                 "csharp",
                 "go",
