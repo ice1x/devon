@@ -1,0 +1,188 @@
+Zig target of Devon. A line "== key" starts a template; it goes to the
+next such line. Devon fills in each {word} it knows. A run command of
+more than one line has one word on each line. The file is built with
+zig build-exe (Zig 0.17, with libc), then run.
+
+A node is a function that gives `Fault!Value`; `try` passes a fault
+on. Inputs are read left to right, so errors come in the same order as
+in the interpreter. A function value is a Zig function, the site and
+the frame of its outer function.
+
+A binding names a Zig function of std by its name, like `math.signbit`,
+or a function in a .zig file of your own as `path:name`. Zig imports
+only files under the folder of the main file, so each such file is
+its own module: the import line says so in a comment, and the run
+command reads it. The compiler checks the types when it builds. An error it gives is an Err for
+`Result<T, Text>`, else an error; the text is the error name.
+
+== runtime
+runtime.zig
+== extension
+zig
+== run
+sh
+-c
+zig build-exe -lc -O Debug --cache-dir "$0.cache" -femit-bin="$0.bin" $(sed -n 's|^const .* // module \(.*\)=.*|--dep \1|p' "$0") -Mmain="$0" $(sed -n 's|^const .* // module \(.*\)|-M\1|p' "$0") >&2 && exec "$0.bin" "$@"
+{file}
+== file
+{runtime}
+
+fn setup() void {
+{sites}}
+
+{functions}
+{main}
+== site
+    site({i}, "{kind}", "{hash}", {data});
+== function
+// {kind} {full}
+fn {name}(e: ?*Frame) Fault!Value {
+    _ = &e;
+    return {body};
+}
+
+== name
+n{i}
+== call
+try {name}(e)
+== list
+&.{ {items} }
+== text
+h("{hex}")
+== true
+true
+== false
+false
+== global
+std
+== data
+.nil
+== data Int
+mkInt({n})
+== data Text
+{text}
+== data Decimal
+mkDec({units}, {scale})
+== data Date
+mkDate({days})
+== data DateTime
+mkDateTime({millis}, {offset})
+== data Duration
+mkDuration({millis})
+== data Field
+mkInt({index})
+== data Parse
+{type}
+== data Money
+txt("{currency}")
+== data Round
+mkRound({places}, "{mode}")
+== data Div
+mkRound({places}, "{mode}")
+== data Param
+mkAt({depth}, {index})
+== code strict
+try strict(&T[{i}], {inputs})
+== code If
+if (truth(try {0}(e))) try {1}(e) else try {2}(e)
+== code And
+if (truth(try {0}(e))) try {1}(e) else mkBool(false)
+== code Or
+if (truth(try {0}(e))) mkBool(true) else try {1}(e)
+== code Match
+try pick(try {0}(e), &{1}, &{2}, e)
+== code Fn
+function(&T[{i}], &{0}, e)
+== code Param
+param(&T[{i}], e)
+== code Call
+try call(try {0}(e), {inputs1})
+== code Loop
+try repeat({inputs})
+== code Fold
+try fold({inputs})
+== import
+const {package} = @import("{package}"); // module {package}={path}
+== code bound
+if (called(e, &T[{i}])) try bound(&T[{i}], {result}, {gives}, {package}.{symbol}({takes})) else function(&T[{i}], &n{i}, null)
+== take
+{from}(e.?.args[{at}]),
+== from Int
+asInt
+== from Bool
+asBool
+== from Text
+asText
+== to Int
+i64
+== to Bool
+bool
+== to Text
+[]const u8
+== to Result
+{0}
+== code unbound
+try unbound(&T[{i}])
+== keep run
+kept: {
+        const s = &T[{i}];
+        if (!s.done) {
+            s.kept = {body};
+            s.done = true;
+        }
+        break :kept s.kept;
+    }
+== keep frame
+kept: {
+        const k = slot(e, {depth}, &T[{i}]);
+        if (k.* == .nil) k.* = {body};
+        break :kept k.*;
+    }
+== type Int
+txt("Int")
+== type Bool
+txt("Bool")
+== type Text
+txt("Text")
+== type Decimal
+txt("Decimal")
+== type Money
+txt("Money")
+== type Date
+txt("Date")
+== type DateTime
+txt("DateTime")
+== type Duration
+txt("Duration")
+== type Option
+ty("Option<", &.{ {0} }, ">")
+== type Result
+ty("Result<", &.{ {0}, {1} }, ">")
+== type List
+ty("List<", &.{ {0} }, ">")
+== type Tuple
+ty("(", &.{ {items} }, ")")
+== type Map
+ty("Map<", &.{ {0}, {1} }, ">")
+== plain
+Int Bool Text Result
+== program
+pub fn main(init: std.process.Init.Minimal) void {
+    setup();
+    begin({params}, &{root}, init);
+}
+== kit
+pub fn main() void {
+    setup();
+{cases}    flush();
+}
+== case
+    check({params}, &{root}, {args});
+== app
+pub fn main(init: std.process.Init.Minimal) void {
+    setup();
+{routes}    const args = init.args.toSlice(gpa) catch @panic("out of memory");
+    serve(args[1]);
+}
+== route
+    route({method}, {path}, {keys}, {body}, &{root}, {params});

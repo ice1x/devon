@@ -39,6 +39,13 @@ jobs:
           echo "fbac62b4ef3938a35f18e75d6af2548836e8967ec5c91cddf0502f95816823fe  ucm.tar.gz" | sha256sum -c
           mkdir -p "$HOME/ucm" && tar -xzf ucm.tar.gz -C "$HOME/ucm" && rm ucm.tar.gz
           echo "$HOME/ucm" >> "$GITHUB_PATH"
+      # The Zig target builds files with zig. The sum is the one on ziglang.org.
+      - name: Install zig
+        run: |
+          curl -fsSL -o zig.tar.xz https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz
+          echo "3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a  zig.tar.xz" | sha256sum -c
+          mkdir -p "$HOME/zig" && tar -xJf zig.tar.xz -C "$HOME/zig" --strip-components=1 && rm zig.tar.xz
+          echo "$HOME/zig" >> "$GITHUB_PATH"
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
