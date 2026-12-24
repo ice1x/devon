@@ -196,6 +196,9 @@ enum Command {
     Update { name: String, node: String },
     /// List the named functions of a type, like `Fn(Int) -> Int`
     Find { ty: String },
+    /// List nodes without a name that two or more nodes read: each one
+    /// is a good new function
+    Clones,
     /// Print only the nodes that differ between two nodes, and where
     Diff { old: String, new: String },
     /// Set or move a name
@@ -904,6 +907,29 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             lines.push(format!("{} found", found.len()));
             Ok(lines.join("\n"))
         }
+        // A leaf (a parameter, a constant, a signature) is cheap to repeat.
+        Command::Clones => {
+            let names: HashSet<Hash> = store.names()?.iter().map(|name| name.hash).collect();
+            let mut found = vec![];
+            for hash in store.hashes()? {
+                let leaf = stored(store, hash)?.inputs.is_empty();
+                let readers = store.dependents(hash)?.len();
+                if !leaf && readers > 1 && !names.contains(&hash) {
+                    found.push((std::cmp::Reverse(readers), hash));
+                }
+            }
+            found.sort();
+            let mut lines = vec![];
+            for (readers, hash) in &found {
+                lines.push(format!(
+                    "{}, read by {}",
+                    line(store, &known, *hash)?,
+                    readers.0
+                ));
+            }
+            lines.push(format!("{} found", found.len()));
+            Ok(lines.join("\n"))
+        }
         Command::Diff { old, new } => {
             let pair = (resolve(store, &known, &old)?, resolve(store, &known, &new)?);
             let mut found = vec![];
@@ -1228,6 +1254,43 @@ mod tests {
         assert_eq!(text, "Int is not a function type");
         let text = error(&mut store, &["find", "Fn(Int -> Int"]);
         assert_eq!(text, "\"Fn(Int -> Int\" is not a type");
+    }
+
+    #[test]
+    fn clones_lists_unnamed_nodes_that_many_nodes_read() {
+        let mut store = Memory::default();
+        let mut add = |json: &str| devon(&mut store, &["add-node", json]).unwrap();
+        let a = add(r#"{"kind": "Param", "depth": 0, "index": 0, "type": "Int"}"#);
+        let b = add(r#"{"kind": "Param", "depth": 0, "index": 1, "type": "Int"}"#);
+        let sum = add(&format!(r#"{{"kind": "Add", "inputs": ["{a}", "{b}"]}}"#));
+        // One node that reads it twice counts once.
+        let square = add(&format!(
+            r#"{{"kind": "Mul", "inputs": ["{sum}", "{sum}"]}}"#
+        ));
+        let less = add(&format!(r#"{{"kind": "Sub", "inputs": ["{sum}", "{a}"]}}"#));
+        add(&format!(
+            r#"{{"kind": "Sub", "inputs": ["{square}", "{less}"]}}"#
+        ));
+        add(&format!(
+            r#"{{"kind": "Mul", "inputs": ["{square}", "{less}"]}}"#
+        ));
+        add(&format!(r#"{{"kind": "Add", "inputs": ["{sum}", "{b}"]}}"#));
+        // Most read first. Leaves (`a` is read by 2) are not listed.
+        let text = devon(&mut store, &["clones"]).unwrap();
+        let mut two = [format!("{less} Sub"), format!("{square} Mul")];
+        two.sort();
+        let [first, second] = two;
+        assert_eq!(
+            text,
+            format!("{sum} Add, read by 3\n{first}, read by 2\n{second}, read by 2\n3 found")
+        );
+        // A named node is not a clone.
+        devon(&mut store, &["name", "sum", &sum]).unwrap();
+        let text = devon(&mut store, &["clones"]).unwrap();
+        assert!(
+            text.ends_with("\n2 found") && !text.contains("Add"),
+            "{text}"
+        );
     }
 
     #[test]

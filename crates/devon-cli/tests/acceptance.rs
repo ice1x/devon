@@ -1571,6 +1571,28 @@ fn find_lists_the_functions_of_a_type() {
 }
 
 #[test]
+fn clones_lists_code_that_two_functions_repeat() {
+    // A bug tracker: `urgent` repeats the rule of `score` instead of
+    // calling it. Equal code has one hash, so the repeat is one node.
+    let (_folder, store) = store("clones");
+    let source = "fn score(severity: Int, votes: Int) -> Int = severity * 10 + votes\n\
+                  fn urgent(severity: Int, votes: Int) -> Bool = 50 < severity * 10 + votes";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    devon(&store, &["add", &file]);
+    let text = devon(&store, &["clones"]);
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 2, "{text}");
+    assert!(lines[0].ends_with(" Add, read by 2"), "{text}");
+    assert_eq!(lines[1], "1 found");
+    // Once it has a name, it is not a clone any more.
+    let add = lines[0].split_whitespace().next().unwrap();
+    devon(&store, &["name", "weight", add]);
+    assert_eq!(devon(&store, &["clones"]), "0 found\n");
+}
+
+#[test]
 fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target() {
     // A CBT journal: the last mood is the last item of a list of any
     // type, and a tag is found in a list of any type.
