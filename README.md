@@ -22,8 +22,11 @@ The rule is saved once, as a graph in `.devon/db`, and gives the same cents in t
 
 ## Why
 
+- **One business rule, many languages.** Write a price rule once and run it in Rust, Python, Go, TypeScript and eight more languages. A kit of more than 2000 cases checks that money, rounding and dates give the same result in each of them (try `demo-money.sh`).
+- **No language lock-in.** Your rules are not tied to Java, Python or Go. Move a service to another language, and its rules come with it, with the same results. The code Devon writes for Python, Go or TypeScript is one plain file with its runtime inside: it runs without Devon.
+- **Review of code written by AI.** People own the types and the examples; AI can write the bodies. A review reads only what changed (`devon diff`, `devon draw <old> <new>`) and whether every example passes.
 - **Small context for AI agents.** An agent opens one node and sees its types and nearest neighbours. It never needs to read the whole program. This is the main reason for the project.
-- **Safe changes.** A node never changes. A change makes a new node with a new hash. Old code keeps working.
+- **Safe changes.** A node never changes. A change makes a new node with a new hash. Old code keeps working. `devon update` moves a name only if every example of every function above it still passes.
 - **Fast feedback.** Types are checked on save. The system knows what a change touches before anything runs.
 
 ## Design
@@ -629,7 +632,7 @@ Do not start before the PoC is done.
 - [x] 00090 - Idiomatic code (O3): a fold of `Int`s becomes `iter().try_fold()` in the Rust code; the kit must pass. Targets from templates keep one template for each kind of node
 - [x] 00091 - Quick start: the top of README says what to install and gives five commands from `git clone` to a first result, so a new reader runs Devon in one minute
 - [x] 00092 - Money demo: `demo-money.sh` writes one price rule (money, tax, rounding to cents) once and runs it in the interpreter, Python, Go and TypeScript; every run prints the same cents; a test runs the script
-- [ ] 00093 - Why, for people: the top of README says what Devon gives: one business rule in many languages, no language lock-in, safe changes, review of code written by AI
+- [x] 00093 - Why, for people: the top of README says what Devon gives: one business rule in many languages, no language lock-in, safe changes, review of code written by AI
 
 Rules for this stage:
 
