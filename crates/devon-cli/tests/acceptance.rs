@@ -1755,6 +1755,38 @@ fn optimize_computes_the_tax_rate_once() {
 }
 
 #[test]
+fn a_fold_of_ints_is_an_iterator_fold_in_rust() {
+    // An IT task manager: the hours of all tasks, in the interpreter
+    // and as Rust, where the fold is `iter().try_fold()`.
+    let (_folder, store) = store("fold");
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        "fn hours(tasks: List<Int>) -> Int = Fold(tasks, 0, fn(sum: Int, days: Int) -> Int = sum + days * 8)",
+    )
+    .unwrap();
+    devon(&store, &["add", &file]);
+    assert_eq!(same(&store, &["rust"], &["hours", "[1, 2, 3]"]), "48");
+    assert_eq!(same(&store, &["rust"], &["hours", "[]"]), "0");
+    let text = same(&store, &["rust"], &["hours", "[9223372036854775807]"]);
+    assert!(
+        text.ends_with("the result does not fit in its type"),
+        "{text}"
+    );
+    let source = std::fs::read_dir(
+        std::path::Path::new(&store)
+            .parent()
+            .unwrap()
+            .join("build/src/bin"),
+    )
+    .unwrap()
+    .map(|file| std::fs::read_to_string(file.unwrap().path()).unwrap())
+    .collect::<String>();
+    assert!(source.contains("items.iter().try_fold("), "{source}");
+}
+
+#[test]
 fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target() {
     // A CBT journal: the last mood is the last item of a list of any
     // type, and a tag is found in a list of any type.
