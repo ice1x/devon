@@ -199,6 +199,9 @@ enum Command {
     /// List nodes without a name that two or more nodes read: each one
     /// is a good new function
     Clones,
+    /// List nodes of known shapes: strategy, match, state machine, fold
+    /// and pipeline
+    Patterns,
     /// Print only the nodes that differ between two nodes, and where
     Diff { old: String, new: String },
     /// Set or move a name
@@ -223,6 +226,57 @@ fn resolve(store: &impl NameStore, known: &Hashes, text: &str) -> Result<Hash> {
         Some(name) => Ok(name.hash),
         None => known.find(text),
     }
+}
+
+/// The known shapes of a node, by the kinds of the node and its inputs.
+fn patterns<S: NodeStore + GraphIndex>(store: &S, hash: Hash) -> Result<Vec<&'static str>> {
+    let node = stored(store, hash)?;
+    let kind = |at: usize| -> Result<Option<Kind>> {
+        let input = node.inputs.get(at).map(|input| stored(store, *input));
+        Ok(input.transpose()?.map(|input| input.kind))
+    };
+    let mut found = vec![];
+    match node.kind {
+        Kind::Call if matches!(kind(0)?, Some(Kind::Param { .. })) => found.push("strategy"),
+        Kind::Switch => found.push("match"),
+        Kind::Loop | Kind::Fold => {
+            // The body is an `Fn`: its signature, then what it gives.
+            let body = node.inputs.get(2).map(|body| stored(store, *body));
+            let body = body
+                .transpose()?
+                .and_then(|body| body.inputs.get(1).copied());
+            let body = body.map(|body| stored(store, body)).transpose()?;
+            if body.is_some_and(|body| body.kind == Kind::Switch) {
+                found.push("state machine");
+            } else if node.kind == Kind::Fold {
+                found.push("fold");
+            }
+        }
+        _ => {}
+    }
+    if calls(store, hash)? > 2 {
+        let mut top = true;
+        for user in store.dependents(hash)? {
+            let user = stored(store, user)?;
+            top &= !(user.kind == Kind::Call && user.inputs[1..].contains(&hash));
+        }
+        found.extend(top.then_some("pipeline"));
+    }
+    Ok(found)
+}
+
+/// How many `Call` nodes are in a row from this one, each an argument of
+/// the one before.
+fn calls(store: &impl NodeStore, hash: Hash) -> Result<usize> {
+    let node = stored(store, hash)?;
+    if node.kind != Kind::Call {
+        return Ok(0);
+    }
+    let mut most = 0;
+    for input in &node.inputs[1..] {
+        most = most.max(calls(store, *input)?);
+    }
+    Ok(most + 1)
 }
 
 /// Every node that uses `old`, also through other nodes, and `old`. The
@@ -930,6 +984,21 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             lines.push(format!("{} found", found.len()));
             Ok(lines.join("\n"))
         }
+        Command::Patterns => {
+            let mut found = vec![];
+            for hash in store.hashes()? {
+                for pattern in patterns(store, hash)? {
+                    found.push((pattern, hash));
+                }
+            }
+            found.sort();
+            let mut lines = vec![];
+            for (pattern, hash) in &found {
+                lines.push(format!("{pattern}: {}", line(store, &known, *hash)?));
+            }
+            lines.push(format!("{} found", found.len()));
+            Ok(lines.join("\n"))
+        }
         Command::Diff { old, new } => {
             let pair = (resolve(store, &known, &old)?, resolve(store, &known, &new)?);
             let mut found = vec![];
@@ -1289,6 +1358,41 @@ mod tests {
         let text = devon(&mut store, &["clones"]).unwrap();
         assert!(
             text.ends_with("\n2 found") && !text.contains("Add"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn patterns_finds_known_shapes() {
+        let mut store = Memory::default();
+        let source = "fn apply(f: Fn(Int) -> Int, x: Int) -> Int = f(x)\n\
+            fn inc(n: Int) -> Int = n + 1\n\
+            fn three(n: Int) -> Int = inc(inc(inc(n)))\n\
+            fn total(items: List<Int>) -> Int = Fold(items, 0, fn(sum: Int, item: Int) -> Int = sum + item)\n\
+            fn flip(n: Int) -> Enum<Int, Int> = Loop(n, Case[0, Enum<Int, Int>](0), \
+              fn(s: Enum<Int, Int>, i: Int) -> Enum<Int, Int> = Switch(s, \
+                fn(a: Int) -> Enum<Int, Int> = Case[1, Enum<Int, Int>](a + i), \
+                fn(b: Int) -> Enum<Int, Int> = Case[0, Enum<Int, Int>](b)))";
+        syntax::add(&mut store, source).unwrap();
+        let text = devon(&mut store, &["patterns"]).unwrap();
+        let found: Vec<_> = text
+            .lines()
+            .map(|line| {
+                let (pattern, node) = line.split_once(": ").unwrap_or((line, ""));
+                (pattern, node.split_whitespace().nth(1).unwrap_or(""))
+            })
+            .collect();
+        // Only the top of a chain of calls is a pipeline.
+        assert_eq!(
+            found,
+            [
+                ("fold", "Fold"),
+                ("match", "Switch"),
+                ("pipeline", "Call"),
+                ("state machine", "Loop"),
+                ("strategy", "Call"),
+                ("5 found", "")
+            ],
             "{text}"
         );
     }

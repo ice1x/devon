@@ -51,6 +51,7 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 - `Fn` points to its signature. The body can change while the signature hash stays the same.
 - `devon find "Fn(Int) -> Int"` makes the signature node of that type and lists the named functions that point to its hash. Nothing is type-checked again.
 - `devon clones` lists nodes without a name that two or more nodes read, most read first. Equal code has one hash, so a repeat is one node, found from the graph index alone. Leaves (parameters, constants, signatures) are not listed: they are cheap to repeat.
+- `devon patterns` lists nodes of known shapes, by the kinds of a node and its inputs: strategy (a `Call` of a function parameter), match (`Switch`), state machine (a `Loop` or `Fold` whose body is a `Switch`), fold (`Fold`) and pipeline (three `Call` nodes or more, each an argument of the one before; only the top one is listed). It walks the graph through the store traits, so it works on every store.
 - A node is checked once, on save. Bad nodes are rejected, so stored code always type-checks.
 
 | Kind | Inputs | Output |
@@ -594,7 +595,7 @@ Do not start before the PoC is done.
 - [x] 00080 - Type parameters: a function can take `T` in its signature and work for any type; type parameters are positions, so names do not change the hash; in the text syntax, in every target and in the kit
 - [x] 00081 - Tests remove their temp folders: each test store is a `tempfile::TempDir`, removed when the test ends, so `cargo test` leaves nothing behind
 - [x] 00082 - Clones: `devon clones` lists nodes without a name that many nodes read; each one is a good new function
-- [ ] 00083 - Patterns: `devon patterns` walks the graph and finds known shapes: strategy (a `Call` of a function parameter), match (`Switch`), state machine (`Loop` over a `Switch`), fold (`Loop` over a list), pipeline (a chain of `Call`)
+- [x] 00083 - Patterns: `devon patterns` walks the graph and finds known shapes: strategy (a `Call` of a function parameter), match (`Switch`), state machine (`Loop` over a `Switch`), fold (`Loop` over a list), pipeline (a chain of `Call`)
 - [ ] 00084 - Match: `devon match <pattern>` finds nodes of the shape of a pattern; a hole in the pattern matches any node of its type
 - [ ] 00085 - draw.io: `devon draw <name> --depth N` writes a `.drawio` file of one function; `If` and `Switch` are diamonds, `Call` is a box with the name; nodes under a name fold into one box below depth N; cell ids are short hashes, so a new export keeps them
 - [ ] 00086 - draw.io systems: `devon draw --systems` finds groups of named functions that read each other (READS edges in drevo) and draws one box for each group; `devon draw --system <name>` draws the functions of one group
