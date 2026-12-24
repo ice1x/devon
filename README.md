@@ -468,6 +468,7 @@ fn price(amount: Decimal, rate: Decimal) -> Money = Round[2, half_even](Money[US
 - `name(args)` calls a named function or a parameter. A function calls itself by its own name: `fn fact(n: Int) -> Int = if n < 1 then 1 else n * fact(n - 1)`. `fn(x: T) -> R = ...` is a function inside a body; it calls itself with `Call(Self[0, Fn(T) -> R], x)`.
 - Every other node is `Kind[data](inputs)`: `Decimal[12.5]`, `None[Int]`, `Map[Map<Text, Int>]`, `Field[1](pair)`, `Case[1, Enum<Int, Text>](t)`, `Switch(state, fn(n: Int) -> R = ..., fn(t: Text) -> R = ...)`.
 - Text is in quotes, with `\"`, `\\` and `\n`.
+- A tuple type may name its fields: `fn net(order: (price: Decimal, count: Int)) -> Decimal = order.price * ToDecimal(order.count)`. `order.price` is `Field[0](order)`; it works on a parameter, and on its fields: `user.home.city`. Field names are labels, like parameter names: they are kept with the name, not in the hash, so the code of every target is the same. `print` gives them back. Names go in all fields of a tuple or in none; node data (`Parse[...]`) has no names.
 - One capital letter is a type parameter: `fn has(items: List<A>, x: A) -> Bool = Fold(items, 1 < 0, fn(found: Bool, item: A) -> Bool = found || item == x)`.
 - The parameter names of a function and of the functions inside it are kept with its name. So `print` gives back the text that `add` read, and that text gives the same hashes again.
 
@@ -633,7 +634,7 @@ Do not start before the PoC is done.
 - [x] 00091 - Quick start: the top of README says what to install and gives five commands from `git clone` to a first result, so a new reader runs Devon in one minute
 - [x] 00092 - Money demo: `demo-money.sh` writes one price rule (money, tax, rounding to cents) once and runs it in the interpreter, Python, Go and TypeScript; every run prints the same cents; a test runs the script
 - [x] 00093 - Why, for people: the top of README says what Devon gives: one business rule in many languages, no language lock-in, safe changes, review of code written by AI
-- [ ] 00094 - Field names: a tuple type may name its fields (`(total: Money, count: Int)`) and code may read `order.total`; names are metadata next to the code, like parameter names, so the hash stays the same; `print` gives the names back; in the text syntax and in every target
+- [x] 00094 - Field names: a tuple type may name its fields (`(total: Money, count: Int)`) and code may read `order.total`; names are metadata next to the code, like parameter names, so the hash stays the same; `print` gives the names back; in the text syntax and in every target
 - [x] 00095 - Slop check: check the Rust code for mistakes AI agents often make (lost errors, errors as text, unused code, hidden panics, blocking in async, copied code); fix them or say why they stay; rules and findings are in the drevo graph, entity "Slop audit"
 - [x] 00096 - A store error while looking for a binding is an error, not "unbound": `bound` and the binding callbacks of the interpreter, the Rust code and the targets give a `Result`
 
