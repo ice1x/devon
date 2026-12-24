@@ -73,8 +73,8 @@ impl Type {
         }))
     }
 
-    /// The types right inside this one.
-    fn inner(&self) -> Vec<&Type> {
+    /// The types right inside this one, in text order.
+    pub fn inner(&self) -> Vec<&Type> {
         match self {
             Self::Fn(signature) => signature.params.iter().chain([&signature.result]).collect(),
             Self::Option(inner) | Self::List(inner) => vec![inner],

@@ -1942,3 +1942,36 @@ fn a_typo_in_node_data_gives_its_line() {
     );
     assert!(error.ends_with("at \"[O](bug)\""), "{error}");
 }
+
+/// ERP: an order names its fields; the names change no hash and no code.
+#[test]
+fn tuple_fields_have_names_outside_the_hash() {
+    let (_folder, store) = store("fields");
+    let named = "fn net(order: (price: Decimal, count: Int, tax: Decimal)) -> Decimal = order.price * ToDecimal(order.count)";
+    let plain =
+        "fn plain(o: (Decimal, Int, Decimal)) -> Decimal = Field[0](o) * ToDecimal(Field[1](o))";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, format!("{named}\n{plain}")).unwrap();
+    let added = devon(&store, &["add", &file]);
+    let hashes: Vec<_> = added
+        .lines()
+        .map(|line| line.split(" -> ").nth(1))
+        .collect();
+    assert_eq!(hashes[0], hashes[1], "{added}");
+    assert_eq!(devon(&store, &["print", "net"]).trim_end(), named);
+    assert_eq!(devon(&store, &["print", "plain"]).trim_end(), plain);
+    let shown = devon(&store, &["show", "net"]);
+    assert!(
+        shown.contains(r#"{"name":"net","params":["order"]}"#),
+        "{shown}"
+    );
+    let order = "(2.50, 3, 0.19)";
+    assert_eq!(devon(&store, &["run", "net", order]), "7.5\n");
+    for target in ["python", "go", "typescript"] {
+        assert_eq!(
+            devon(&store, &["run", "--target", target, "net", order]),
+            "7.5\n"
+        );
+    }
+}

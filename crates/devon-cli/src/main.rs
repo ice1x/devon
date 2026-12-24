@@ -459,11 +459,9 @@ fn line(store: &(impl NodeStore + NameStore), known: &Hashes, hash: Hash) -> Res
     }
     for name in store.names()?.iter().filter(|name| name.hash == hash) {
         line += &format!(" = {}", name.name);
-        if !name.params.is_empty() {
-            line += &format!(
-                "({})",
-                name.params[..count.min(name.params.len())].join(", ")
-            );
+        let params = param_names(name);
+        if !params.is_empty() {
+            line += &format!("({})", params[..count.min(params.len())].join(", "));
         }
     }
     Ok(line)
@@ -548,6 +546,12 @@ fn params(store: &impl NodeStore, hash: Hash) -> Result<(Type, Vec<Type>)> {
 /// to the store, like the build folder.
 fn targets(build: &Path) -> PathBuf {
     build.with_file_name("targets")
+}
+
+/// The parameter names kept with a name, without the field names.
+fn param_names(name: &Name) -> Vec<&str> {
+    let names = name.params.iter().filter(|param| !param.starts_with('('));
+    names.map(String::as_str).collect()
 }
 
 fn bound<S: NodeStore + NameStore>(
@@ -1164,7 +1168,7 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             // Names are labels next to the node, not a part of it.
             let names = store.names()?.into_iter().filter(|name| name.hash == hash);
             let names: Vec<_> = names
-                .map(|name| json!({ "name": name.name, "params": name.params }))
+                .map(|name| json!({ "name": name.name, "params": param_names(&name) }))
                 .collect();
             if !names.is_empty() {
                 json["names"] = names.into();
