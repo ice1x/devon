@@ -594,7 +594,7 @@ Do not start before the PoC is done.
 - [x] 00080 - Type parameters: a function can take `T` in its signature and work for any type; type parameters are positions, so names do not change the hash; in the text syntax, in every target and in the kit
 - [x] 00081 - Tests remove their temp folders: each test store is a `tempfile::TempDir`, removed when the test ends, so `cargo test` leaves nothing behind
 - [x] 00082 - Clones: `devon clones` lists nodes without a name that many nodes read; each one is a good new function
-- [ ] 00083 - Patterns: `devon patterns` finds known shapes with Cypher queries on the drevo store: strategy (a `Call` of a function parameter), match (`Switch`), state machine (`Loop` over a `Switch`), fold (`Loop` over a list), pipeline (a chain of `Call`)
+- [ ] 00083 - Patterns: `devon patterns` walks the graph and finds known shapes: strategy (a `Call` of a function parameter), match (`Switch`), state machine (`Loop` over a `Switch`), fold (`Loop` over a list), pipeline (a chain of `Call`)
 - [ ] 00084 - Match: `devon match <pattern>` finds nodes of the shape of a pattern; a hole in the pattern matches any node of its type
 - [ ] 00085 - draw.io: `devon draw <name> --depth N` writes a `.drawio` file of one function; `If` and `Switch` are diamonds, `Call` is a box with the name; nodes under a name fold into one box below depth N; cell ids are short hashes, so a new export keeps them
 - [ ] 00086 - draw.io systems: `devon draw --systems` finds groups of named functions that read each other (READS edges in drevo) and draws one box for each group; `devon draw --system <name>` draws the functions of one group
@@ -602,6 +602,9 @@ Do not start before the PoC is done.
 - [ ] 00088 - Optimize (O1): `devon optimize <name>` rewrites the graph: computes constants, drops dead code, puts small functions in place; a rule never hides an error (`x * 0` stays if `x` can fail); the new graph must pass the examples and the kit; the result is kept as a record "optimized H is H2", and optimizing H2 gives H2
 - [ ] 00089 - Typed Rust (O2): `--target rust` uses Rust types in place of one `Value` type where the type is known; the kit must pass, and `sum_to 3000000` must be faster than 0.28 s
 - [ ] 00090 - Idiomatic code (O3): a target can have a template for a pattern of 00083, so a fold becomes `iter().fold()` in Rust; the kit must pass
+- [ ] 00091 - Quick start: the top of README says what to install and gives five commands from `git clone` to a first result, so a new reader runs Devon in one minute
+- [ ] 00092 - Money demo: `demo-money.sh` writes one price rule (money, tax, rounding to cents) once and runs it in the interpreter, Python, Go and TypeScript; every run prints the same cents; a test runs the script
+- [ ] 00093 - Why, for people: the top of README says what Devon gives: one business rule in many languages, no language lock-in, safe changes, review of code written by AI
 
 Rules for this stage:
 
