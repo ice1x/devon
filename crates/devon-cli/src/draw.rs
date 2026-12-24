@@ -1,10 +1,10 @@
-//! A function as a draw.io diagram.
+//! Functions as draw.io diagrams.
 
 use crate::short::Hashes;
 use crate::{line, stored};
 use devon_core::{Hash, Kind};
 use devon_store::{NameStore, NodeStore, Result};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// A draw.io file of the function `root`, one row for each step down. A
 /// named function inside is one box when it is `depth` names down. Cell
@@ -41,12 +41,8 @@ pub fn draw(
             };
             // The line without the short hash in front.
             let line = line(store, known, hash)?;
-            let label = escape(line.split_once(' ').map_or(&*line, |(_, rest)| rest));
-            cells.push(format!(
-                r#"<mxCell id="{hash}" value="{label}" style="{shape}whiteSpace=wrap;" vertex="1" parent="1"><mxGeometry x="{}" y="{}" width="160" height="60" as="geometry"/></mxCell>"#,
-                x * 200,
-                y * 120
-            ));
+            let label = line.split_once(' ').map_or(&*line, |(_, rest)| rest);
+            cells.push(vertex(&hash.to_string(), label, shape, (x, y)));
             if folded {
                 continue;
             }
@@ -62,16 +58,135 @@ pub fn draw(
         }
         row = below;
     }
-    // Data goes from an input up to the node that reads it.
     for (from, to, at) in edges.iter().filter(|(from, ..)| placed.contains_key(from)) {
-        cells.push(format!(
-            r#"<mxCell id="{from}-{to}-{at}" value="{at}" style="endArrow=classic;" edge="1" parent="1" source="{from}" target="{to}"><mxGeometry relative="1" as="geometry"/></mxCell>"#
-        ));
+        cells.push(edge(*from, *to, at));
     }
-    Ok(format!(
-        "<mxfile><diagram name=\"{root}\"><mxGraphModel><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/>\n{}\n</root></mxGraphModel></diagram></mxfile>\n",
+    Ok(file(&cells))
+}
+
+/// One box for each group of named functions that read each other.
+pub fn systems(store: &(impl NodeStore + NameStore)) -> Result<String> {
+    let (labels, groups, _) = graph(store)?;
+    let mut cells = vec![];
+    for (place, group) in groups.iter().enumerate() {
+        let mut names: Vec<_> = group.iter().map(|hash| &*labels[hash]).collect();
+        names.sort();
+        let id = group.iter().min().ok_or("a group is never empty")?;
+        cells.push(vertex(&id.to_string(), &names.join(", "), "", grid(place)));
+    }
+    Ok(file(&cells))
+}
+
+/// The functions of the group of `member`, with an arrow from each one
+/// to each one that reads it.
+pub fn system(store: &(impl NodeStore + NameStore), member: Hash) -> Result<String> {
+    let (labels, groups, reads) = graph(store)?;
+    let group = groups.iter().find(|group| group.contains(&member));
+    let group = group.ok_or(format!("{member} has no name"))?;
+    let mut cells = vec![];
+    for (place, hash) in group.iter().enumerate() {
+        cells.push(vertex(&hash.to_string(), &labels[hash], "", grid(place)));
+    }
+    for (user, used) in group
+        .iter()
+        .flat_map(|user| reads[user].iter().map(move |used| (user, used)))
+    {
+        cells.push(edge(*used, *user, ""));
+    }
+    Ok(file(&cells))
+}
+
+/// The names of each named node, the groups that read each other (the
+/// parts of the graph of named nodes, if arrows had no direction), and
+/// the named nodes that each one reads.
+type Graph = (
+    BTreeMap<Hash, String>,
+    Vec<BTreeSet<Hash>>,
+    BTreeMap<Hash, BTreeSet<Hash>>,
+);
+
+fn graph(store: &(impl NodeStore + NameStore)) -> Result<Graph> {
+    let mut labels: BTreeMap<Hash, String> = BTreeMap::new();
+    for name in store.names()? {
+        let label = labels.entry(name.hash).or_default();
+        if !label.is_empty() {
+            *label += " = ";
+        }
+        *label += &name.name;
+    }
+    let mut reads = BTreeMap::new();
+    let mut near: BTreeMap<Hash, BTreeSet<Hash>> = BTreeMap::new();
+    for function in labels.keys() {
+        let used = named_inputs(store, &labels, *function)?;
+        for other in &used {
+            near.entry(*function).or_default().insert(*other);
+            near.entry(*other).or_default().insert(*function);
+        }
+        reads.insert(*function, used);
+    }
+    let mut groups: Vec<BTreeSet<Hash>> = vec![];
+    for start in labels.keys() {
+        if groups.iter().any(|group| group.contains(start)) {
+            continue;
+        }
+        let (mut group, mut todo) = (BTreeSet::new(), vec![*start]);
+        while let Some(hash) = todo.pop() {
+            if group.insert(hash) {
+                todo.extend(near.get(&hash).into_iter().flatten());
+            }
+        }
+        groups.push(group);
+    }
+    Ok((labels, groups, reads))
+}
+
+/// The named nodes that `function` reads, through nodes without a name.
+fn named_inputs(
+    store: &impl NodeStore,
+    labels: &BTreeMap<Hash, String>,
+    function: Hash,
+) -> Result<BTreeSet<Hash>> {
+    let (mut found, mut seen) = (BTreeSet::new(), HashSet::new());
+    let mut todo = stored(store, function)?.inputs;
+    while let Some(hash) = todo.pop() {
+        if !seen.insert(hash) || hash == function {
+            continue;
+        }
+        if labels.contains_key(&hash) {
+            found.insert(hash);
+        } else {
+            todo.extend(stored(store, hash)?.inputs);
+        }
+    }
+    Ok(found)
+}
+
+/// Four boxes in a row.
+fn grid(place: usize) -> (usize, usize) {
+    (place % 4, place / 4)
+}
+
+fn vertex(id: &str, label: &str, shape: &str, (x, y): (usize, usize)) -> String {
+    format!(
+        r#"<mxCell id="{id}" value="{}" style="{shape}whiteSpace=wrap;" vertex="1" parent="1"><mxGeometry x="{}" y="{}" width="160" height="60" as="geometry"/></mxCell>"#,
+        escape(label),
+        x * 200,
+        y * 120
+    )
+}
+
+/// Data goes from `from` to the node `to` that reads it.
+fn edge(from: Hash, to: Hash, label: &str) -> String {
+    format!(
+        r#"<mxCell id="{from}-{to}-{label}" value="{label}" style="endArrow=classic;" edge="1" parent="1" source="{from}" target="{to}"><mxGeometry relative="1" as="geometry"/></mxCell>"#
+    )
+}
+
+fn file(cells: &[String]) -> String {
+    format!(
+        "<mxfile><diagram><mxGraphModel><root><mxCell id=\"0\"/><mxCell id=\"1\" parent=\"0\"/>\n{}\n</root></mxGraphModel></diagram></mxfile>\n",
         cells.join("\n")
-    ))
+    )
 }
 
 fn escape(text: &str) -> String {
@@ -124,6 +239,46 @@ mod tests {
         assert!(!xml.contains(r#"value="Add""#), "{xml}");
         let (xml, _) = drawn(source, "three", 1);
         assert!(xml.contains(r#"value="Add""#), "{xml}");
+    }
+
+    const SYSTEMS: &str = "fn inc(n: Int) -> Int = n + 1\n\
+        fn three(n: Int) -> Int = inc(inc(inc(n)))\n\
+        fn total(items: List<Int>) -> Int = Fold(items, 0, fn(sum: Int, item: Int) -> Int = sum + item)\n\
+        fn words(text: Text) -> Int = Size(Split(text, \" \"))\n\
+        fn long(text: Text) -> Bool = 300 < words(text)\n\
+        fn short(text: Text) -> Bool = words(text) < 10";
+
+    fn store() -> Memory {
+        let mut store = Memory::default();
+        syntax::add(&mut store, SYSTEMS).unwrap();
+        store
+    }
+
+    #[test]
+    fn systems_are_groups_of_functions_that_read_each_other() {
+        let xml = systems(&store()).unwrap();
+        assert_eq!(xml.matches(r#"vertex="1""#).count(), 3, "{xml}");
+        assert_eq!(xml.matches(r#"edge="1""#).count(), 0, "{xml}");
+        for label in ["inc, three", "total", "long, short, words"] {
+            assert!(xml.contains(&format!(r#"value="{label}""#)), "{xml}");
+        }
+    }
+
+    #[test]
+    fn a_system_is_its_functions_and_who_reads_whom() {
+        let store = store();
+        let words = store.name("words").unwrap().unwrap().hash;
+        let long = store.name("long").unwrap().unwrap().hash;
+        let xml = system(&store, long).unwrap();
+        assert_eq!(xml.matches(r#"vertex="1""#).count(), 3, "{xml}");
+        assert_eq!(xml.matches(r#"edge="1""#).count(), 2, "{xml}");
+        assert!(
+            xml.contains(&format!(r#"source="{words}" target="{long}""#)),
+            "{xml}"
+        );
+        let total = store.name("total").unwrap().unwrap().hash;
+        let xml = system(&store, total).unwrap();
+        assert_eq!(xml.matches(r#"vertex="1""#).count(), 1, "{xml}");
     }
 
     #[test]

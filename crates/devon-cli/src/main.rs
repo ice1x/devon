@@ -208,10 +208,16 @@ enum Command {
     Match { pattern: String },
     /// Print a function as a draw.io file
     Draw {
-        node: String,
+        node: Option<String>,
         /// How many names down to open named functions
         #[arg(long, default_value_t = 0)]
         depth: u32,
+        /// Draw one box for each group of functions that read each other
+        #[arg(long)]
+        systems: bool,
+        /// Draw the functions of the group of this name
+        #[arg(long)]
+        system: Option<String>,
     },
     /// Print only the nodes that differ between two nodes, and where
     Diff { old: String, new: String },
@@ -1064,11 +1070,21 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             lines.push(format!("{} found", lines.len()));
             Ok(lines.join("\n"))
         }
-        Command::Draw { node, depth } => {
-            let hash = resolve(store, &known, &node)?;
-            Ok(draw::draw(store, &known, hash, depth)?
-                .trim_end()
-                .to_owned())
+        Command::Draw {
+            node,
+            depth,
+            systems,
+            system,
+        } => {
+            let xml = match (node, systems, system) {
+                (Some(node), false, None) => {
+                    draw::draw(store, &known, resolve(store, &known, &node)?, depth)?
+                }
+                (None, true, None) => draw::systems(store)?,
+                (None, false, Some(name)) => draw::system(store, resolve(store, &known, &name)?)?,
+                _ => return Err("give one of: a name, --systems, --system <name>".into()),
+            };
+            Ok(xml.trim_end().to_owned())
         }
         Command::Diff { old, new } => {
             let pair = (resolve(store, &known, &old)?, resolve(store, &known, &new)?);

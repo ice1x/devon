@@ -1675,6 +1675,31 @@ fn draw_writes_a_draw_io_file_that_keeps_its_ids() {
 }
 
 #[test]
+fn draw_systems_shows_groups_of_functions() {
+    // A CBT journal: mood rules read one level; sleep is apart.
+    let (_folder, store) = store("systems");
+    let source = "fn level(mood: Int) -> Int = mood * 10\n\
+                  fn good(mood: Int) -> Bool = 50 < level(mood)\n\
+                  fn bad(mood: Int) -> Bool = level(mood) < 20\n\
+                  fn rested(hours: Int) -> Bool = 7 < hours";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    devon(&store, &["add", &file]);
+    let all = devon(&store, &["draw", "--systems"]);
+    assert_eq!(all.matches(r#"vertex="1""#).count(), 2, "{all}");
+    assert!(all.contains(r#"value="bad, good, level""#), "{all}");
+    assert!(all.contains(r#"value="rested""#), "{all}");
+    let one = devon(&store, &["draw", "--system", "good"]);
+    assert_eq!(one.matches(r#"vertex="1""#).count(), 3, "{one}");
+    assert_eq!(one.matches(r#"edge="1""#).count(), 2, "{one}");
+    assert_eq!(
+        fail(&store, &["draw"]),
+        "error: give one of: a name, --systems, --system <name>"
+    );
+}
+
+#[test]
 fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target() {
     // A CBT journal: the last mood is the last item of a list of any
     // type, and a tag is found in a list of any type.
