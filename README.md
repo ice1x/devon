@@ -633,6 +633,7 @@ Do not start before the PoC is done.
 - [x] 00091 - Quick start: the top of README says what to install and gives five commands from `git clone` to a first result, so a new reader runs Devon in one minute
 - [x] 00092 - Money demo: `demo-money.sh` writes one price rule (money, tax, rounding to cents) once and runs it in the interpreter, Python, Go and TypeScript; every run prints the same cents; a test runs the script
 - [x] 00093 - Why, for people: the top of README says what Devon gives: one business rule in many languages, no language lock-in, safe changes, review of code written by AI
+- [ ] 00094 - Field names: a tuple type may name its fields (`(total: Money, count: Int)`) and code may read `order.total`; names are metadata next to the code, like parameter names, so the hash stays the same; `print` gives the names back; in the text syntax and in every target
 
 Rules for this stage:
 
