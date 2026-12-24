@@ -947,7 +947,7 @@ pub fn check(target: Option<&Target>, folder: &Path) -> Result<usize> {
     let get = |hash| store.node(hash);
     let got = match target {
         Some(target) => {
-            let source = target.kit(&get, &cases, &|_| None)?;
+            let source = target.kit(&get, &cases, &|_| Ok(None))?;
             build::script(folder, target, "kit", &source, &[])?
         }
         None => build::run(folder, "kit", &generate_kit(&get, &cases)?, &[])?,
