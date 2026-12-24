@@ -1787,6 +1787,39 @@ fn a_fold_of_ints_is_an_iterator_fold_in_rust() {
 }
 
 #[test]
+fn the_quick_start_of_the_readme_works() {
+    // Each command of the block, after the clone and the build, must
+    // print what its comment says.
+    let readme = include_str!("../../../README.md");
+    let block = readme.split("## Quick start").nth(1).unwrap();
+    let block = block
+        .split("```sh\n")
+        .nth(1)
+        .unwrap()
+        .split("```")
+        .next()
+        .unwrap();
+    let (folder, store) = store("quick-start");
+    let mut checked = 0;
+    for line in block.lines().filter(|line| !line.starts_with("git clone")) {
+        let (command, want) = line.split_once("  # ").unwrap_or((line, ""));
+        let command = command.replace("target/debug/devon", r#""$DEVON" --store "$STORE""#);
+        let printed = output(
+            Command::new("sh")
+                .args(["-c", &command])
+                .current_dir(folder.path())
+                .env("DEVON", DEVON)
+                .env("STORE", &store),
+        );
+        if !want.is_empty() {
+            assert_eq!(printed.trim(), want.trim(), "{line}");
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 3);
+}
+
+#[test]
 fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target() {
     // A CBT journal: the last mood is the last item of a list of any
     // type, and a tag is found in a list of any type.

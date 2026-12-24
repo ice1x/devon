@@ -6,6 +6,20 @@ This file is the only source of truth for the design and the tasks. Code rules a
 
 Name: the first trees appeared in the Devonian period, and drevo means "tree". It also reads as "dev on".
 
+## Quick start
+
+You need [Rust](https://rustup.rs). Other languages are needed only to run code in them (here: Python 3).
+
+```sh
+git clone https://github.com/ice1x/devon && cd devon && cargo build
+echo 'fn price(amount: Decimal, rate: Decimal) -> Money = Round[2, half_even](Money[USD](amount) * rate)' > price.dv
+target/debug/devon add price.dv                          # price -> 33d1ba81
+target/debug/devon run price 10.555 1.2                  # 12.67 USD
+target/debug/devon run --target python price 10.555 1.2  # 12.67 USD
+```
+
+The rule is saved once, as a graph in `.devon/db`, and gives the same cents in the interpreter and in Python. Try `devon print price`, `devon draw price > price.drawio` or `devon --help` next.
+
 ## Why
 
 - **Small context for AI agents.** An agent opens one node and sees its types and nearest neighbours. It never needs to read the whole program. This is the main reason for the project.
@@ -608,7 +622,7 @@ Do not start before the PoC is done.
 - [x] 00088 - Optimize (O1): `devon optimize <name>` rewrites the graph: computes constants, drops dead code; a rule never hides an error (`x * 0` stays if `x` can fail); the new graph must pass the examples and the kit; the result is kept as a record "optimized H is H2", and optimizing H2 gives H2
 - [x] 00089 - Typed Rust (O2): `--target rust` uses Rust types in place of one `Value` type where the type is known; the kit must pass, and `sum_to 3000000` must be faster than 0.28 s
 - [x] 00090 - Idiomatic code (O3): a fold of `Int`s becomes `iter().try_fold()` in the Rust code; the kit must pass. Targets from templates keep one template for each kind of node
-- [ ] 00091 - Quick start: the top of README says what to install and gives five commands from `git clone` to a first result, so a new reader runs Devon in one minute
+- [x] 00091 - Quick start: the top of README says what to install and gives five commands from `git clone` to a first result, so a new reader runs Devon in one minute
 - [ ] 00092 - Money demo: `demo-money.sh` writes one price rule (money, tax, rounding to cents) once and runs it in the interpreter, Python, Go and TypeScript; every run prints the same cents; a test runs the script
 - [ ] 00093 - Why, for people: the top of README says what Devon gives: one business rule in many languages, no language lock-in, safe changes, review of code written by AI
 
