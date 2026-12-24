@@ -292,8 +292,9 @@ impl<'a, S: NodeStore + GraphIndex + NameStore> Reader<'a, S> {
         if self.rest().starts_with('[') {
             let end = self.rest().find(']').ok_or_else(|| self.error("\"]\""))?;
             let data = self.rest()[1..end].to_string();
+            set_data(&mut json, kind, &data)
+                .map_err(|error| self.error(&format!("data of {kind} ({error})")))?;
             self.at += end + 1;
-            set_data(&mut json, kind, &data)?;
         }
         let inputs: Vec<_> = self.args()?.iter().map(Hash::to_string).collect();
         json["inputs"] = inputs.into();
@@ -664,6 +665,8 @@ fn size(n: Int) -> Int = Switch(Case[0, Enum<Int, Text>](n), fn(x: Int) -> Int =
         assert!(error("fn f(x: Int) -> Int = x +\nfn").starts_with("line 2: want"));
         assert!(error("fn f(x: Int) -> Int = nope").contains("a known name or kind"));
         assert!(error("fn f(x: Nope) -> Int = x").starts_with("line 1: want a type"));
+        let bad_data = error("fn f(x: (Int, Int)) -> Int =\n Field[é](x)");
+        assert!(bad_data.starts_with("line 2: want"), "{bad_data}");
         assert!(error("fn f(x: Int) -> Bool = x + 1").contains("Bool"));
     }
 }
