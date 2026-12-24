@@ -6,8 +6,8 @@ mod host;
 pub use host::{FUNCTIONS, HostFn, TARGET, host};
 
 use devon_core::{
-    Checker, Currency, Date, DateTime, Decimal, Duration, Hash, Kind, Lookup, Node, Type,
-    TypeError, divide,
+    Checker, Currency, Date, DateTime, Decimal, Duration, Hash, Kind, Lookup, Node, StoreError,
+    Type, TypeError, divide,
 };
 use std::{cell::RefCell, collections::HashMap, error::Error, fmt, rc::Rc};
 
@@ -460,7 +460,7 @@ pub struct Interpreter<'a> {
 }
 
 /// Gives the real function that an external node is bound to.
-pub type Bindings<'a> = &'a dyn Fn(Hash) -> Option<HostFn>;
+pub type Bindings<'a> = &'a dyn Fn(Hash) -> Result<Option<HostFn>, StoreError>;
 
 /// Where the result of a node is kept.
 #[derive(Clone, Copy)]
@@ -708,7 +708,13 @@ impl<'a> Interpreter<'a> {
                 })
             }
             Kind::Signature(_) => Err(fail(Fault::Unchecked)),
-            Kind::External(_) => match self.bindings.and_then(|bindings| bindings(hash)) {
+            Kind::External(_) => match self
+                .bindings
+                .map(|bindings| bindings(hash))
+                .transpose()
+                .map_err(|error| EvalError::Store(error.to_string()))?
+                .flatten()
+            {
                 Some(host) => {
                     let (function, body, env) = (hash, Body::Host(host), None);
                     Ok(Value::Fn(Rc::new(Closure {
@@ -1983,13 +1989,15 @@ mod tests {
         let length = external(&mut g, "length", Type::Int);
         let broken = external(&mut g, "broken", Type::Int);
         let parse = external(&mut g, "parse", Type::result(Type::Int, Type::Text));
-        let bindings = move |hash| -> Option<HostFn> {
-            match hash {
+        let lost = external(&mut g, "lost", Type::Int);
+        let bindings = move |hash| -> Result<Option<HostFn>, StoreError> {
+            Ok(match hash {
                 hash if hash == length => host("text.length").map(|(_, call)| call),
                 hash if hash == parse => host("int.parse").map(|(_, call)| call),
                 hash if hash == broken => Some(|_| Err("no network".into())),
+                hash if hash == lost => return Err("disk is gone".into()),
                 _ => None,
-            }
+            })
         };
         let run = |g: &Graph, hash| {
             let get = |h| g.0.node(h);
@@ -2013,6 +2021,9 @@ mod tests {
         let failed = g.add(Kind::Call, &[broken, word]);
         let text = format!("External {broken:?}: the bound function failed: no network");
         assert_eq!(run(&g, failed), text);
+        // A store error is not read as "no binding".
+        let failed = g.add(Kind::Call, &[lost, word]);
+        assert_eq!(run(&g, failed), "store error: disk is gone");
     }
 
     #[test]

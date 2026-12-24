@@ -550,11 +550,21 @@ fn targets(build: &Path) -> PathBuf {
     build.with_file_name("targets")
 }
 
-fn bound<S: NodeStore + NameStore>(store: &S, target: &str, external: Hash) -> Option<String> {
-    let name = store.name(&binding_name(target, external)).ok()??;
-    match store.node(name.hash).ok()??.kind {
-        Kind::Binding { function, .. } => Some(function),
-        _ => None,
+fn bound<S: NodeStore + NameStore>(
+    store: &S,
+    target: &str,
+    external: Hash,
+) -> Result<Option<String>> {
+    let Some(name) = store.name(&binding_name(target, external))? else {
+        return Ok(None);
+    };
+    match store
+        .node(name.hash)?
+        .ok_or("a name points to a node that is not stored")?
+        .kind
+    {
+        Kind::Binding { function, .. } => Ok(Some(function)),
+        _ => Ok(None),
     }
 }
 
@@ -562,7 +572,12 @@ fn bound<S: NodeStore + NameStore>(store: &S, target: &str, external: Hash) -> O
 /// its name.
 fn execute<S: NodeStore + NameStore>(store: &S, hash: Hash, args: Vec<Value>) -> Result<Value> {
     let get = |hash| store.node(hash);
-    let bindings = |external| host(&bound(store, TARGET, external)?).map(|(_, call)| call);
+    let bindings = |external| {
+        let function = bound(store, TARGET, external)?;
+        Ok(function
+            .and_then(|function| host(&function))
+            .map(|(_, call)| call))
+    };
     let mut interpreter = Interpreter::new(&get).with_bindings(&bindings);
     Ok(interpreter.run_program(hash, args)?)
 }

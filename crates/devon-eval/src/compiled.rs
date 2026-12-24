@@ -7,7 +7,7 @@
 
 use crate::{Body, Closure, Fault, Frame, frame, host, strict};
 pub use crate::{Env, EvalError, Value};
-use devon_core::{Checker, Hash, Kind, Lookup, Node, Signature, Type};
+use devon_core::{Checker, Hash, Kind, Lookup, Node, Signature, StoreError, Type};
 use std::{cell::OnceCell, collections::HashMap, fmt::Write, process::ExitCode, rc::Rc};
 
 pub type R = Result<Value, EvalError>;
@@ -346,14 +346,13 @@ pub fn plan(get: Lookup, programs: &[Hash]) -> Result<Plan, EvalError> {
     Ok((nodes.into_iter().map(step).collect(), roots))
 }
 
+/// Gives the function that an external node is bound to, if there is one.
+pub type Bound<'a> = &'a dyn Fn(Hash) -> Result<Option<String>, StoreError>;
+
 /// The Rust source of a program. `bound` gives the name of the host
 /// function that an external node is bound to. The same program and
 /// bindings always give the same source.
-pub fn generate(
-    get: Lookup,
-    program: Hash,
-    bound: &dyn Fn(Hash) -> Option<String>,
-) -> Result<String, EvalError> {
+pub fn generate(get: Lookup, program: Hash, bound: Bound) -> Result<String, EvalError> {
     let (mut out, roots) = functions(get, &[program], bound)?;
     let (root, ty) = &roots[0];
     let signature = signature(ty);
@@ -368,7 +367,7 @@ pub fn generate(
 /// The source of the test kit: each program and the text of its arguments.
 pub fn generate_kit(get: Lookup, cases: &[(Hash, Vec<String>)]) -> Result<String, EvalError> {
     let programs: Vec<_> = cases.iter().map(|(program, _)| *program).collect();
-    let (mut out, roots) = functions(get, &programs, &|_| None)?;
+    let (mut out, roots) = functions(get, &programs, &|_| Ok(None))?;
     out += "fn main() {\n    kit(&[\n";
     for ((root, ty), (_, args)) in roots.iter().zip(cases) {
         writeln!(out, "        (&{:?}, n{root}, &{args:?}),", signature(ty)).unwrap();
@@ -452,7 +451,7 @@ fn typed_code(i: usize, step: &Step, typed: &[Option<&str>]) -> Option<String> {
 fn functions(
     get: Lookup,
     programs: &[Hash],
-    bound: &dyn Fn(Hash) -> Option<String>,
+    bound: Bound,
 ) -> Result<(String, Vec<(usize, Type)>), EvalError> {
     let (steps, roots) = plan(get, programs)?;
     let mut out = String::from(
@@ -590,10 +589,12 @@ fn functions(
                 )
             }
             Kind::Fold => format!("T[{i}].fold({})", run(0)),
-            Kind::External(_) => match bound(*hash) {
-                Some(function) => format!("T[{i}].bound({function:?})"),
-                None => format!("T[{i}].unbound()"),
-            },
+            Kind::External(_) => {
+                match bound(*hash).map_err(|error| EvalError::Store(error.to_string()))? {
+                    Some(function) => format!("T[{i}].bound({function:?})"),
+                    None => format!("T[{i}].unbound()"),
+                }
+            }
             Kind::Signature(_) | Kind::Binding { .. } | Kind::Route(_) => {
                 let (hash, kind, fault) = (*hash, node.kind.name(), Fault::Unchecked);
                 return Err(EvalError::Node { hash, kind, fault });
@@ -626,7 +627,7 @@ mod tests {
     use std::sync::LazyLock;
 
     fn source(g: &Graph, program: Hash) -> Result<String, EvalError> {
-        generate(&|hash| g.0.node(hash), program, &|_| None)
+        generate(&|hash| g.0.node(hash), program, &|_| Ok(None))
     }
 
     /// The body of the function of node `index`.
@@ -801,9 +802,13 @@ mod tests {
         let external = g.add(Kind::External(Box::new(external)), &[signature]);
         let text = source(&g, external).unwrap();
         assert_eq!(body(&text, 0), "T[0].unbound()");
-        let bound = |hash| (hash == external).then(|| "text.length".to_string());
+        let bound = |hash| Ok((hash == external).then(|| "text.length".to_string()));
         let text = generate(&|hash| g.0.node(hash), external, &bound).unwrap();
         assert_eq!(body(&text, 0), "T[0].bound(\"text.length\")");
+        let lost = generate(&|hash| g.0.node(hash), external, &|_| {
+            Err("disk is gone".into())
+        });
+        assert_eq!(lost, Err(EvalError::Store("disk is gone".into())));
     }
 
     #[test]
