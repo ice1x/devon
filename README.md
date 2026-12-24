@@ -55,6 +55,7 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 - `devon match <function>` lists nodes of the shape of the body of a function. Each parameter is a hole: it matches any node of its type, and the same node at each place it is used. So `fn with_tax(price: Decimal) -> Decimal = price * Decimal[1.2]` finds every place that adds this tax, whatever the price is made of.
 - `devon draw <name> [--depth N] > f.drawio` prints a function as a [draw.io](https://www.drawio.com) file: one row for each step down, an arrow from each input to the node that reads it, the input place on the arrow. `If` and `Switch` are diamonds, parameters are ovals. A named function inside is one box with its name; `--depth N` opens N names down. Signatures are not drawn. Cell ids are full hashes, so a new export keeps them.
 - `devon draw --systems` draws one box for each group of named functions that read each other (a part of the graph of names, if arrows had no direction). `devon draw --system <name>` draws the functions of the group of a name, with an arrow from each function to each one that reads it.
+- `devon draw <old> <new>` draws `new` and colors the nodes that `old` does not have: a changed node and every node above it up to the function, as each of them has a new hash.
 - A node is checked once, on save. Bad nodes are rejected, so stored code always type-checks.
 
 | Kind | Inputs | Output |
@@ -602,7 +603,7 @@ Do not start before the PoC is done.
 - [x] 00084 - Match: `devon match <pattern>` finds nodes of the shape of a pattern; a hole in the pattern matches any node of its type
 - [x] 00085 - draw.io: `devon draw <name> --depth N` writes a `.drawio` file of one function; `If` and `Switch` are diamonds, `Call` is a box with the name; nodes under a name fold into one box below depth N; cell ids are short hashes, so a new export keeps them
 - [x] 00086 - draw.io systems: `devon draw --systems` finds groups of named functions that read each other (READS edges in drevo) and draws one box for each group; `devon draw --system <name>` draws the functions of one group
-- [ ] 00087 - draw.io diff: `devon draw <old> <new>` colors the nodes that differ, as in `devon diff`
+- [x] 00087 - draw.io diff: `devon draw <old> <new>` colors the nodes that differ, as in `devon diff`
 - [ ] 00088 - Optimize (O1): `devon optimize <name>` rewrites the graph: computes constants, drops dead code, puts small functions in place; a rule never hides an error (`x * 0` stays if `x` can fail); the new graph must pass the examples and the kit; the result is kept as a record "optimized H is H2", and optimizing H2 gives H2
 - [ ] 00089 - Typed Rust (O2): `--target rust` uses Rust types in place of one `Value` type where the type is known; the kit must pass, and `sum_to 3000000` must be faster than 0.28 s
 - [ ] 00090 - Idiomatic code (O3): a target can have a template for a pattern of 00083, so a fold becomes `iter().fold()` in Rust; the kit must pass

@@ -8,14 +8,18 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// A draw.io file of the function `root`, one row for each step down. A
 /// named function inside is one box when it is `depth` names down. Cell
-/// ids are full hashes, so a new export keeps them.
+/// ids are full hashes, so a new export keeps them. With an `old`
+/// function, the nodes it does not have are colored: a changed node and
+/// every node above it, as each has a new hash.
 pub fn draw(
     store: &(impl NodeStore + NameStore),
     known: &Hashes,
     root: Hash,
     depth: u32,
+    old: Option<Hash>,
 ) -> Result<String> {
     let named: HashSet<Hash> = store.names()?.iter().map(|name| name.hash).collect();
+    let before = old.map(|old| below(store, old)).transpose()?;
     let mut placed = HashMap::new();
     let (mut cells, mut edges) = (vec![], vec![]);
     let mut row = vec![(root, depth)];
@@ -39,6 +43,10 @@ pub fn draw(
                 Kind::Param { .. } => "ellipse;",
                 _ => "rounded=1;",
             };
+            let changed = before
+                .as_ref()
+                .is_some_and(|before| !before.contains(&hash));
+            let shape = &format!("{}{shape}", if changed { "fillColor=#ffe6cc;" } else { "" });
             // The line without the short hash in front.
             let line = line(store, known, hash)?;
             let label = line.split_once(' ').map_or(&*line, |(_, rest)| rest);
@@ -161,6 +169,17 @@ fn named_inputs(
     Ok(found)
 }
 
+/// `hash` and every node it reads, also through other nodes.
+fn below(store: &impl NodeStore, hash: Hash) -> Result<HashSet<Hash>> {
+    let (mut seen, mut todo) = (HashSet::new(), vec![hash]);
+    while let Some(hash) = todo.pop() {
+        if seen.insert(hash) {
+            todo.extend(stored(store, hash)?.inputs);
+        }
+    }
+    Ok(seen)
+}
+
 /// Four boxes in a row.
 fn grid(place: usize) -> (usize, usize) {
     (place % 4, place / 4)
@@ -207,7 +226,7 @@ mod tests {
         syntax::add(&mut store, source).unwrap();
         let root = store.name(name).unwrap().unwrap().hash;
         let known = Hashes(store.hashes().unwrap());
-        (draw(&store, &known, root, depth).unwrap(), root)
+        (draw(&store, &known, root, depth, None).unwrap(), root)
     }
 
     #[test]
@@ -279,6 +298,20 @@ mod tests {
         let total = store.name("total").unwrap().unwrap().hash;
         let xml = system(&store, total).unwrap();
         assert_eq!(xml.matches(r#"vertex="1""#).count(), 1, "{xml}");
+    }
+
+    #[test]
+    fn a_change_colors_the_nodes_the_old_function_does_not_have() {
+        let mut store = Memory::default();
+        let source = "fn old(n: Int) -> Int = n * 10 + 1\nfn new(n: Int) -> Int = n * 10 + 2";
+        syntax::add(&mut store, source).unwrap();
+        let [old, new] = ["old", "new"].map(|name| store.name(name).unwrap().unwrap().hash);
+        let known = Hashes(store.hashes().unwrap());
+        let xml = draw(&store, &known, new, 0, Some(old)).unwrap();
+        // The new constant, and the nodes above it up to the function.
+        assert_eq!(xml.matches("fillColor").count(), 3, "{xml}");
+        assert!(xml.contains(r#"value="Int 2" style="fillColor"#), "{xml}");
+        assert!(xml.contains(r#"value="Int 10" style="rounded"#), "{xml}");
     }
 
     #[test]

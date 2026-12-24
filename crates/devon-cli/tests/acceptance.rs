@@ -1700,6 +1700,25 @@ fn draw_systems_shows_groups_of_functions() {
 }
 
 #[test]
+fn draw_colors_what_changed() {
+    // An IT task manager: the team adds more spare hours to an
+    // estimate, and the reviewer sees the change on the drawing.
+    let (_folder, store) = store("draw-diff");
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, "fn estimate(days: Int) -> Int = days * 8 + 4").unwrap();
+    let added = devon(&store, &["add", &file]);
+    let old = added.trim().split(" -> ").nth(1).unwrap().to_owned();
+    std::fs::write(&file, "fn estimate(days: Int) -> Int = days * 8 + 6").unwrap();
+    devon(&store, &["add", &file]);
+    let xml = devon(&store, &["draw", &old, "estimate"]);
+    // The new constant, `Add` and the function.
+    assert_eq!(xml.matches("fillColor").count(), 3, "{xml}");
+    assert!(xml.contains(r#"value="Int 6" style="fillColor"#), "{xml}");
+    assert!(xml.contains(r#"value="Mul" style="rounded"#), "{xml}");
+}
+
+#[test]
 fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target() {
     // A CBT journal: the last mood is the last item of a list of any
     // type, and a tag is found in a list of any type.
