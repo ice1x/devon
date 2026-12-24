@@ -637,6 +637,11 @@ Do not start before the PoC is done.
 - [x] 00094 - Field names: a tuple type may name its fields (`(total: Money, count: Int)`) and code may read `order.total`; names are metadata next to the code, like parameter names, so the hash stays the same; `print` gives the names back; in the text syntax and in every target
 - [x] 00095 - Slop check: check the Rust code for mistakes AI agents often make (lost errors, errors as text, unused code, hidden panics, blocking in async, copied code); fix them or say why they stay; rules and findings are in the drevo graph, entity "Slop audit"
 - [x] 00096 - A store error while looking for a binding is an error, not "unbound": `bound` and the binding callbacks of the interpreter, the Rust code and the targets give a `Result`
+- [ ] 00097 - Type names: `type Order = (price: Decimal, count: Int)` in the text syntax names a type, with its field names; the name is a record next to the code, the hash uses only the structure; functions may use `Order`; `print` writes the name back
+- [ ] 00098 - Fields of any value: `.price` works after a call, a field or brackets (`total(o).amount`), when the type of the value is a tuple with names, not only after a parameter
+- [ ] 00099 - More patterns: `devon patterns` also finds decorator (a function that takes a function and gives a function), command (functions kept in a list, tuple or map) and template method (a named function that calls a function parameter between fixed steps)
+- [ ] 00100 - Import check: `devon import-check <name> -- <old command>` runs every example of a name on the old code (a command that takes the arguments and prints the result) and on the graph; it passes only if every line is the same, as the rule "Import of old code" says
+- [ ] 00101 - A flag after the arguments: `devon run net "(2.50, 3, 0.19)" --target python` gives a clear error ("put --target before the name") instead of reading `--target` as an argument
 
 Rules for this stage:
 
