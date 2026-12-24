@@ -1645,6 +1645,36 @@ fn match_finds_every_place_with_the_tax_rule() {
 }
 
 #[test]
+fn draw_writes_a_draw_io_file_that_keeps_its_ids() {
+    // A book editor: a chapter is long when it has many words. The
+    // author draws the rule, adds more code, and draws it again.
+    let (_folder, store) = store("draw");
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        "fn words(text: Text) -> Int = Size(Split(text, \" \"))\n\
+         fn long(text: Text) -> Bool = 300 < words(text)",
+    )
+    .unwrap();
+    devon(&store, &["add", &file]);
+    let first = devon(&store, &["draw", "long"]);
+    assert!(
+        first.starts_with("<mxfile>") && first.ends_with("</mxfile>\n"),
+        "{first}"
+    );
+    assert!(
+        first.contains(r#"value="Fn = words(text)" style="shape=process;"#),
+        "{first}"
+    );
+    assert!(!first.contains("Split"), "{first}");
+    std::fs::write(&file, "fn title(text: Text) -> Text = text").unwrap();
+    devon(&store, &["add", &file]);
+    assert_eq!(devon(&store, &["draw", "long"]), first);
+    assert!(devon(&store, &["draw", "long", "--depth", "1"]).contains(r#"value="Split""#));
+}
+
+#[test]
 fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target() {
     // A CBT journal: the last mood is the last item of a list of any
     // type, and a tag is found in a list of any type.

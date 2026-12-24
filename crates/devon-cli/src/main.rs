@@ -1,6 +1,7 @@
 //! The `devon` command-line tool.
 
 mod build;
+mod draw;
 mod json;
 mod kit;
 mod records;
@@ -205,6 +206,13 @@ enum Command {
     /// List nodes of the shape of the body of a function: each parameter
     /// is a hole that matches any node of its type
     Match { pattern: String },
+    /// Print a function as a draw.io file
+    Draw {
+        node: String,
+        /// How many names down to open named functions
+        #[arg(long, default_value_t = 0)]
+        depth: u32,
+    },
     /// Print only the nodes that differ between two nodes, and where
     Diff { old: String, new: String },
     /// Set or move a name
@@ -1055,6 +1063,12 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             lines.sort();
             lines.push(format!("{} found", lines.len()));
             Ok(lines.join("\n"))
+        }
+        Command::Draw { node, depth } => {
+            let hash = resolve(store, &known, &node)?;
+            Ok(draw::draw(store, &known, hash, depth)?
+                .trim_end()
+                .to_owned())
         }
         Command::Diff { old, new } => {
             let pair = (resolve(store, &known, &old)?, resolve(store, &known, &new)?);
