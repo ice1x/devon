@@ -209,6 +209,8 @@ enum Command {
     /// Print a function as a draw.io file
     Draw {
         node: Option<String>,
+        /// A new version of `node`: draw it, and color what changed
+        new: Option<String>,
         /// How many names down to open named functions
         #[arg(long, default_value_t = 0)]
         depth: u32,
@@ -1072,13 +1074,21 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
         }
         Command::Draw {
             node,
+            new,
             depth,
             systems,
             system,
         } => {
             let xml = match (node, systems, system) {
                 (Some(node), false, None) => {
-                    draw::draw(store, &known, resolve(store, &known, &node)?, depth)?
+                    let node = resolve(store, &known, &node)?;
+                    match new {
+                        Some(new) => {
+                            let new = resolve(store, &known, &new)?;
+                            draw::draw(store, &known, new, depth, Some(node))?
+                        }
+                        None => draw::draw(store, &known, node, depth, None)?,
+                    }
                 }
                 (None, true, None) => draw::systems(store)?,
                 (None, false, Some(name)) => draw::system(store, resolve(store, &known, &name)?)?,
