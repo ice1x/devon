@@ -1820,6 +1820,26 @@ fn the_quick_start_of_the_readme_works() {
 }
 
 #[test]
+fn the_money_demo_gives_the_same_cents_in_four_languages() {
+    // An ERP system: one price rule, written once.
+    let (_folder, store) = store("money-demo");
+    let printed = script("demo-money.sh", &store);
+    let want = [
+        ("total 19.99 3 0.19", "71.36 EUR"),
+        // A half cent goes to the even cent.
+        ("total 0.125 1 0", "0.12 EUR"),
+        ("total 0.135 1 0", "0.14 EUR"),
+    ];
+    let lines: Vec<_> = printed.lines().collect();
+    assert_eq!(lines.len(), want.len(), "{printed}");
+    for (line, (case, cents)) in lines.iter().zip(want) {
+        let runs =
+            ["interpreter", "python", "go", "typescript"].map(|run| format!("{run} {cents}"));
+        assert_eq!(*line, format!("{case}: {}", runs.join(", ")));
+    }
+}
+
+#[test]
 fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target() {
     // A CBT journal: the last mood is the last item of a list of any
     // type, and a tag is found in a list of any type.
