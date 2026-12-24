@@ -9,7 +9,7 @@ mod time;
 mod types;
 
 pub use bytes::{DecodeError, VERSION};
-pub use check::{Checked, Checker, Free, Lookup, Problem, TypeError};
+pub use check::{Checked, Checker, Free, Lookup, Problem, StoreError, TypeError};
 pub use decimal::{Currency, Decimal, MAX_SCALE, Rounding, divide};
 pub use hash::{BadHash, Hash};
 pub use node::{External, Kind, Node, Route};

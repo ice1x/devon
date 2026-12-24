@@ -5,8 +5,11 @@ use crate::{Hash, Kind, Node, Signature, Type};
 use std::collections::{BTreeMap, HashMap};
 use std::{error::Error, fmt};
 
+/// An error of the store a node is read from.
+pub type StoreError = Box<dyn Error + Send + Sync>;
+
 /// How the checker reads a node. `None` means the node is not stored.
-pub type Lookup<'a> = &'a dyn Fn(Hash) -> Result<Option<Node>, Box<dyn Error + Send + Sync>>;
+pub type Lookup<'a> = &'a dyn Fn(Hash) -> Result<Option<Node>, StoreError>;
 
 /// Why a node does not type-check.
 #[derive(Debug, PartialEq, Eq)]

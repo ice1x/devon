@@ -14,7 +14,7 @@
 //! `from <Type>` and `to <Type>` templates (see `targets/unison`).
 
 use devon_core::{Hash, Kind, Lookup, Node, Route, Type};
-use devon_eval::compiled::{Keep, Step, plan};
+use devon_eval::compiled::{Bound, Keep, Step, plan};
 use devon_eval::{EvalError, Fault};
 use devon_store::Result;
 use std::collections::HashMap;
@@ -78,9 +78,6 @@ const BUILT_IN: [(&str, &str, &str); 11] = [
         include_str!("../../../targets/zig/runtime.zig"),
     ),
 ];
-
-/// Gives the function that an external node is bound to in this target.
-pub type Bound<'a> = &'a dyn Fn(Hash) -> Option<String>;
 
 pub struct Target {
     pub name: String,
@@ -297,7 +294,7 @@ impl Target {
                         .ty(&signature.result)
                         .filter(|_| types.clone().all(|ty| self.plain(ty)));
                     let result = result.ok_or_else(|| missing(*hash, node))?;
-                    let function = bound(*hash);
+                    let function = bound(*hash)?;
                     let code = if function.is_some() {
                         "code bound"
                     } else {
@@ -652,7 +649,7 @@ mod tests {
         let pick = g.add(Kind::If, &[less, word, word]);
 
         let get = |hash| g.0.node(hash);
-        let source = python().program(&get, pick, &|_| None).unwrap();
+        let source = python().program(&get, pick, &|_| Ok(None)).unwrap();
         let site = |kind: &str, hash: Hash, data: &str| {
             format!("    Site(\"{kind}\", \"{hash:?}\", {data}),")
         };
@@ -678,7 +675,7 @@ mod tests {
         );
 
         // A function as a program: `start` gets the types of its parameters.
-        let source = python().program(&get, twice, &|_| None).unwrap();
+        let source = python().program(&get, twice, &|_| Ok(None)).unwrap();
         assert_eq!(lines(&source).last(), Some(&"    start([\"Int\"], n2)"));
     }
 
@@ -701,18 +698,20 @@ mod tests {
         let find = external(&mut g, vec![Type::Text, Type::Bool], result);
         let get = |hash| g.0.node(hash);
         let source = |bound: Bound| python().program(&get, find, bound).unwrap();
-        let unbound = source(&|_| None);
+        let unbound = source(&|_| Ok(None));
         assert!(unbound.contains("    return T[0].unbound()\n"), "{unbound}");
         assert!(unbound.ends_with("    start([\"Text\", \"Bool\"], n0)\n"));
-        let bound = source(&|_| Some("re:match".into()));
+        let bound = source(&|_| Ok(Some("re:match".into())));
         let name = "bytes.fromhex(\"72653a6d61746368\").decode()";
         let ty = "(\"Result\", (\"Option\", \"Int\"), \"Text\")";
         assert!(bound.contains(&format!("    return T[0].bound({name}, {ty})\n")));
+        let lost = python().program(&get, find, &|_| Err("disk is gone".into()));
+        assert_eq!(lost.unwrap_err().to_string(), "disk is gone");
 
         // Python has no exact Devon decimal to give to a binding.
         let decimal = external(&mut g, vec![Type::Decimal], Type::Int);
         let get = |hash| g.0.node(hash);
-        let error = python().program(&get, decimal, &|_| None).unwrap_err();
+        let error = python().program(&get, decimal, &|_| Ok(None)).unwrap_err();
         let end = ": the python target does not have this node yet";
         assert_eq!(error.to_string(), format!("External {decimal:?}{end}"));
     }
@@ -736,14 +735,14 @@ mod tests {
 
         let go = Target::load(Path::new("/no/folder"), "go").unwrap();
         let bound = |hash| {
-            Some(
+            Ok(Some(
                 if hash == upper {
                     "strings:ToUpper"
                 } else {
                     "strings:ToLower"
                 }
                 .into(),
-            )
+            ))
         };
         let source = go.program(&|hash| g.0.node(hash), both, &bound).unwrap();
         assert_eq!(
@@ -762,7 +761,7 @@ mod tests {
         let result = Type::result(Type::Int, Type::Text);
         let find = external(&mut g, vec![Type::Text, Type::option(Type::Bool)], result);
         let unison = Target::load(Path::new("/no/folder"), "unison").unwrap();
-        let bound = |_| Some("/a/find.u:find".into());
+        let bound = |_| Ok(Some("/a/find.u:find".into()));
         let source = unison
             .program(&|hash| g.0.node(hash), find, &bound)
             .unwrap();
@@ -793,7 +792,7 @@ mod tests {
             (route("GET", "/b/{}", &[], false), same),
         ];
         let source = python()
-            .app(&|hash| g.0.node(hash), &routes, &|_| None)
+            .app(&|hash| g.0.node(hash), &routes, &|_| Ok(None))
             .unwrap();
         let hex = |text: &str| python().text(text).unwrap();
         let (get, p, root) = (hex("GET"), hex("P"), hex("/"));
