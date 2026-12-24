@@ -5,8 +5,8 @@
 //! and the rules with the interpreter, so both modes give the same
 //! results.
 
-pub use crate::Env;
-use crate::{Body, Closure, EvalError, Fault, Frame, Value, frame, host, strict};
+use crate::{Body, Closure, Fault, Frame, frame, host, strict};
+pub use crate::{Env, EvalError, Value};
 use devon_core::{Checker, Hash, Kind, Lookup, Node, Signature, Type};
 use std::{cell::OnceCell, collections::HashMap, fmt::Write, process::ExitCode, rc::Rc};
 
@@ -150,6 +150,24 @@ impl Site {
         items
             .iter()
             .try_fold(start, |value, item| apply(&body, vec![value, item.clone()]))
+    }
+
+    /// The `Int` in a value.
+    pub fn whole(&self, value: Value) -> Result<i64, EvalError> {
+        match value {
+            Value::Int(n) => Ok(n),
+            _ => Err(self.fail(Fault::Unchecked)),
+        }
+    }
+
+    /// An `Int` rule in typed code: `done` is its result, or `None` when
+    /// it does not fit. Then the rule of the node gives the same error as
+    /// in the interpreter.
+    pub fn int(&self, a: i64, b: i64, done: Option<i64>) -> Result<i64, EvalError> {
+        match done {
+            Some(n) => Ok(n),
+            None => self.whole(self.strict(&[Value::Int(a), Value::Int(b)])?),
+        }
     }
 
     /// Keep one result for each frame at this depth.
@@ -360,6 +378,67 @@ fn signature(ty: &Type) -> Vec<u8> {
     }
 }
 
+/// The Rust type of each node that has typed code: `i64` or `bool`.
+/// Only plain rules on `Int` and `Bool` have it, and a parameter only
+/// if it is one of the two `Int`s of a loop body.
+fn typed(get: Lookup, steps: &[Step]) -> Result<Vec<Option<&'static str>>, EvalError> {
+    let mut checker = Checker::new(get);
+    let mut types: Vec<Option<&'static str>> = vec![];
+    for step in steps {
+        let ty = checker.check_part(step.hash).map(|checked| checked.ty);
+        let ty = match ty {
+            Ok(Type::Int) => "i64",
+            Ok(Type::Bool) => "bool",
+            _ => {
+                types.push(None);
+                continue;
+            }
+        };
+        let of: Vec<_> = step.inputs.iter().map(|input| types[*input]).collect();
+        let all = |want| of.iter().all(|ty| *ty == Some(want));
+        let fits = match step.node.kind {
+            Kind::Int(_) => true,
+            Kind::Param {
+                depth: 0, index, ..
+            } => index < 2 && ty == "i64",
+            Kind::Add | Kind::Sub | Kind::Mul | Kind::Less => all("i64"),
+            Kind::Equal => all("i64") || all("bool"),
+            Kind::Not | Kind::And | Kind::Or => all("bool"),
+            Kind::If => of[0] == Some("bool") && of[1] == Some(ty) && of[2] == Some(ty),
+            _ => false,
+        };
+        types.push(fits.then_some(ty));
+    }
+    Ok(types)
+}
+
+/// The body of the typed function of a node, if it has one.
+fn typed_code(i: usize, step: &Step, typed: &[Option<&str>]) -> Option<String> {
+    typed[i]?;
+    let t = |at: usize| format!("t{}(p)", step.inputs[at]);
+    let rule = |op: &str| {
+        format!(
+            "let (a, b) = ({}?, {}?);\n    T[{i}].int(a, b, a.{op}(b))",
+            t(0),
+            t(1)
+        )
+    };
+    Some(match &step.node.kind {
+        Kind::Int(n) => format!("Ok({n}_i64)"),
+        Kind::Param { index, .. } => format!("Ok(p[{index}])"),
+        Kind::Add => rule("checked_add"),
+        Kind::Sub => rule("checked_sub"),
+        Kind::Mul => rule("checked_mul"),
+        Kind::Less => format!("Ok({}? < {}?)", t(0), t(1)),
+        Kind::Equal => format!("Ok({}? == {}?)", t(0), t(1)),
+        Kind::Not => format!("Ok(!{}?)", t(0)),
+        Kind::And => format!("Ok({}? && {}?)", t(0), t(1)),
+        Kind::Or => format!("Ok({}? || {}?)", t(0), t(1)),
+        Kind::If => format!("if {}? {{ {} }} else {{ {} }}", t(0), t(1), t(2)),
+        _ => return None,
+    })
+}
+
 /// The table and one function for each node of some programs.
 fn functions(
     get: Lookup,
@@ -368,13 +447,24 @@ fn functions(
 ) -> Result<(String, Vec<(usize, Type)>), EvalError> {
     let (steps, roots) = plan(get, programs)?;
     let mut out = String::from(
-        "// Made by Devon. Do not edit.\n#![allow(unused_variables)]\nuse devon_eval::compiled::*;\n\n\
+        "// Made by Devon. Do not edit.\n#![allow(unused_variables, dead_code)]\nuse devon_eval::compiled::*;\n\n\
          static T: std::sync::LazyLock<Vec<Site>> = std::sync::LazyLock::new(|| {\n    sites(&[\n",
     );
     for step in &steps {
         writeln!(out, "        &{:?},", step.node.to_bytes()).unwrap();
     }
     out += "    ])\n});\n\n";
+    let typed = typed(get, &steps)?;
+    for (i, step) in steps.iter().enumerate() {
+        if let Some(code) = typed_code(i, step, &typed) {
+            let ty = typed[i].unwrap_or_default();
+            writeln!(
+                out,
+                "fn t{i}(p: &[i64; 2]) -> Result<{ty}, EvalError> {{\n    {code}\n}}\n"
+            )
+            .unwrap();
+        }
+    }
     for (
         i,
         Step {
@@ -463,6 +553,18 @@ fn functions(
             Kind::Param { .. } => format!("T[{i}].param(e)"),
             Kind::Recur { .. } => format!("T[{i}].me(e)"),
             Kind::Call => format!("T[{i}].call({}(e)?, vec![{}])", code(0), run(1)),
+            // A body of `Int`s that reads only its own parameters runs
+            // as a Rust loop.
+            Kind::Loop
+                if steps[inputs[2]].node.kind == Kind::Fn
+                    && typed[steps[inputs[2]].inputs[0]] == Some("i64") =>
+            {
+                let (count, start, body) = (code(0), code(1), steps[inputs[2]].inputs[0]);
+                format!(
+                    "let (count, start) = (T[{i}].whole({count}(e)?)?, T[{i}].whole({start}(e)?)?);\n    \
+                     (0..count).try_fold(start, |value, step| t{body}(&[value, step])).map(Value::Int)"
+                )
+            }
             Kind::Loop => format!("T[{i}].repeat({})", run(0)),
             Kind::Fold => format!("T[{i}].fold({})", run(0)),
             Kind::External(_) => match bound(*hash) {
@@ -594,6 +696,29 @@ mod tests {
         );
         assert!(
             text.contains("    T[7].repeat(n0(e)?, n1(e)?, n6(e)?)\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_loop_of_ints_is_a_rust_loop() {
+        // sum_to(n) = Loop(n, 0, fn(total, i) = total + i)
+        let mut g = Graph::default();
+        let (total, i) = (g.param(0, 0), g.param(0, 1));
+        let sum = g.add(Kind::Add, &[total, i]);
+        let step = g.function(2, Type::Int, sum);
+        let zero = g.int(0);
+        let all = g.add(Kind::Loop, &[total, zero, step]);
+        let program = g.function(1, Type::Int, all);
+        let text = source(&g, program).unwrap();
+        // Typed code: `i64` in place of `Value`, and a `for` loop.
+        assert!(text.contains("fn t3(p: &[i64; 2]) -> Result<i64, EvalError> {\n    let (a, b) = (t0(p)?, t2(p)?);"), "{text}");
+        assert!(
+            text.contains("fn t2(p: &[i64; 2]) -> Result<i64, EvalError> {\n    Ok(p[1])"),
+            "{text}"
+        );
+        assert!(
+            text.contains("(0..count).try_fold(start, |value, step| t3(&[value, step]))"),
             "{text}"
         );
     }

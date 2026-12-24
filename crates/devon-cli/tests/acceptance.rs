@@ -603,6 +603,15 @@ fn generated_code_gives_the_same_results_as_the_interpreter() {
     assert_eq!(every(&store, &["max", "-1", "-9"]), "-1");
     assert_eq!(every(&store, &["factorial", "20"]), "2432902008176640000");
     assert_eq!(every(&store, &["sum_to", "1000"]), "500500");
+    // The loop of `sum_to` is a Rust loop of `i64`: it was 0.28 s.
+    let start = std::time::Instant::now();
+    let sum = devon(&store, &["run", "--target", "rust", "sum_to", "3000000"]);
+    assert_eq!(sum, "4500001500000\n");
+    assert!(
+        start.elapsed().as_secs_f64() < 0.28,
+        "{:?}",
+        start.elapsed()
+    );
     let text = every(&store, &["factorial", "30"]);
     assert!(
         text.ends_with(": the result does not fit in its type"),

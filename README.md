@@ -272,12 +272,12 @@ Three roles. Each is a Rust trait with an in-memory version (for tests) and a dr
 `devon run --target rust <program> [args]` makes Rust from the graph, builds it with cargo and runs it. It gives the same results and the same errors as the interpreter.
 
 - Each node becomes one Rust function. Control nodes (`If`, `Match`, `Call`, `Loop`, `Fn`, `Param`, `Self`) become plain Rust code. The rules of all other nodes are one function, `strict`, used by both modes, so the two modes cannot drift apart.
-- The generated code keeps the values of the interpreter (one `Value` type). Typed Rust would be faster, but it is not needed yet.
+- The generated code keeps the values of the interpreter (one `Value` type), with one exception (level O2): plain rules on `Int` and `Bool` (`Add`, `Sub`, `Mul`, `Less`, `Equal`, `Not`, `And`, `Or`, `If`, constants, and the two parameters of a loop body) also get a typed function on `i64` and `bool`. A `Loop` whose body is all typed runs as a Rust loop. When a number does not fit, the rule of the node gives the error, so it is the same as in the interpreter.
 - Results are kept like in the interpreter, but only where a node can be asked for again: a node read once in its own frame is not kept.
 - Builds are cached by hash. All programs are in one cargo project, `build/` next to the store, one file `src/bin/p<hash>.rs` each. The same program with the same bindings is built once; the runtime is built once for all programs.
 - A bound external node calls its host function directly.
 - It needs cargo and the Devon source folder the tool was built from.
-- Measured: `sum_to 3000000` takes 1.15 s in the interpreter and 0.28 s compiled.
+- Measured: `sum_to 3000000` takes 1.15 s in the interpreter, 0.28 s compiled with `Value`, and less than 0.01 s as a typed Rust loop.
 
 Code: `crates/devon-eval/src/compiled.rs` (generator and runtime), `crates/devon-cli/src/build.rs` (cargo).
 
@@ -606,7 +606,7 @@ Do not start before the PoC is done.
 - [x] 00086 - draw.io systems: `devon draw --systems` finds groups of named functions that read each other (READS edges in drevo) and draws one box for each group; `devon draw --system <name>` draws the functions of one group
 - [x] 00087 - draw.io diff: `devon draw <old> <new>` colors the nodes that differ, as in `devon diff`
 - [x] 00088 - Optimize (O1): `devon optimize <name>` rewrites the graph: computes constants, drops dead code; a rule never hides an error (`x * 0` stays if `x` can fail); the new graph must pass the examples and the kit; the result is kept as a record "optimized H is H2", and optimizing H2 gives H2
-- [ ] 00089 - Typed Rust (O2): `--target rust` uses Rust types in place of one `Value` type where the type is known; the kit must pass, and `sum_to 3000000` must be faster than 0.28 s
+- [x] 00089 - Typed Rust (O2): `--target rust` uses Rust types in place of one `Value` type where the type is known; the kit must pass, and `sum_to 3000000` must be faster than 0.28 s
 - [ ] 00090 - Idiomatic code (O3): a target can have a template for a pattern of 00083, so a fold becomes `iter().fold()` in Rust; the kit must pass
 - [ ] 00091 - Quick start: the top of README says what to install and gives five commands from `git clone` to a first result, so a new reader runs Devon in one minute
 - [ ] 00092 - Money demo: `demo-money.sh` writes one price rule (money, tax, rounding to cents) once and runs it in the interpreter, Python, Go and TypeScript; every run prints the same cents; a test runs the script
