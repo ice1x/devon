@@ -30,7 +30,7 @@ pub fn run(folder: &Path, name: &str, source: &str, args: &[String]) -> Result<S
         )?;
         // Use the same versions of other crates as this tool.
         if !lock.exists() {
-            fs::copy(format!("{SOURCE}/Cargo.lock"), lock).ok();
+            fs::copy(format!("{SOURCE}/Cargo.lock"), lock)?;
         }
         fs::write(&file, source)?;
         let mut cargo = Command::new("cargo");

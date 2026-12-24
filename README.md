@@ -634,6 +634,7 @@ Do not start before the PoC is done.
 - [x] 00092 - Money demo: `demo-money.sh` writes one price rule (money, tax, rounding to cents) once and runs it in the interpreter, Python, Go and TypeScript; every run prints the same cents; a test runs the script
 - [x] 00093 - Why, for people: the top of README says what Devon gives: one business rule in many languages, no language lock-in, safe changes, review of code written by AI
 - [ ] 00094 - Field names: a tuple type may name its fields (`(total: Money, count: Int)`) and code may read `order.total`; names are metadata next to the code, like parameter names, so the hash stays the same; `print` gives the names back; in the text syntax and in every target
+- [x] 00095 - Slop check: check the Rust code for mistakes AI agents often make (lost errors, errors as text, unused code, hidden panics, blocking in async, copied code); fix them or say why they stay; rules and findings are in the drevo graph, entity "Slop audit"
 
 Rules for this stage:
 
