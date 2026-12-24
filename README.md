@@ -474,6 +474,11 @@ Code: `crates/devon-cli/src/syntax.rs`.
 
 `demo.sh` builds `add`, `max`, `factorial` and `sum_to` with the tool, names them and runs them.
 `demo-change.sh` then gives `factorial` a new body: the name moves to a new hash, and the old hash still runs.
+`demo-money.sh` writes one price rule (money, tax, rounding to cents) once and runs it in the interpreter, Python, Go and TypeScript. Every run prints the same cents, also for a half cent, which goes to the even cent:
+
+```
+total 0.125 1 0: interpreter 0.12 EUR, python 0.12 EUR, go 0.12 EUR, typescript 0.12 EUR
+```
 
 ```
 cargo build && ./demo.sh && ./demo-change.sh
@@ -623,7 +628,7 @@ Do not start before the PoC is done.
 - [x] 00089 - Typed Rust (O2): `--target rust` uses Rust types in place of one `Value` type where the type is known; the kit must pass, and `sum_to 3000000` must be faster than 0.28 s
 - [x] 00090 - Idiomatic code (O3): a fold of `Int`s becomes `iter().try_fold()` in the Rust code; the kit must pass. Targets from templates keep one template for each kind of node
 - [x] 00091 - Quick start: the top of README says what to install and gives five commands from `git clone` to a first result, so a new reader runs Devon in one minute
-- [ ] 00092 - Money demo: `demo-money.sh` writes one price rule (money, tax, rounding to cents) once and runs it in the interpreter, Python, Go and TypeScript; every run prints the same cents; a test runs the script
+- [x] 00092 - Money demo: `demo-money.sh` writes one price rule (money, tax, rounding to cents) once and runs it in the interpreter, Python, Go and TypeScript; every run prints the same cents; a test runs the script
 - [ ] 00093 - Why, for people: the top of README says what Devon gives: one business rule in many languages, no language lock-in, safe changes, review of code written by AI
 
 Rules for this stage:
