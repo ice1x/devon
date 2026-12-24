@@ -203,6 +203,7 @@ pub fn once(kept: &'static std::thread::LocalKey<Kept>, run: impl FnOnce() -> R)
         return Ok(value);
     }
     let value = run()?;
+    // This fails only if `run` kept the value first; code is pure, so it is the same value.
     kept.with(|kept| kept.set(value.clone())).ok();
     Ok(value)
 }

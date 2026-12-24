@@ -199,19 +199,6 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
             ],
         ),
     ];
-    // Each text is read as an argument, by Parse, and shown again by Show.
-    for (ty, texts) in read {
-        let same = kit.same(ty.clone());
-        let text = kit.param(0, 0, Type::Text);
-        let parse = kit.add(Kind::Parse(ty.clone()), &[text]);
-        let parse = kit.function(vec![Type::Text], Type::option(ty.clone()), parse);
-        let x = kit.param(0, 0, ty.clone());
-        let show = kit.add(Kind::Show, &[x]);
-        let show = kit.function(vec![ty], Type::Text, show);
-        for program in [same, parse, show] {
-            cases.extend(texts.iter().map(|text| (program, vec![text.to_string()])));
-        }
-    }
 
     // Compound values: text inside them is quoted, other values end
     // before ",", ")" or "]".
@@ -286,18 +273,6 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         ),
         (Type::list(Type::Bool), &["[true, false]", "[True]", "[]"]),
     ];
-    for (ty, texts) in compound {
-        let same = kit.same(ty.clone());
-        let text = kit.param(0, 0, Type::Text);
-        let parse = kit.add(Kind::Parse(ty.clone()), &[text]);
-        let parse = kit.function(vec![Type::Text], Type::option(ty.clone()), parse);
-        let x = kit.param(0, 0, ty.clone());
-        let show = kit.add(Kind::Show, &[x]);
-        let show = kit.function(vec![ty], Type::Text, show);
-        for program in [same, parse, show] {
-            cases.extend(texts.iter().map(|text| (program, vec![text.to_string()])));
-        }
-    }
 
     // Maps: keys in order, each once; a DateTime value has ":" inside.
     let words = Type::map(Type::Text, Type::Int);
@@ -336,7 +311,8 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
             &[r#"[{}, {1: "}"}]"#],
         ),
     ];
-    for (ty, texts) in maps {
+    // Each text is read as an argument, by Parse, and shown again by Show.
+    for (ty, texts) in read.into_iter().chain(compound).chain(maps) {
         let same = kit.same(ty.clone());
         let text = kit.param(0, 0, Type::Text);
         let parse = kit.add(Kind::Parse(ty.clone()), &[text]);
@@ -649,9 +625,7 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
     let double = kit.add(Kind::Add, &[x, x]);
     let double = kit.function(vec![Type::Int], Type::Int, double);
     let length = kit.add(Kind::Int(-1), &[]);
-    let text = kit.param(0, 0, Type::Text);
     let minus = kit.function(vec![Type::Text], Type::Int, length);
-    let _ = text;
     let maybe_call = kit.add(Kind::Call, &[maybe, x]);
     let matched = kit.add(Kind::Match, &[maybe_call, double, zero]);
     let checked_call = kit.add(Kind::Call, &[checked, x]);

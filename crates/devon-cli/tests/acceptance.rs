@@ -1925,3 +1925,20 @@ fn a_function_calls_itself_in_the_interpreter_and_in_every_target() {
         .collect();
     assert_eq!(printed.concat(), format!("{source}\n"));
 }
+
+/// Bug tracker: a typo in the data of a node says where it is.
+#[test]
+fn a_typo_in_node_data_gives_its_line() {
+    let (_folder, store) = store("bad-data");
+    let text = "fn severity(bug: (Text, Int)) -> Int = Field[1](bug)\n\
+                fn title(bug: (Text, Int)) -> Text = Field[O](bug)";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    let error = fail(&store, &["add", &file]);
+    assert!(
+        error.starts_with("error: line 2: want data of Field ("),
+        "{error}"
+    );
+    assert!(error.ends_with("at \"[O](bug)\""), "{error}");
+}
