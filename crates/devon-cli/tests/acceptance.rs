@@ -1621,6 +1621,30 @@ fn patterns_finds_a_pipeline_and_a_fold() {
 }
 
 #[test]
+fn match_finds_every_place_with_the_tax_rule() {
+    // An ERP system: the tax rate changes, so an agent looks for every
+    // place that adds tax, whatever the price is made of.
+    let (_folder, store) = store("match");
+    let source = "fn with_tax(price: Decimal) -> Decimal = price * Decimal[1.2]\n\
+                  fn shirt(count: Int) -> Decimal = ToDecimal(count) * Decimal[1.2]\n\
+                  fn shoes(price: Decimal) -> Decimal = (price + Decimal[5]) * Decimal[1.2]\n\
+                  fn gift(price: Decimal) -> Decimal = price * Decimal[1.1]";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    devon(&store, &["add", &file]);
+    let text = devon(&store, &["match", "with_tax"]);
+    let lines: Vec<_> = text.lines().collect();
+    // The rule itself, `shirt` and `shoes`; not `gift`.
+    assert_eq!(lines.len(), 4, "{text}");
+    assert!(
+        lines[..3].iter().all(|line| line.ends_with(" Mul")),
+        "{text}"
+    );
+    assert_eq!(lines[3], "3 found");
+}
+
+#[test]
 fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target() {
     // A CBT journal: the last mood is the last item of a list of any
     // type, and a tag is found in a list of any type.

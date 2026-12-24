@@ -202,6 +202,9 @@ enum Command {
     /// List nodes of known shapes: strategy, match, state machine, fold
     /// and pipeline
     Patterns,
+    /// List nodes of the shape of the body of a function: each parameter
+    /// is a hole that matches any node of its type
+    Match { pattern: String },
     /// Print only the nodes that differ between two nodes, and where
     Diff { old: String, new: String },
     /// Set or move a name
@@ -263,6 +266,42 @@ fn patterns<S: NodeStore + GraphIndex>(store: &S, hash: Hash) -> Result<Vec<&'st
         found.extend(top.then_some("pipeline"));
     }
     Ok(found)
+}
+
+/// Does `node` have the shape of `pattern`? A parameter of the pattern
+/// function (`depth` functions out) is a hole: it matches any node of its
+/// type, and the same node at each place it is used.
+fn fits(
+    store: &impl NodeStore,
+    checker: &mut Checker,
+    (pattern, node): (Hash, Hash),
+    depth: u32,
+    holes: &mut HashMap<u32, Hash>,
+) -> Result<bool> {
+    let shape = stored(store, pattern)?;
+    if let Kind::Param {
+        depth: at,
+        index,
+        ty,
+    } = &shape.kind
+        && *at == depth
+    {
+        let typed = checker
+            .check_part(node)
+            .is_ok_and(|checked| checked.ty == *ty);
+        return Ok(typed && *holes.entry(*index).or_insert(node) == node);
+    }
+    let found = stored(store, node)?;
+    if shape.kind != found.kind || shape.inputs.len() != found.inputs.len() {
+        return Ok(false);
+    }
+    let depth = depth + u32::from(shape.kind == Kind::Fn);
+    for pair in shape.inputs.iter().zip(&found.inputs) {
+        if !fits(store, checker, (*pair.0, *pair.1), depth, holes)? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 /// How many `Call` nodes are in a row from this one, each an argument of
@@ -999,6 +1038,24 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             lines.push(format!("{} found", found.len()));
             Ok(lines.join("\n"))
         }
+        Command::Match { pattern } => {
+            let function = stored(store, resolve(store, &known, &pattern)?)?;
+            if function.kind != Kind::Fn {
+                return Err(format!("{pattern} is not a function").into());
+            }
+            let get = |hash| store.node(hash);
+            let mut checker = Checker::new(&get);
+            let mut lines = vec![];
+            for hash in store.hashes()? {
+                let pair = (function.inputs[1], hash);
+                if fits(store, &mut checker, pair, 0, &mut HashMap::new())? {
+                    lines.push(line(store, &known, hash)?);
+                }
+            }
+            lines.sort();
+            lines.push(format!("{} found", lines.len()));
+            Ok(lines.join("\n"))
+        }
         Command::Diff { old, new } => {
             let pair = (resolve(store, &known, &old)?, resolve(store, &known, &new)?);
             let mut found = vec![];
@@ -1395,6 +1452,34 @@ mod tests {
             ],
             "{text}"
         );
+    }
+
+    #[test]
+    fn match_finds_nodes_of_the_shape_of_a_function() {
+        let mut store = Memory::default();
+        let source = "fn shape(a: Int, b: Int) -> Int = a * 10 + b\n\
+            fn score(severity: Int, votes: Int) -> Int = severity * 10 + votes\n\
+            fn late(days: Int) -> Int = (days + 1) * 10 + 3\n\
+            fn other(x: Int) -> Int = x * 20 + x\n\
+            fn double(a: Int) -> Int = a + a\n\
+            fn pair(x: Int, y: Int) -> Int = x + y\n\
+            fn money(d: Decimal) -> Decimal = d + d";
+        syntax::add(&mut store, source).unwrap();
+        // The parameters are holes. `shape` and `score` have one body.
+        let text = devon(&mut store, &["match", "shape"]).unwrap();
+        let lines: Vec<_> = text.lines().collect();
+        assert_eq!(lines.len(), 3, "{text}");
+        assert!(
+            lines[..2].iter().all(|line| line.ends_with(" Add")),
+            "{text}"
+        );
+        assert_eq!(lines[2], "2 found");
+        // A hole used twice is one node; a hole has a type.
+        let text = devon(&mut store, &["match", "double"]).unwrap();
+        assert!(text.ends_with(" Add\n1 found"), "{text}");
+        let ten = devon(&mut store, &["add-node", r#"{"kind": "Int", "value": 10}"#]).unwrap();
+        let text = error(&mut store, &["match", &ten]);
+        assert!(text.contains("is not a function"), "{text}");
     }
 
     #[test]
