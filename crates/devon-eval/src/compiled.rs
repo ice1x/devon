@@ -160,6 +160,14 @@ impl Site {
         }
     }
 
+    /// The items of a list.
+    pub fn items(&self, value: Value) -> Result<Rc<[Value]>, EvalError> {
+        match value {
+            Value::List(items) => Ok(items),
+            _ => Err(self.fail(Fault::Unchecked)),
+        }
+    }
+
     /// An `Int` rule in typed code: `done` is its result, or `None` when
     /// it does not fit. Then the rule of the node gives the same error as
     /// in the interpreter.
@@ -566,6 +574,20 @@ fn functions(
                 )
             }
             Kind::Loop => format!("T[{i}].repeat({})", run(0)),
+            // A typed body over a list of `Int`s is an iterator fold.
+            Kind::Fold
+                if steps[inputs[2]].node.kind == Kind::Fn
+                    && typed[steps[inputs[2]].inputs[0]] == Some("i64")
+                    && Checker::new(get)
+                        .check_part(steps[inputs[0]].hash)
+                        .is_ok_and(|list| list.ty == Type::List(Box::new(Type::Int))) =>
+            {
+                let (list, start, body) = (code(0), code(1), steps[inputs[2]].inputs[0]);
+                format!(
+                    "let (items, start) = (T[{i}].items({list}(e)?)?, T[{i}].whole({start}(e)?)?);\n    \
+                     items.iter().try_fold(start, |value, item| t{body}(&[value, T[{i}].whole(item.clone())?])).map(Value::Int)"
+                )
+            }
             Kind::Fold => format!("T[{i}].fold({})", run(0)),
             Kind::External(_) => match bound(*hash) {
                 Some(function) => format!("T[{i}].bound({function:?})"),
@@ -719,6 +741,24 @@ mod tests {
         );
         assert!(
             text.contains("(0..count).try_fold(start, |value, step| t3(&[value, step]))"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn a_fold_of_ints_is_an_iterator_fold() {
+        // Fold([1, 2], 0, fn(sum, item) = sum + item)
+        let mut g = Graph::default();
+        let (one, two) = (g.int(1), g.int(2));
+        let list = g.add(Kind::List(Type::Int), &[one, two]);
+        let zero = g.int(0);
+        let (sum, item) = (g.param(0, 0), g.param(0, 1));
+        let add = g.add(Kind::Add, &[sum, item]);
+        let step = g.function(2, Type::Int, add);
+        let all = g.add(Kind::Fold, &[list, zero, step]);
+        let text = source(&g, all).unwrap();
+        assert!(
+            text.contains("items.iter().try_fold(start, |value, item| t6(&[value, T[8].whole(item.clone())?]))"),
             "{text}"
         );
     }
