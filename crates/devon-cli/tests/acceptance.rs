@@ -1593,6 +1593,34 @@ fn clones_lists_code_that_two_functions_repeat() {
 }
 
 #[test]
+fn patterns_finds_a_pipeline_and_a_fold() {
+    // An IT task manager: an estimate is a chain of small rules, and a
+    // total is a fold over the tasks.
+    let (_folder, store) = store("patterns");
+    let source = "fn days(weeks: Int) -> Int = weeks * 5\n\
+                  fn hours(days: Int) -> Int = days * 8\n\
+                  fn padded(hours: Int) -> Int = hours + 4\n\
+                  fn estimate(weeks: Int) -> Int = padded(hours(days(weeks)))\n\
+                  fn total(tasks: List<Int>) -> Int = Fold(tasks, 0, fn(sum: Int, task: Int) -> Int = sum + task)";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    devon(&store, &["add", &file]);
+    let text = devon(&store, &["patterns"]);
+    let lines: Vec<_> = text.lines().collect();
+    assert_eq!(lines.len(), 3, "{text}");
+    assert!(
+        lines[0].starts_with("fold: ") && lines[0].ends_with(" Fold"),
+        "{text}"
+    );
+    assert!(
+        lines[1].starts_with("pipeline: ") && lines[1].ends_with(" Call"),
+        "{text}"
+    );
+    assert_eq!(lines[2], "2 found");
+}
+
+#[test]
 fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target() {
     // A CBT journal: the last mood is the last item of a list of any
     // type, and a tag is found in a list of any type.
