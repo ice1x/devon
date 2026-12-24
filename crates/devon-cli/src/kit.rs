@@ -1017,6 +1017,26 @@ mod tests {
     }
 
     #[test]
+    fn optimized_programs_give_the_same_lines() {
+        let mut kit = Kit(Memory::default());
+        let cases = cases(&mut kit);
+        let line = |store: &Memory, program, args: &[String]| {
+            let value =
+                arguments(store, program, args).and_then(|args| execute(store, program, args));
+            value.map_or_else(|error| format!("error: {error}"), |value| value.to_string())
+        };
+        let mut changed = 0;
+        for (program, args) in &cases {
+            let new = crate::optimize::optimize(&mut kit.0, *program).unwrap();
+            assert_eq!(crate::optimize::optimize(&mut kit.0, new).unwrap(), new);
+            let (want, got) = (line(&kit.0, *program, args), line(&kit.0, new, args));
+            assert_eq!(want, got, "{program} {args:?}");
+            changed += usize::from(new != *program);
+        }
+        assert!(changed > 100, "{changed}");
+    }
+
+    #[test]
     fn rust_passes_the_kit() {
         assert!(check(None, folder().path()).unwrap() > 1000);
     }

@@ -1719,6 +1719,33 @@ fn draw_colors_what_changed() {
 }
 
 #[test]
+fn optimize_computes_the_tax_rate_once() {
+    // An ERP system: the tax rate is written as base plus tax. The
+    // optimizer computes it once; the price and its example stay.
+    let (_folder, store) = store("optimize");
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        "fn price(amount: Decimal) -> Decimal = amount * (Decimal[1] + Decimal[0.2])",
+    )
+    .unwrap();
+    devon(&store, &["add", &file]);
+    devon(&store, &["example", "--gives", "12", "price", "10"]);
+    let moved = devon(&store, &["optimize", "price"]);
+    assert!(moved.ends_with("1 names moved\n"), "{moved}");
+    assert_eq!(
+        devon(&store, &["print", "price"]),
+        "fn price(amount: Decimal) -> Decimal = amount * Decimal[1.2]\n"
+    );
+    assert_eq!(devon(&store, &["run", "price", "10"]), "12\n");
+    assert_eq!(
+        devon(&store, &["optimize", "price"]),
+        "price is optimized\n"
+    );
+}
+
+#[test]
 fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target() {
     // A CBT journal: the last mood is the last item of a list of any
     // type, and a tag is found in a list of any type.
