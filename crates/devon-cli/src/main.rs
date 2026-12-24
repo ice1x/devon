@@ -4,6 +4,7 @@ mod build;
 mod draw;
 mod json;
 mod kit;
+mod optimize;
 mod records;
 mod short;
 mod syntax;
@@ -223,6 +224,9 @@ enum Command {
     },
     /// Print only the nodes that differ between two nodes, and where
     Diff { old: String, new: String },
+    /// Compute what is known before a run, then move the name as
+    /// `update` does
+    Optimize { name: String },
     /// Set or move a name
     Name {
         name: String,
@@ -1096,6 +1100,15 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             };
             Ok(xml.trim_end().to_owned())
         }
+        Command::Optimize { name } => {
+            let old = store.name(&name)?.ok_or(format!("no name \"{name}\""))?;
+            let new = optimize::kept(store, old.hash)?;
+            if new == old.hash {
+                return Ok(format!("{name} is optimized"));
+            }
+            let node = new.to_string();
+            run(store, Command::Update { name, node }, build)
+        }
         Command::Diff { old, new } => {
             let pair = (resolve(store, &known, &old)?, resolve(store, &known, &new)?);
             let mut found = vec![];
@@ -1520,6 +1533,32 @@ mod tests {
         let ten = devon(&mut store, &["add-node", r#"{"kind": "Int", "value": 10}"#]).unwrap();
         let text = error(&mut store, &["match", &ten]);
         assert!(text.contains("is not a function"), "{text}");
+    }
+
+    #[test]
+    fn optimize_moves_the_name_and_keeps_the_result() {
+        let mut store = Memory::default();
+        let source = "fn f(x: Int) -> Int = x + 2 * 3\nfn g(x: Int) -> Int = f(x) + 1";
+        syntax::add(&mut store, source).unwrap();
+        let old = store.name("f").unwrap().unwrap().hash;
+        devon(&mut store, &["example", "--gives", "7", "f", "1"]).unwrap();
+        let text = devon(&mut store, &["optimize", "f"]).unwrap();
+        // `g` reads `f`, so it moves too.
+        assert!(
+            text.contains("f -> ") && text.ends_with("2 names moved"),
+            "{text}"
+        );
+        let new = store.name("f").unwrap().unwrap().hash;
+        assert_eq!(
+            syntax::print(&store, "f").unwrap().trim_end(),
+            "fn f(x: Int) -> Int = x + 6"
+        );
+        let kept = store.versions("optimized", &old.to_string()).unwrap();
+        assert_eq!(kept[0].fields, [new.to_string()]);
+        assert_eq!(
+            devon(&mut store, &["optimize", "f"]).unwrap(),
+            "f is optimized"
+        );
     }
 
     #[test]
