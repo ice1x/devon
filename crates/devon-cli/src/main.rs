@@ -261,6 +261,29 @@ fn patterns<S: NodeStore + GraphIndex>(store: &S, hash: Hash) -> Result<Vec<&'st
     let mut found = vec![];
     match node.kind {
         Kind::Call if matches!(kind(0)?, Some(Kind::Param { .. })) => found.push("strategy"),
+        Kind::Fn => {
+            if let Some(Kind::Signature(signature)) = kind(0)? {
+                let is_fn = |ty: &Type| matches!(ty, Type::Fn(_));
+                if signature.params.iter().any(is_fn) && is_fn(&signature.result) {
+                    found.push("decorator");
+                }
+            }
+            // A call of its own parameter between fixed steps.
+            if let [_, body] = node.inputs[..]
+                && !param_call(store, body)?
+                && calls_param(store, body)?
+            {
+                found.push("template method");
+            }
+        }
+        Kind::List(_) | Kind::Tuple | Kind::Put => {
+            for at in 0..node.inputs.len() {
+                if kind(at)? == Some(Kind::Fn) {
+                    found.push("command");
+                    break;
+                }
+            }
+        }
         Kind::Switch => found.push("match"),
         Kind::Loop | Kind::Fold => {
             // The body is an `Fn`: its signature, then what it gives.
@@ -322,6 +345,34 @@ fn fits(
         }
     }
     Ok(true)
+}
+
+/// Is this a `Call` of a parameter of the function it is in?
+fn param_call(store: &impl NodeStore, hash: Hash) -> Result<bool> {
+    let node = stored(store, hash)?;
+    let callee = match (&node.kind, node.inputs.first()) {
+        (Kind::Call, Some(callee)) => stored(store, *callee)?.kind,
+        _ => return Ok(false),
+    };
+    Ok(matches!(callee, Kind::Param { depth: 0, .. }))
+}
+
+/// Does this body call a parameter of its function, outside inner
+/// functions?
+fn calls_param(store: &impl NodeStore, hash: Hash) -> Result<bool> {
+    if param_call(store, hash)? {
+        return Ok(true);
+    }
+    let node = stored(store, hash)?;
+    if node.kind == Kind::Fn {
+        return Ok(false);
+    }
+    for input in &node.inputs {
+        if calls_param(store, *input)? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// How many `Call` nodes are in a row from this one, each an argument of
@@ -1501,7 +1552,10 @@ mod tests {
             fn flip(n: Int) -> Enum<Int, Int> = Loop(n, Case[0, Enum<Int, Int>](0), \
               fn(s: Enum<Int, Int>, i: Int) -> Enum<Int, Int> = Switch(s, \
                 fn(a: Int) -> Enum<Int, Int> = Case[1, Enum<Int, Int>](a + i), \
-                fn(b: Int) -> Enum<Int, Int> = Case[0, Enum<Int, Int>](b)))";
+                fn(b: Int) -> Enum<Int, Int> = Case[0, Enum<Int, Int>](b)))\n\
+            fn logged(f: Fn(Int) -> Int) -> Fn(Int) -> Int = fn(x: Int) -> Int = f(x) + 1\n\
+            fn steps(f: Fn(Int) -> Int, x: Int) -> Int = f(x + 1) * 2\n\
+            fn tools(n: Int) -> (Fn(Int) -> Int, Int) = Tuple(inc, n)";
         syntax::add(&mut store, source).unwrap();
         let text = devon(&mut store, &["patterns"]).unwrap();
         let found: Vec<_> = text
@@ -1515,12 +1569,17 @@ mod tests {
         assert_eq!(
             found,
             [
+                ("command", "Tuple"),
+                ("decorator", "Fn"),
                 ("fold", "Fold"),
                 ("match", "Switch"),
                 ("pipeline", "Call"),
                 ("state machine", "Loop"),
                 ("strategy", "Call"),
-                ("5 found", "")
+                ("strategy", "Call"),
+                ("strategy", "Call"),
+                ("template method", "Fn"),
+                ("10 found", "")
             ],
             "{text}"
         );
