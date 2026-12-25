@@ -643,7 +643,7 @@ Do not start before the PoC is done.
 - [x] 00098 - Fields of any value: `.price` works after a call, a field or brackets (`total(o).amount`), when the type of the value is a tuple with names, not only after a parameter
 - [x] 00099 - More patterns: `devon patterns` also finds decorator (a function that takes a function and gives a function), command (functions kept in a list, tuple or map) and template method (a named function that calls a function parameter between fixed steps)
 - [x] 00100 - Import check: `devon import-check <name> -- <old command>` runs every example of a name on the old code (a command that takes the arguments and prints the result) and on the graph; it passes only if every line is the same, as the rule "Import of old code" says
-- [ ] 00101 - A flag after the arguments: `devon run net "(2.50, 3, 0.19)" --target python` gives a clear error ("put --target before the name") instead of reading `--target` as an argument
+- [x] 00101 - A flag after the arguments: `devon run net "(2.50, 3, 0.19)" --target python` gives a clear error ("put --target before the name") instead of reading `--target` as an argument
 
 Rules for this stage:
 

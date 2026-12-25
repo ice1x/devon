@@ -997,6 +997,13 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
                 .to_string())
         }
         Command::Run { node, args, target } => {
+            // Arguments may start with "-", so clap takes a late flag as one.
+            if args
+                .iter()
+                .any(|arg| arg.split('=').next() == Some("--target"))
+            {
+                return Err("put --target before the name".into());
+            }
             let hash = resolve(store, &known, &node)?;
             // The signature says how to read each argument.
             let (program, params) = params(store, hash)?;
@@ -1337,6 +1344,17 @@ mod tests {
 
     fn error(store: &mut Memory, args: &[&str]) -> String {
         devon(store, args).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn a_flag_after_the_arguments_is_a_clear_error() {
+        let mut store = Memory::default();
+        syntax::add(&mut store, "fn double(n: Int) -> Int = n * 2").unwrap();
+        for flag in [&["--target", "python"][..], &["--target=python"]] {
+            let args = [&["run", "double", "2"][..], flag].concat();
+            assert_eq!(error(&mut store, &args), "put --target before the name");
+        }
+        assert_eq!(devon(&mut store, &["run", "double", "-3"]).unwrap(), "-6");
     }
 
     #[test]

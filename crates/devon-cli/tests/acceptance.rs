@@ -2084,3 +2084,19 @@ fn import_check_compares_old_code_and_the_graph() {
     );
     assert!(bad.contains("old code gave 13"), "{bad}");
 }
+
+#[test]
+fn a_late_target_flag_gives_a_clear_error() {
+    // Bug tracker: a person puts --target at the end, as with most tools.
+    let (_folder, store) = store("late-flag");
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, "fn priority(votes: Int) -> Int = votes * 2").unwrap();
+    devon(&store, &["add", &file]);
+    let text = fail(&store, &["run", "priority", "3", "--target", "python"]);
+    assert!(text.contains("put --target before the name"), "{text}");
+    assert_eq!(
+        devon(&store, &["run", "--target", "python", "priority", "3"]),
+        "6\n"
+    );
+}
