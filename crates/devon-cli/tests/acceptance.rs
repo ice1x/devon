@@ -2007,6 +2007,26 @@ fn orders(items: List<Order>) -> Int = Size(items)";
     );
 }
 
+/// ERP: who uses the rate 100? Only the nearest named rules, not
+/// every small node between them.
+#[test]
+fn named_dependents_stop_at_names() {
+    let (_folder, store) = store("named-dependents");
+    let text = "fn cents(x: Int) -> Int = x * 100
+fn bill(x: Int) -> Int = cents(x) + 5
+fn percent(x: Int) -> Int = x * 100 + 0";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    devon(&store, &["add", &file]);
+    let hundred = devon(&store, &["add-node", r#"{"kind": "Int", "value": 100}"#]);
+    let text = devon(&store, &["dependents", hundred.trim(), "--names"]);
+    assert!(text.contains(" Fn = cents(x)\n"), "{text}");
+    assert!(text.contains(" Fn = percent(x)\n"), "{text}");
+    assert!(!text.contains("bill"), "{text}");
+    assert!(text.ends_with("2 found\n"), "{text}");
+}
+
 /// Story editor: a book of n chapters counts words and pages by
 /// reading the fields of the book of n - 1 chapters.
 #[test]
