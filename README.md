@@ -644,6 +644,12 @@ Do not start before the PoC is done.
 - [x] 00099 - More patterns: `devon patterns` also finds decorator (a function that takes a function and gives a function), command (functions kept in a list, tuple or map) and template method (a named function that calls a function parameter between fixed steps)
 - [x] 00100 - Import check: `devon import-check <name> -- <old command>` runs every example of a name on the old code (a command that takes the arguments and prints the result) and on the graph; it passes only if every line is the same, as the rule "Import of old code" says
 - [x] 00101 - A flag after the arguments: `devon run net "(2.50, 3, 0.19)" --target python` gives a clear error ("put --target before the name") instead of reading `--target` as an argument
+- [ ] 00102 - Case names: `type Status = Enum<open: Int, closed: Text>` names the cases of a variant; `closed("late")` makes `Case[1, Status]`; `print` writes the names back; names are outside the hash
+- [ ] 00103 - Examples in text: a line `example price(10.555, 1.2) = 12.67 USD` in a `.dv` file saves an example; `add` fails if it does not pass; `print` writes the examples after the function
+- [ ] 00104 - Type names in `find`: `devon find "Fn(Order) -> Decimal"` reads type names, as the text syntax does
+- [ ] 00105 - Fields of a self call: `.price` works after a call of the function itself (`fn walk(n: Int) -> Order = ... walk(n - 1).price ...`), as after a call of another named function
+- [ ] 00106 - Named dependents: `devon dependents <hash> --names` lists only the nearest named functions that use the hash, not every small node in between
+- [ ] 00107 - Print all: `devon print --all` writes every type name and named function as text, in an order `add` can read; `add` of that text in a new store gives the same hashes
 
 Rules for this stage:
 
