@@ -2007,6 +2007,24 @@ fn orders(items: List<Order>) -> Int = Size(items)";
     );
 }
 
+/// Story editor: a book of n chapters counts words and pages by
+/// reading the fields of the book of n - 1 chapters.
+#[test]
+fn fields_of_a_self_call_have_names() {
+    let (_folder, store) = store("self-fields");
+    let text = "fn book(n: Int) -> (words: Int, pages: Int) = if n < 1 then Tuple(0, 0) else Tuple(book(n - 1).words + 100, book(n - 1).pages + 1)";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    devon(&store, &["add", &file]);
+    assert_eq!(devon(&store, &["print", "book"]).trim_end(), text);
+    assert_eq!(devon(&store, &["run", "book", "3"]), "(300, 3)\n");
+    for target in ["python", "go"] {
+        let got = devon(&store, &["run", "--target", target, "book", "3"]);
+        assert_eq!(got, "(300, 3)\n", "{target}");
+    }
+}
+
 /// IT task manager: examples live in the file next to the code.
 #[test]
 fn examples_in_a_file_are_saved_and_run() {
