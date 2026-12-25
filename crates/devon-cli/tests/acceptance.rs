@@ -1975,3 +1975,30 @@ fn tuple_fields_have_names_outside_the_hash() {
         );
     }
 }
+
+/// ERP: an order type is named once and used by many functions.
+#[test]
+fn a_type_name_is_a_record_next_to_the_code() {
+    let (_folder, store) = store("types");
+    let typed = "type Order = (price: Decimal, count: Int)
+fn net(order: Order) -> Decimal = order.price * ToDecimal(order.count)
+fn orders(items: List<Order>) -> Int = Size(items)";
+    let plain = "fn plain(o: (Decimal, Int)) -> Decimal = Field[0](o) * ToDecimal(Field[1](o))";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, format!("{typed}\n{plain}")).unwrap();
+    let added = devon(&store, &["add", &file]);
+    let hashes: Vec<_> = added
+        .lines()
+        .map(|line| line.split(" -> ").nth(1))
+        .collect();
+    assert_eq!(hashes.len(), 3, "{added}");
+    assert_eq!(hashes[0], hashes[2], "{added}");
+    let printed = ["Order", "net", "orders"].map(|name| devon(&store, &["print", name]));
+    assert_eq!(printed.concat().trim_end(), typed);
+    assert_eq!(devon(&store, &["run", "net", "(2.50, 3)"]), "7.5\n");
+    assert_eq!(
+        devon(&store, &["run", "--target", "python", "net", "(2.50, 3)"]),
+        "7.5\n"
+    );
+}
