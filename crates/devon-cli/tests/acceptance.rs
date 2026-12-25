@@ -2053,3 +2053,34 @@ fn patterns_finds_decorator_command_and_template_method() {
         "{text}"
     );
 }
+
+#[test]
+fn import_check_compares_old_code_and_the_graph() {
+    // An ERP system: a line total moves from an old shell script into
+    // the graph. It is accepted only if both give every example.
+    let (_folder, store) = store("import");
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(
+        &file,
+        "fn line_total(price: Int, count: Int) -> Int = price * count",
+    )
+    .unwrap();
+    devon(&store, &["add", &file]);
+    devon(
+        &store,
+        &["example", "--gives", "30", "line_total", "10", "3"],
+    );
+    devon(&store, &["example", "--gives", "0", "line_total", "7", "0"]);
+    let old = |rule: &str| format!("echo $(( $0 {rule} $1 ))");
+    let good = devon(
+        &store,
+        &["import-check", "line_total", "--", "sh", "-c", &old("*")],
+    );
+    assert!(good.ends_with("2 pass, 0 fail\n"), "{good}");
+    let bad = fail(
+        &store,
+        &["import-check", "line_total", "--", "sh", "-c", &old("+")],
+    );
+    assert!(bad.contains("old code gave 13"), "{bad}");
+}

@@ -52,6 +52,7 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 - **Example**: a function hash, arguments and the result, in the text forms of their types. `devon example --gives 120 factorial 5` saves it and says `pass` or `fail`. The same arguments again replace the result.
 - `devon examples <name>` runs the examples of the current hash and of every older hash of the name. So a new body must give what the old one gave.
 - `devon test` does this for every name and fails if one example fails. A result is kept as a record, by the hash of the function and the example. Code is pure, so only changed code runs again; the last line says how many ran and how many were kept.
+- `devon import-check <name> -- <old command>` runs every example of a name on the old code and on the graph. The old code is a command that takes the arguments and prints the result, like `-- python3 old.py`. It passes only if both give every expected result; this is the rule "Import of old code".
 - `--target T` runs the examples as code of that target, for `examples` and `test`. A result is kept for each target on its own.
 - A binding is checked on save: its signature, then the examples of its external node. A binding that breaks an example is not saved.
 - **Review**: the status of one hash, `approved` or `rejected`, with a note. A hash with no review is `open`, so every change needs a new review. `devon review <name>` prints what a review looks at: the hash, the hash before and whether the signature changed, the examples, the status.
@@ -641,7 +642,7 @@ Do not start before the PoC is done.
 - [x] 00097 - Type names: `type Order = (price: Decimal, count: Int)` in the text syntax names a type, with its field names; the name is a record next to the code, the hash uses only the structure; functions may use `Order`; `print` writes the name back
 - [x] 00098 - Fields of any value: `.price` works after a call, a field or brackets (`total(o).amount`), when the type of the value is a tuple with names, not only after a parameter
 - [x] 00099 - More patterns: `devon patterns` also finds decorator (a function that takes a function and gives a function), command (functions kept in a list, tuple or map) and template method (a named function that calls a function parameter between fixed steps)
-- [ ] 00100 - Import check: `devon import-check <name> -- <old command>` runs every example of a name on the old code (a command that takes the arguments and prints the result) and on the graph; it passes only if every line is the same, as the rule "Import of old code" says
+- [x] 00100 - Import check: `devon import-check <name> -- <old command>` runs every example of a name on the old code (a command that takes the arguments and prints the result) and on the graph; it passes only if every line is the same, as the rule "Import of old code" says
 - [ ] 00101 - A flag after the arguments: `devon run net "(2.50, 3, 0.19)" --target python` gives a clear error ("put --target before the name") instead of reading `--target` as an argument
 
 Rules for this stage:

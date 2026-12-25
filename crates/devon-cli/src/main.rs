@@ -135,6 +135,15 @@ enum Command {
         #[arg(long)]
         target: Option<String>,
     },
+    /// Run every example of a name on the old code and on the graph. It
+    /// passes only if both give every expected result
+    ImportCheck {
+        name: String,
+        /// The old code: a command that takes the arguments and prints
+        /// the result
+        #[arg(last = true, required = true)]
+        old: Vec<String>,
+    },
     /// Run the examples of every name. A result is kept by the hash of
     /// the function and the example, so only changed code runs again
     Test {
@@ -666,6 +675,30 @@ fn examples<S: NodeStore + GraphIndex + RecordStore>(
     function: Hash,
     (build, target): (&Path, Option<&str>),
 ) -> Result<Vec<(bool, String)>> {
+    let mut lines = vec![];
+    for example in name_examples(store, name, function)? {
+        if let Some(line) = records::kept(store, target, function, &example)? {
+            lines.push((false, line));
+            continue;
+        }
+        let got =
+            records::arguments(store, function, &example.args).and_then(|args| match target {
+                Some(name) => in_target(store, build, name, function, &example.args),
+                None => Ok(execute(store, function, args)?.to_string()),
+            });
+        let (_, line) = records::line(&example, got);
+        records::keep(store, target, function, &example, &line)?;
+        lines.push((true, line));
+    }
+    Ok(lines)
+}
+
+/// The examples of `function` and of every hash `name` had before.
+fn name_examples<S: NameStore + RecordStore>(
+    store: &S,
+    name: &str,
+    function: Hash,
+) -> Result<Vec<Example>> {
     let mut hashes: Vec<_> = store
         .history(name)?
         .into_iter()
@@ -673,24 +706,48 @@ fn examples<S: NodeStore + GraphIndex + RecordStore>(
         .collect();
     hashes.push(function);
     let mut seen = HashSet::new();
-    let mut lines = vec![];
+    let mut found = vec![];
     for hash in hashes.into_iter().filter(|hash| seen.insert(*hash)) {
-        for example in records::examples(store, hash)? {
-            if let Some(line) = records::kept(store, target, function, &example)? {
-                lines.push((false, line));
-                continue;
-            }
-            let got =
-                records::arguments(store, function, &example.args).and_then(|args| match target {
-                    Some(name) => in_target(store, build, name, function, &example.args),
-                    None => Ok(execute(store, function, args)?.to_string()),
-                });
-            let (_, line) = records::line(&example, got);
-            records::keep(store, target, function, &example, &line)?;
-            lines.push((true, line));
-        }
+        found.extend(records::examples(store, hash)?);
     }
-    Ok(lines)
+    Ok(found)
+}
+
+/// One line about an example on the old code and on the graph. The old
+/// code is a command that takes the arguments and prints the result.
+fn import_line<S: NodeStore + NameStore>(
+    store: &S,
+    function: Hash,
+    old: &[String],
+    example: &Example,
+) -> Result<(bool, String)> {
+    let output = std::process::Command::new(&old[0])
+        .args(&old[1..])
+        .args(&example.args)
+        .output()
+        .map_err(|error| format!("cannot run {}: {error}", old[0]))?;
+    let gave = String::from_utf8_lossy(&output.stdout)
+        .trim_end()
+        .to_string();
+    let (args, gives) = (&example.args, &example.gives);
+    if !output.status.success() {
+        let error = String::from_utf8_lossy(&output.stderr);
+        let line = format!(
+            "fail {args:?} -> {gives}, old code gave an error: {}",
+            error.trim_end()
+        );
+        return Ok((false, line));
+    }
+    if gave != *gives {
+        return Ok((
+            false,
+            format!("fail {args:?} -> {gives}, old code gave {gave}"),
+        ));
+    }
+    let got = records::arguments(store, function, args)
+        .and_then(|args| Ok(execute(store, function, args)?.to_string()));
+    let (pass, line) = records::line(example, got);
+    Ok((pass, line.replacen(", got", ", the graph gave", 1)))
 }
 
 fn run<S: NodeStore + GraphIndex + RecordStore>(
@@ -755,6 +812,25 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             let failed = lines.iter().filter(|line| line.starts_with("fail")).count();
             lines.push(format!("{} pass, {failed} fail", lines.len() - failed));
             Ok(lines.join("\n"))
+        }
+        Command::ImportCheck { name, old } => {
+            let function = resolve(store, &known, &name)?;
+            let examples = name_examples(store, &name, function)?;
+            if examples.is_empty() {
+                return Err(format!("{name} has no examples: add some with devon example").into());
+            }
+            let mut lines = vec![];
+            for example in &examples {
+                lines.push(import_line(store, function, &old, example)?);
+            }
+            let failed = lines.iter().filter(|(pass, _)| !pass).count();
+            let mut lines: Vec<_> = lines.into_iter().map(|(_, line)| line).collect();
+            lines.push(format!("{} pass, {failed} fail", lines.len() - failed));
+            let text = lines.join("\n");
+            match failed {
+                0 => Ok(text),
+                _ => Err(text.into()),
+            }
         }
         Command::Test { target } => {
             let (mut lines, mut failed, mut ran) = (vec![], 0, 0);
@@ -1261,6 +1337,31 @@ mod tests {
 
     fn error(store: &mut Memory, args: &[&str]) -> String {
         devon(store, args).unwrap_err().to_string()
+    }
+
+    #[test]
+    fn import_check_runs_examples_on_old_code_and_on_the_graph() {
+        let mut store = Memory::default();
+        syntax::add(&mut store, "fn double(n: Int) -> Int = n * 2").unwrap();
+        let check = |store: &mut Memory, rule: &str| {
+            let old = format!("echo $(( $0 {rule} ))");
+            devon(store, &["import-check", "double", "--", "sh", "-c", &old])
+        };
+        assert!(error(&mut store, &["import-check", "double", "--", "sh"]).contains("no examples"));
+        devon(&mut store, &["example", "--gives", "4", "double", "2"]).unwrap();
+        devon(&mut store, &["example", "--gives", "-6", "double", "-3"]).unwrap();
+        assert_eq!(
+            check(&mut store, "* 2").unwrap(),
+            "pass [\"-3\"] -> -6\npass [\"2\"] -> 4\n2 pass, 0 fail"
+        );
+        let wrong = check(&mut store, "* 3").unwrap_err().to_string();
+        assert!(
+            wrong.contains("fail [\"2\"] -> 4, old code gave 6"),
+            "{wrong}"
+        );
+        assert!(wrong.ends_with("0 pass, 2 fail"), "{wrong}");
+        let broken = check(&mut store, "* * 2").unwrap_err().to_string();
+        assert!(broken.contains("old code gave an error"), "{broken}");
     }
 
     #[test]
