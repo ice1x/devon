@@ -2003,6 +2003,25 @@ fn orders(items: List<Order>) -> Int = Size(items)";
     );
 }
 
+/// IT task manager: examples live in the file next to the code.
+#[test]
+fn examples_in_a_file_are_saved_and_run() {
+    let (_folder, store) = store("text-examples");
+    let text = "fn late(days: Int, limit: Int) -> Bool = limit < days
+example late(3, 5) = false
+example late(9, 5) = true";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    devon(&store, &["add", &file]);
+    assert_eq!(devon(&store, &["print", "late"]).trim_end(), text);
+    let tested = devon(&store, &["test"]);
+    assert!(tested.contains("2 pass, 0 fail"), "{tested}");
+    std::fs::write(&file, "example late(1, 5) = true").unwrap();
+    let error = fail(&store, &["add", &file]);
+    assert!(error.contains("line 1: example fail"), "{error}");
+}
+
 /// Bug tracker: a bug is open for some days or closed with a reason.
 #[test]
 fn case_names_are_labels_next_to_the_code() {
