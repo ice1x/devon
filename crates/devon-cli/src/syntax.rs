@@ -693,6 +693,13 @@ pub fn read_type(text: &str) -> Option<(Type, &str)> {
     names.iter().all(|entry| entry == "()").then_some(read)
 }
 
+/// The whole text as a type, with the type names of the store and
+/// with field names, as a parameter type in the text syntax.
+pub fn read_type_named<S: RecordStore>(store: &S, text: &str) -> Result<Option<Type>> {
+    let read = read_named(text, &mut vec![], &types(store)?);
+    Ok(read.and_then(|(ty, rest)| rest.is_empty().then_some(ty)))
+}
+
 /// A type whose tuples may name their fields. Each tuple adds one entry
 /// to `names`, in text order: `(total, count)`, or `()` with no names.
 /// A type name gives its type and the entries of its tuples.

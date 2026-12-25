@@ -1564,7 +1564,9 @@ fn find_lists_the_functions_of_a_type() {
     let (_folder, store) = store("find");
     let source = "fn taxed(amount: Decimal) -> Decimal = amount * Decimal[1.2]\n\
                   fn discount(amount: Decimal) -> Decimal = amount * Decimal[0.9]\n\
-                  fn items(count: Int) -> Int = count + 1";
+                  fn items(count: Int) -> Int = count + 1\n\
+                  type Line = (price: Decimal, count: Int)\n\
+                  fn net(line: Line) -> Decimal = line.price * ToDecimal(line.count)";
     let file = format!("{store}.dv");
     std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
     std::fs::write(&file, source).unwrap();
@@ -1577,6 +1579,8 @@ fn find_lists_the_functions_of_a_type() {
         devon(&store, &["find", "Fn(Int) -> Int"]).lines().count(),
         2
     );
+    let text = devon(&store, &["find", "Fn(Line) -> Decimal"]);
+    assert!(text.contains(" Fn = net(line)\n1 found"), "{text}");
 }
 
 #[test]

@@ -1153,8 +1153,8 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
         // The signature node is made, not looked for: a function of this
         // type points to its hash.
         Command::Find { ty } => {
-            let read = syntax::read_type(&ty).filter(|(_, rest)| rest.is_empty());
-            let (read, _) = read.ok_or(format!("{ty:?} is not a type"))?;
+            let read = syntax::read_type_named(store, &ty)?;
+            let read = read.ok_or(format!("{ty:?} is not a type"))?;
             let Type::Fn(signature) = read else {
                 return Err(format!("{ty} is not a function type").into());
             };
@@ -1622,6 +1622,18 @@ mod tests {
         assert_eq!(text, "Int is not a function type");
         let text = error(&mut store, &["find", "Fn(Int -> Int"]);
         assert_eq!(text, "\"Fn(Int -> Int\" is not a type");
+        // Type names and field names work as in the text syntax.
+        let typed =
+            "type Order = (price: Decimal, count: Int)\nfn cost(o: Order) -> Decimal = o.price";
+        let added = syntax::add(&mut store, typed).unwrap();
+        let cost = Hashes(store.hashes().unwrap()).short(added[0].1);
+        for ty in [
+            "Fn(Order) -> Decimal",
+            "Fn((p: Decimal, n: Int)) -> Decimal",
+        ] {
+            let text = devon(&mut store, &["find", ty]).unwrap();
+            assert_eq!(text, format!("{cost} Fn = cost(o)\n1 found"), "{ty}");
+        }
     }
 
     #[test]
