@@ -197,7 +197,12 @@ enum Command {
         depth: usize,
     },
     /// Print the nodes that use this node
-    Dependents { node: String },
+    Dependents {
+        node: String,
+        /// Only the nearest named functions that use it, through any nodes
+        #[arg(long)]
+        names: bool,
+    },
     /// Build the graph index again from the node store
     Reindex,
     /// Show which named nodes would change if `old` became `new`
@@ -963,7 +968,13 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
                         target: None,
                     })?,
                 ),
-                ("used by", text(Command::Dependents { node: node.clone() })?),
+                (
+                    "used by",
+                    text(Command::Dependents {
+                        node: node.clone(),
+                        names: false,
+                    })?,
+                ),
                 ("body", text(Command::Deps { node, depth: 9 })?),
             ];
             let mut lines = vec![];
@@ -1087,11 +1098,31 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             )?;
             Ok(lines.join("\n"))
         }
-        Command::Dependents { node } => {
+        Command::Dependents { node, names } => {
             let hash = resolve(store, &known, &node)?;
             let users = store.dependents(hash)?;
-            let lines = users.iter().map(|user| line(store, &known, *user));
-            Ok(lines.collect::<Result<Vec<_>>>()?.join("\n"))
+            if !names {
+                let lines = users.iter().map(|user| line(store, &known, *user));
+                return Ok(lines.collect::<Result<Vec<_>>>()?.join("\n"));
+            }
+            // Go up until a name; do not go above it.
+            let named: HashSet<_> = store.names()?.into_iter().map(|name| name.hash).collect();
+            let (mut found, mut seen, mut next) = (BTreeSet::new(), HashSet::new(), users);
+            while let Some(user) = next.pop() {
+                if !seen.insert(user) {
+                    continue;
+                }
+                match named.contains(&user) {
+                    true => _ = found.insert(user),
+                    false => next.extend(store.dependents(user)?),
+                }
+            }
+            let mut lines = vec![];
+            for hash in &found {
+                lines.push(line(store, &known, *hash)?);
+            }
+            lines.push(format!("{} found", found.len()));
+            Ok(lines.join("\n"))
         }
         Command::Reindex => Ok(format!("{} nodes", reindex(store)?)),
         // A preview: nothing is stored.
@@ -1893,6 +1924,29 @@ mod tests {
                 want
             );
         }
+    }
+
+    #[test]
+    fn named_dependents_stop_at_the_nearest_names() {
+        let mut store = Memory::default();
+        let text = "fn tax(x: Int) -> Int = x * 20 + 1
+fn price(x: Int) -> Int = tax(x) + 1
+fn total(x: Int) -> Int = price(x) + price(x)
+fn fee(x: Int) -> Int = x * 20";
+        let added = syntax::add(&mut store, text).unwrap();
+        let known = Hashes(store.hashes().unwrap());
+        let short = |at: usize| known.short(added[at].1);
+        // `20` is in tax and fee; price is above tax, so it is not listed.
+        let mut want = [
+            format!("{} Fn = tax(x)", short(0)),
+            format!("{} Fn = fee(x)", short(3)),
+        ];
+        want.sort();
+        let twenty = devon(&mut store, &["add-node", r#"{"kind": "Int", "value": 20}"#]).unwrap();
+        let text = devon(&mut store, &["dependents", &twenty, "--names"]).unwrap();
+        assert_eq!(text, format!("{}\n2 found", want.join("\n")));
+        let text = devon(&mut store, &["dependents", "price", "--names"]).unwrap();
+        assert_eq!(text, format!("{} Fn = total(x)\n1 found", short(2)));
     }
 
     #[test]

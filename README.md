@@ -410,7 +410,7 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `context <name or hash> [--budget N]` | Print what an AI agent needs about one node, in N tokens |
 | `show <name or hash>` | Print one node |
 | `deps <hash> --depth N` | Print a node and what it depends on, N steps deep |
-| `dependents <hash>` | Print the nodes that use this node |
+| `dependents <hash> [--names]` | Print the nodes that use this node; with `--names`, only the nearest named functions above it |
 | `check <hash>` | Type-check a node and everything under it |
 | `run [--target T] <name or hash> [args]` | Run and print the result, in the interpreter or in a target |
 | `export <file> [--target T]` | Write the routes and their handlers as one web app (Python by default) |
@@ -650,7 +650,7 @@ Do not start before the PoC is done.
 - [x] 00103 - Examples in text: a line `example price(10.555, 1.2) = 12.67 USD` in a `.dv` file saves an example; `add` fails if it does not pass; `print` writes the examples after the function
 - [x] 00104 - Type names in `find`: `devon find "Fn(Order) -> Decimal"` reads type names, as the text syntax does
 - [x] 00105 - Fields of a self call: `.price` works after a call of the function itself (`fn walk(n: Int) -> Order = ... walk(n - 1).price ...`), as after a call of another named function
-- [ ] 00106 - Named dependents: `devon dependents <hash> --names` lists only the nearest named functions that use the hash, not every small node in between
+- [x] 00106 - Named dependents: `devon dependents <hash> --names` lists only the nearest named functions that use the hash, not every small node in between
 - [ ] 00107 - Print all: `devon print --all` writes every type name and named function as text, in an order `add` can read; `add` of that text in a new store gives the same hashes
 
 Rules for this stage:
@@ -671,7 +671,6 @@ Their code is written elsewhere. If Devon needs a feature from them or finds a b
 
 ## Open questions
 
-- `Int(1)` and other small nodes are used almost everywhere. Should `dependents` stop at the nearest named `Fn`?
 - Effects later: an effect system like Unison abilities, or keep all effects in the shell?
 - Who can change a signature: only people, or AI with approval?
 - rhizodat Rust crates are not published yet and too heavy for one embedded drevo (ice1x/rhizodat#146). Move the records there when it has a light API?
