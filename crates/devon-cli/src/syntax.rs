@@ -103,8 +103,13 @@ fn types<S: RecordStore>(store: &S) -> Result<Vec<TypeName>> {
     records.collect()
 }
 
-/// The parameters of a function, and its own name and type if it has a name.
-type Scope = (Vec<(String, Type, Fields)>, Option<(String, Type)>);
+/// The parameters of a function, its own name and type if it has a name,
+/// and the field names of its result.
+type Scope = (Vec<(String, Type, Fields)>, Option<(String, Type)>, Fields);
+
+/// The index that asks `param` in `known` for the result of the
+/// function itself, as `check::SELF` does.
+const OWN: u32 = u32::MAX;
 
 /// The field names of the tuples of a type. `inner` follows the types
 /// inside it in text order; `names` is empty if a tuple has none.
@@ -165,7 +170,8 @@ fn fields(ty: &Type, names: &mut Names) -> Fields {
 
 /// The field names of the value of a node, if the code tells them: a
 /// parameter, a field, an `if`, or a call of a named function or of a
-/// parameter. `param` gives the names of a parameter by depth and index.
+/// parameter or of the function itself. `param` gives the names of a
+/// parameter by depth and index, or of the result for index `OWN`.
 fn known<S: NodeStore + NameStore>(
     store: &S,
     hash: Hash,
@@ -182,6 +188,7 @@ fn known<S: NodeStore + NameStore>(
         (Kind::Call, [callee, args @ ..]) => match store.node(*callee)?.map(|node| node.kind) {
             Some(Kind::Param { .. }) => place(known(store, *callee, param)?, args.len()),
             Some(Kind::Fn) => result(store, *callee)?,
+            Some(Kind::Recur { depth, .. }) => param(depth, OWN),
             _ => None,
         },
         _ => None,
@@ -410,6 +417,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
         self.expect("->")?;
         let mut entries = vec![];
         let result = self.ty(&mut entries)?;
+        let fields = fields(&result, &mut entries.clone().into_iter().peekable());
         self.names.extend(entries);
         self.expect("=")?;
         let types: Vec<_> = params
@@ -423,7 +431,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
                 .collect::<Vec<_>>(),
             result.clone(),
         );
-        self.scopes.push((params, own.map(|own| (own, ty))));
+        self.scopes.push((params, own.map(|own| (own, ty)), fields));
         let body = self.expr(0);
         self.scopes.pop();
         let signature =
@@ -498,7 +506,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
             .iter()
             .rev()
             .enumerate()
-            .find_map(|(depth, (params, own))| {
+            .find_map(|(depth, (params, own, _))| {
                 if let Some(index) = params.iter().position(|(param, ..)| param == first) {
                     let ty = nodes::from_type(&params[index].1);
                     return Some(
@@ -523,7 +531,10 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
                             json!({ "kind": "Case", "index": index, "type": ty, "inputs": inputs });
                         return self.node(json);
                     }
-                    None => return self.generic(&name, start),
+                    None => {
+                        let value = self.generic(&name, start)?;
+                        return self.fields(value, start);
+                    }
                 },
             },
         };
@@ -546,7 +557,11 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
             let scopes = &self.scopes;
             let param = |depth: u32, index: u32| {
                 let scope = scopes.len().checked_sub(depth as usize + 1)?;
-                Some(scopes[scope].0.get(index as usize)?.2.clone())
+                let (params, _, result) = &scopes[scope];
+                match index {
+                    OWN => Some(result.clone()),
+                    _ => Some(params.get(index as usize)?.2.clone()),
+                }
             };
             let mut fields = known(&*self.store, hash, &param)?.unwrap_or_default();
             for part in path.split('.') {
@@ -804,8 +819,8 @@ pub fn print<S: NodeStore + RecordStore>(store: &S, name: &str) -> Result<String
 }
 
 /// The parameters of a function being printed, with the names of their
-/// fields, and its own name.
-type Shown = (Vec<(String, Fields)>, Option<String>);
+/// fields, its own name and the field names of its result.
+type Shown = (Vec<(String, Fields)>, Option<String>, Fields);
 
 struct Writer<'a, S> {
     store: &'a S,
@@ -851,7 +866,7 @@ impl<S: NodeStore + NameStore> Writer<'_, S> {
         }
         let fields = fields(&signature.result, &mut self.names);
         let result = show(&signature.result, &fields, &self.types);
-        self.scopes.push((names, own));
+        self.scopes.push((names, own, fields));
         let body = self.expr(*body, 0);
         self.scopes.pop();
         Ok(format!("({}) -> {result} = {}", params.join(", "), body?))
@@ -870,7 +885,7 @@ impl<S: NodeStore + NameStore> Writer<'_, S> {
             (other == ty).then(|| cases.get(index as usize).cloned())?
         });
         let Some(name) = named else { return Ok(None) };
-        let local = self.scopes.iter().any(|(params, own)| {
+        let local = self.scopes.iter().any(|(params, own, _)| {
             own.as_ref() == Some(&name) || params.iter().any(|(param, _)| *param == name)
         });
         let back = case(&self.types, &name) == Some((ty.clone(), index));
@@ -896,7 +911,11 @@ impl<S: NodeStore + NameStore> Writer<'_, S> {
         let scopes = &self.scopes;
         let param = |depth: u32, index: u32| {
             let scope = scopes.len().checked_sub(depth as usize + 1)?;
-            Some(scopes[scope].0.get(index as usize)?.1.clone())
+            let (params, _, result) = &scopes[scope];
+            match index {
+                OWN => Some(result.clone()),
+                _ => Some(params.get(index as usize)?.1.clone()),
+            }
         };
         let Some(mut fields) = known(self.store, root, &param)? else {
             return Ok(None);
@@ -1039,6 +1058,8 @@ fn order(p: Decimal) -> (price: Decimal, count: Int) = Tuple(p, 1)
 fn price_of(p: Decimal) -> Decimal = order(p).price + order(p).price
 fn pick(c: Bool, a: (x: Int, y: Int), b: (x: Int, y: Int)) -> Int = (if c then a else b).y
 fn via(f: Fn(Int) -> (n: Int, s: Text), k: Int) -> Text = f(k).s
+fn walk(n: Int) -> (left: Int, done: Int) = if n < 1 then Tuple(0, 0) else Tuple(walk(n - 1).left + 1, walk(n - 1).done)
+fn deep(n: Int) -> Int = Field[0](Call(fn(k: Int) -> (a: Int, b: Int) = if k < 1 then Tuple(1, 2) else Tuple(Call(Self[0, Fn(Int) -> (Int, Int)], k - 1).b, 0), n))
 "#;
 
     fn added(store: &mut Memory) -> Vec<(String, Hash)> {
@@ -1075,6 +1096,9 @@ fn via(f: Fn(Int) -> (n: Int, s: Text), k: Int) -> Text = f(k).s
         assert_eq!(run("fact", vec![Int(5)]), "120");
         assert_eq!(run("count", vec![Int(4)]), "4");
         assert_eq!(run("size", vec![Int(7)]), "7");
+        // Fields of a call of the function itself.
+        assert_eq!(run("walk", vec![Int(3)]), "(3, 0)");
+        assert_eq!(run("deep", vec![Int(1)]), "2");
     }
 
     #[test]
