@@ -13,10 +13,12 @@
 //! of the text, so `print` gives back the text that `add` read. So are
 //! field names: a tuple type may name its fields, `(total: Money, count:
 //! Int)`, and `order.total` reads a field of a parameter.
+//! `type Order = (price: Decimal, count: Int)` names such a tuple; the
+//! name is a record, so the hash has only the structure.
 
 use crate::json as nodes;
 use devon_core::{Hash, Kind, Node, Type};
-use devon_store::{GraphIndex, Name, NameStore, NodeStore, Result, save};
+use devon_store::{GraphIndex, Name, NameStore, NodeStore, RecordStore, Result, save};
 use serde_json::{Value as Json, json};
 use std::collections::HashMap;
 
@@ -39,17 +41,22 @@ const ATOM: u8 = 7;
 /// name and hash.
 pub fn add<S>(store: &mut S, text: &str) -> Result<Vec<(String, Hash)>>
 where
-    S: NodeStore + GraphIndex + NameStore,
+    S: NodeStore + GraphIndex + RecordStore,
 {
     let mut reader = Reader {
         text,
         at: 0,
+        types: types(store)?,
         store,
         scopes: vec![],
         names: vec![],
     };
     let mut added = vec![];
     while reader.more() {
+        if reader.word("type").is_ok() {
+            reader.type_name()?;
+            continue;
+        }
         reader.word("fn")?;
         let name = reader
             .ident()
@@ -72,12 +79,28 @@ where
     Ok(added)
 }
 
+/// The kind of a type name record. Its fields: the type, then one entry
+/// for each tuple in it, like the names kept with a function.
+const TYPE: &str = "type";
+
+/// A type name, its type and the entries of its tuples.
+type TypeName = (String, Type, Vec<String>);
+
+fn types<S: RecordStore>(store: &S) -> Result<Vec<TypeName>> {
+    let records = store.current(TYPE)?.into_iter().map(|record| {
+        let (text, entries) = record.fields.split_first().ok_or("an empty type record")?;
+        let (ty, _) = read_type(text).ok_or("a bad type record")?;
+        Ok((record.key, ty, entries.to_vec()))
+    });
+    records.collect()
+}
+
 /// The parameters of a function, and its own name and type if it has a name.
 type Scope = (Vec<(String, Type, Fields)>, Option<(String, Type)>);
 
 /// The field names of the tuples of a type. `inner` follows the types
 /// inside it in text order; `names` is empty if a tuple has none.
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq)]
 struct Fields {
     names: Vec<String>,
     inner: Vec<Fields>,
@@ -111,12 +134,19 @@ fn fields(ty: &Type, names: &mut Names) -> Fields {
     Fields { names, inner }
 }
 
-/// A type as text, with the names of its fields.
-fn show(ty: &Type, fields: &Fields) -> String {
+/// A type as text, with the names of its fields. A tuple with the type
+/// and fields of a type name is the name.
+fn show(ty: &Type, fields: &Fields, names: &[TypeName]) -> String {
+    let same = |(_, other, entries): &&TypeName| {
+        other == ty && self::fields(other, &mut entries.clone().into_iter().peekable()) == *fields
+    };
+    if let Some((name, ..)) = names.iter().find(same) {
+        return name.clone();
+    }
     let inner = |at: usize| fields.inner.get(at).unwrap_or(&NO_FIELDS);
     let list = |types: &[&Type]| {
         let items = types.iter().enumerate().map(|(at, ty)| {
-            let text = show(ty, inner(at));
+            let text = show(ty, inner(at), names);
             match fields.names.get(at) {
                 Some(name) => format!("{name}: {text}"),
                 None => text,
@@ -134,7 +164,7 @@ fn show(ty: &Type, fields: &Fields) -> String {
         Type::Enum(_) => format!("Enum<{}>", list(&types)),
         Type::Fn(signature) => {
             let count = signature.params.len();
-            let result = show(&signature.result, inner(count));
+            let result = show(&signature.result, inner(count), names);
             format!("Fn({}) -> {result}", list(&types[..count]))
         }
         simple => simple.to_string(),
@@ -145,13 +175,14 @@ struct Reader<'a, S> {
     text: &'a str,
     at: usize,
     store: &'a mut S,
+    types: Vec<TypeName>,
     /// The functions around, the nearest last.
     scopes: Vec<Scope>,
     /// Every parameter name so far, in the order of the text.
     names: Vec<String>,
 }
 
-impl<'a, S: NodeStore + GraphIndex + NameStore> Reader<'a, S> {
+impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
     fn rest(&self) -> &'a str {
         &self.text[self.at..]
     }
@@ -209,7 +240,7 @@ impl<'a, S: NodeStore + GraphIndex + NameStore> Reader<'a, S> {
 
     fn ty(&mut self, names: &mut Vec<String>) -> Result<Type> {
         self.more();
-        let read = read_named(self.rest(), names);
+        let read = read_named(self.rest(), names, &self.types);
         let (ty, rest) = read.ok_or_else(|| self.error("a type"))?;
         self.at = self.text.len() - rest.len();
         Ok(ty)
@@ -223,6 +254,26 @@ impl<'a, S: NodeStore + GraphIndex + NameStore> Reader<'a, S> {
     fn kind(&mut self, kind: &str, inputs: &[Hash]) -> Result<Hash> {
         let inputs: Vec<_> = inputs.iter().map(Hash::to_string).collect();
         self.node(json!({ "kind": kind, "inputs": inputs }))
+    }
+
+    /// `Order = (price: Decimal, count: Int)`, after `type`.
+    fn type_name(&mut self) -> Result<()> {
+        const GENERIC: [&str; 6] = ["Fn", "Option", "List", "Result", "Map", "Enum"];
+        let name = self.ident().filter(|name| {
+            read_type(name).is_none() && !GENERIC.contains(&name.as_str()) && !name.contains('.')
+        });
+        let name = name.ok_or_else(|| self.error("a new type name"))?;
+        self.expect("=")?;
+        let mut entries = vec![];
+        let ty = self.ty(&mut entries)?;
+        if !matches!(ty, Type::Tuple(_)) || entries[0] == "()" {
+            return Err(self.error("a tuple with field names"));
+        }
+        let fields = std::iter::once(ty.to_string()).chain(entries.clone());
+        self.store.write(TYPE, &name, fields.collect())?;
+        self.types.retain(|(other, ..)| *other != name);
+        self.types.push((name, ty, entries));
+        Ok(())
     }
 
     /// `(a: Int, b: Int) -> Int = body`, after `fn` and the name.
@@ -486,6 +537,7 @@ fn list<'t>(
     close: char,
     names: &mut Vec<String>,
     mut fields: Option<&mut Vec<String>>,
+    types: &[TypeName],
 ) -> Option<(Vec<Type>, &'t str)> {
     let mut items = vec![];
     while !rest.starts_with(close) {
@@ -498,7 +550,7 @@ fn list<'t>(
             fields.push(name.to_string());
             rest = after;
         }
-        let (item, after) = read_named(rest, names)?;
+        let (item, after) = read_named(rest, names, types)?;
         items.push(item);
         rest = after;
     }
@@ -518,18 +570,23 @@ pub fn var(name: &str) -> Option<Type> {
 /// tuples may not name their fields.
 pub fn read_type(text: &str) -> Option<(Type, &str)> {
     let mut names = vec![];
-    let read = read_named(text, &mut names)?;
+    let read = read_named(text, &mut names, &[])?;
     names.iter().all(|entry| entry == "()").then_some(read)
 }
 
 /// A type whose tuples may name their fields. Each tuple adds one entry
 /// to `names`, in text order: `(total, count)`, or `()` with no names.
-fn read_named<'t>(text: &'t str, names: &mut Vec<String>) -> Option<(Type, &'t str)> {
+/// A type name gives its type and the entries of its tuples.
+fn read_named<'t>(
+    text: &'t str,
+    names: &mut Vec<String>,
+    types: &[TypeName],
+) -> Option<(Type, &'t str)> {
     if let Some(rest) = text.strip_prefix('(') {
         let at = names.len();
         names.push(String::new());
         let mut fields = vec![];
-        let (items, rest) = list(rest, ')', names, Some(&mut fields))?;
+        let (items, rest) = list(rest, ')', names, Some(&mut fields), types)?;
         names[at] = format!("({})", fields.join(", "));
         return Some((Type::Tuple(items), rest));
     }
@@ -553,12 +610,16 @@ fn read_named<'t>(text: &'t str, names: &mut Vec<String>) -> Option<(Type, &'t s
     if let Some(ty) = var(name) {
         return Some((ty, rest));
     }
+    if let Some((_, ty, entries)) = types.iter().find(|(other, ..)| other == name) {
+        names.extend(entries.iter().cloned());
+        return Some((ty.clone(), rest));
+    }
     if name == "Fn" {
-        let (params, rest) = list(rest.strip_prefix('(')?, ')', names, None)?;
-        let (result, rest) = read_named(rest.strip_prefix(" -> ")?, names)?;
+        let (params, rest) = list(rest.strip_prefix('(')?, ')', names, None, types)?;
+        let (result, rest) = read_named(rest.strip_prefix(" -> ")?, names, types)?;
         return Some((Type::function(params, result), rest));
     }
-    let (mut items, rest) = list(rest.strip_prefix('<')?, '>', names, None)?;
+    let (mut items, rest) = list(rest.strip_prefix('<')?, '>', names, None, types)?;
     let ty = match (name, items.len()) {
         ("Option", 1) => Type::option(items.remove(0)),
         ("List", 1) => Type::list(items.remove(0)),
@@ -570,11 +631,15 @@ fn read_named<'t>(text: &'t str, names: &mut Vec<String>) -> Option<(Type, &'t s
     Some((ty, rest))
 }
 
-/// Write a named function as text, the way `add` reads it.
-pub fn print<S: NodeStore + NameStore>(store: &S, name: &str) -> Result<String> {
-    let root = store
-        .name(name)?
-        .ok_or_else(|| format!("no name \"{name}\""))?;
+/// Write a named function or a type name as text, the way `add` reads it.
+pub fn print<S: NodeStore + RecordStore>(store: &S, name: &str) -> Result<String> {
+    let mut types = types(store)?;
+    let Some(root) = store.name(name)? else {
+        let at = types.iter().position(|(other, ..)| other == name);
+        let (_, ty, entries) = types.remove(at.ok_or_else(|| format!("no name \"{name}\""))?);
+        let fields = fields(&ty, &mut entries.into_iter().peekable());
+        return Ok(format!("type {name} = {}", show(&ty, &fields, &types)));
+    };
     let mut named = HashMap::new();
     for other in store.names()? {
         let kind = store.node(other.hash)?.map(|node| node.kind);
@@ -584,6 +649,7 @@ pub fn print<S: NodeStore + NameStore>(store: &S, name: &str) -> Result<String> 
     }
     let mut writer = Writer {
         store,
+        types,
         named,
         names: root.params.into_iter().peekable(),
         scopes: vec![],
@@ -601,6 +667,7 @@ type Shown = (Vec<(String, Fields)>, Option<String>);
 
 struct Writer<'a, S> {
     store: &'a S,
+    types: Vec<TypeName>,
     /// Named functions, printed by name.
     named: HashMap<Hash, String>,
     /// The names kept with the name, in the order of the text.
@@ -637,13 +704,11 @@ impl<S: NodeStore> Writer<'_, S> {
                 format!("p{}", self.fresh)
             });
             let fields = fields(ty, &mut self.names);
-            params.push(format!("{name}: {}", show(ty, &fields)));
+            params.push(format!("{name}: {}", show(ty, &fields, &self.types)));
             names.push((name, fields));
         }
-        let result = show(
-            &signature.result,
-            &fields(&signature.result, &mut self.names),
-        );
+        let fields = fields(&signature.result, &mut self.names);
+        let result = show(&signature.result, &fields, &self.types);
         self.scopes.push((names, own));
         let body = self.expr(*body, 0);
         self.scopes.pop();
@@ -854,6 +919,34 @@ fn inner(p: (a: Int, b: Int)) -> Option<(n: Int, s: Text)> = Call(fn(q: (c: Int,
         let (mut a, mut b) = (Memory::default(), Memory::default());
         assert_eq!(add(&mut a, named).unwrap(), add(&mut b, plain).unwrap());
         assert_eq!(print(&b, "h").unwrap(), plain);
+    }
+
+    #[test]
+    fn type_names_are_records_outside_the_hash() {
+        let typed = "type Order = (price: Decimal, count: Int)
+fn cost(o: Order) -> Decimal = o.price
+fn first(items: List<Order>) -> Option<Order> = Get(items, 0)";
+        let plain = "fn cost(o: (Decimal, Int)) -> Decimal = Field[0](o)";
+        let (mut a, mut b) = (Memory::default(), Memory::default());
+        let added = add(&mut a, typed).unwrap();
+        assert_eq!(added[..1], add(&mut b, plain).unwrap());
+        let printed = ["Order", "cost", "first"].map(|name| print(&a, name).unwrap());
+        assert_eq!(printed.join("\n"), typed);
+        // A type with the same structure and other field names keeps them.
+        add(
+            &mut a,
+            "fn other(o: (cost: Decimal, count: Int)) -> Int = o.count",
+        )
+        .unwrap();
+        assert!(
+            print(&a, "other")
+                .unwrap()
+                .contains("(cost: Decimal, count: Int)")
+        );
+        let mut error = |text| add(&mut a, text).unwrap_err().to_string();
+        assert!(error("type Int = (a: Int, b: Int)").contains("want a new type name"));
+        assert!(error("type Pair = (Int, Int)").contains("want a tuple with field names"));
+        assert!(error("type Id = Int").contains("want a tuple with field names"));
     }
 
     #[test]
