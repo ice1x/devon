@@ -16,9 +16,12 @@
 //! `type Order = (price: Decimal, count: Int)` names such a tuple; the
 //! name is a record, so the hash has only the structure. So is
 //! `type State = Enum<open: Int, closed: Text>`: `closed(why)` makes a case.
+//! `example price(10.555, 1.2) = 12.67 USD` saves an example that passes.
 
 use crate::json as nodes;
+use crate::records::{self, Example};
 use devon_core::{Hash, Kind, Node, Type};
+use devon_eval::Value;
 use devon_store::{GraphIndex, Name, NameStore, NodeStore, RecordStore, Result, save};
 use serde_json::{Value as Json, json};
 use std::collections::HashMap;
@@ -56,6 +59,10 @@ where
     while reader.more() {
         if reader.word("type").is_ok() {
             reader.type_name()?;
+            continue;
+        }
+        if reader.word("example").is_ok() {
+            reader.example()?;
             continue;
         }
         reader.word("fn")?;
@@ -260,10 +267,13 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
         self.at < self.text.len()
     }
 
+    fn line(&self) -> usize {
+        self.text[..self.at].lines().count().max(1)
+    }
+
     fn error(&self, want: &str) -> devon_store::Error {
-        let line = self.text[..self.at].lines().count().max(1);
         let near: String = self.rest().chars().take(20).collect();
-        format!("line {line}: want {want} at \"{near}\"").into()
+        format!("line {}: want {want} at \"{near}\"", self.line()).into()
     }
 
     /// Take `token` if the text goes on with it.
@@ -347,6 +357,37 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
         self.types.retain(|(other, ..)| *other != name);
         self.types.push((name, ty, entries));
         Ok(())
+    }
+
+    /// `price(10.555, 1.2) = 12.67 USD`, after `example`. The arguments
+    /// are in the form of a tuple, so text is quoted. The example is
+    /// saved only if it passes.
+    fn example(&mut self) -> Result<()> {
+        let name = self.ident().unwrap_or_default();
+        let Some(named) = self.store.name(&name)? else {
+            return Err(self.error("a named function"));
+        };
+        let (_, types) = crate::params(&*self.store, named.hash)?;
+        let line = self.rest().lines().next().unwrap_or_default();
+        let tuple = Type::Tuple(types);
+        let read = line.match_indices(" = ").find_map(|(at, _)| {
+            let args = Value::parse(&tuple, &line[..at]).ok()?;
+            Some((args, line[at + 3..].trim()))
+        });
+        let Some((Value::Tuple(args), gives)) = read else {
+            return Err(self.error(&format!("arguments of type {tuple}, \" = \" and a result")));
+        };
+        self.at += line.len();
+        let example = Example {
+            function: named.hash,
+            args: args.iter().map(Value::to_string).collect(),
+            gives: gives.into(),
+        };
+        let got = crate::execute(&*self.store, named.hash, args.to_vec());
+        match records::line(&example, got.map(|value| value.to_string())) {
+            (true, _) => records::save_example(self.store, &example),
+            (false, line) => Err(format!("line {}: example {line}", self.line()).into()),
+        }
     }
 
     /// `(a: Int, b: Int) -> Int = body`, after `fn` and the name.
@@ -743,10 +784,16 @@ pub fn print<S: NodeStore + RecordStore>(store: &S, name: &str) -> Result<String
         scopes: vec![],
         fresh: 0,
     };
-    Ok(format!(
+    let mut text = format!(
         "fn {name}{}",
         writer.function(root.hash, Some(name.into()))?
-    ))
+    );
+    for example in records::examples(store, root.hash)? {
+        let args = records::arguments(store, root.hash, &example.args)?;
+        let args = Value::Tuple(args.into());
+        text += &format!("\nexample {name}{args} = {}", example.gives);
+    }
+    Ok(text)
 }
 
 /// The parameters of a function being printed, with the names of their
@@ -1088,6 +1135,35 @@ fn both(s: (a: Status, b: Int)) -> Int = days(s.a) + s.b";
             error.to_string().contains("a known name or kind"),
             "{error}"
         );
+    }
+
+    #[test]
+    fn examples_in_text_are_saved_and_printed() {
+        let text = r#"fn price(amount: Decimal, rate: Decimal) -> Money = Round[2, half_even](Money[USD](amount) * rate)
+example price(10.555, 1.2) = 12.67 USD
+example price(1, 0.5) = 0.5 USD
+fn label(o: (name: Text, n: Int)) -> Text = o.name
+example label(("a = b, c", 1)) = a = b, c"#;
+        let mut store = Memory::default();
+        let added = add(&mut store, text).unwrap();
+        let examples = crate::records::examples(&store, added[0].1).unwrap();
+        assert_eq!(examples[0].args, ["1", "0.5"]);
+        let printed = ["price", "label"].map(|name| print(&store, name).unwrap());
+        let sorted = text.replace(
+            "example price(10.555, 1.2) = 12.67 USD\nexample price(1, 0.5) = 0.5 USD",
+            "example price(1, 0.5) = 0.5 USD\nexample price(10.555, 1.2) = 12.67 USD",
+        );
+        assert_eq!(printed.join("\n"), sorted);
+        let mut error = |text| add(&mut store, text).unwrap_err().to_string();
+        let fails = error("fn f(x: Int) -> Int = x + 1\nexample f(1) = 3");
+        assert!(
+            fails.starts_with("line 2: example fail [\"1\"] -> 3, got 2"),
+            "{fails}"
+        );
+        let bad = error("example f(x) = 3");
+        assert!(bad.starts_with("line 1: want arguments"), "{bad}");
+        let none = error("example nope(1) = 3");
+        assert!(none.starts_with("line 1: want a named function"), "{none}");
     }
 
     #[test]
