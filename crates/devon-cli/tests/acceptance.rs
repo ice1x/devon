@@ -2024,3 +2024,32 @@ fn team(title: Text) -> Text = bug(title).owner.team"#;
         );
     }
 }
+
+#[test]
+fn patterns_finds_decorator_command_and_template_method() {
+    // An IT task manager: a rule that adds a day to any estimate, a list
+    // of estimate rules, and a report with fixed steps around a rule.
+    let (_folder, store) = store("more-patterns");
+    let source = "fn padded(rule: Fn(Int) -> Int) -> Fn(Int) -> Int = fn(days: Int) -> Int = rule(days) + 1\n\
+                  fn double(days: Int) -> Int = days * 2\n\
+                  fn rules(days: Int) -> List<Fn(Int) -> Int> = List[Fn(Int) -> Int](double)\n\
+                  fn report(rule: Fn(Int) -> Int, weeks: Int) -> Int = rule(weeks * 5) + 2";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, source).unwrap();
+    devon(&store, &["add", &file]);
+    let text = devon(&store, &["patterns"]);
+    let found: Vec<_> = text.lines().map(|line| line.split(':').next()).collect();
+    assert_eq!(
+        found,
+        [
+            Some("command"),
+            Some("decorator"),
+            Some("strategy"),
+            Some("strategy"),
+            Some("template method"),
+            Some("5 found")
+        ],
+        "{text}"
+    );
+}
