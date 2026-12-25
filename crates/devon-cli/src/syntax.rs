@@ -12,7 +12,7 @@
 //! and of the functions inside it are kept with its name, in the order
 //! of the text, so `print` gives back the text that `add` read. So are
 //! field names: a tuple type may name its fields, `(total: Money, count:
-//! Int)`, and `order.total` reads a field of a parameter.
+//! Int)`, and `order.total` or `total(o).amount` reads a field.
 //! `type Order = (price: Decimal, count: Int)` names such a tuple; the
 //! name is a record, so the hash has only the structure.
 
@@ -132,6 +132,52 @@ fn fields(ty: &Type, names: &mut Names) -> Fields {
         vec![]
     };
     Fields { names, inner }
+}
+
+/// The field names of the value of a node, if the code tells them: a
+/// parameter, a field, an `if`, or a call of a named function or of a
+/// parameter. `param` gives the names of a parameter by depth and index.
+fn known<S: NodeStore + NameStore>(
+    store: &S,
+    hash: Hash,
+    param: &dyn Fn(u32, u32) -> Option<Fields>,
+) -> Result<Option<Fields>> {
+    let Some(node) = store.node(hash)? else {
+        return Ok(None);
+    };
+    let place = |fields: Option<Fields>, at: usize| fields.and_then(|f| f.inner.get(at).cloned());
+    Ok(match (&node.kind, &node.inputs[..]) {
+        (Kind::Param { depth, index, .. }, _) => param(*depth, *index),
+        (Kind::Field(at), [input]) => place(known(store, *input, param)?, *at as usize),
+        (Kind::If, [_, then, _]) => known(store, *then, param)?,
+        (Kind::Call, [callee, args @ ..]) => match store.node(*callee)?.map(|node| node.kind) {
+            Some(Kind::Param { .. }) => place(known(store, *callee, param)?, args.len()),
+            Some(Kind::Fn) => result(store, *callee)?,
+            _ => None,
+        },
+        _ => None,
+    })
+}
+
+/// The field names of the result of a named function.
+fn result<S: NodeStore + NameStore>(store: &S, hash: Hash) -> Result<Option<Fields>> {
+    let name = store.names()?.into_iter().find(|name| name.hash == hash);
+    let signature = match store
+        .node(hash)?
+        .and_then(|node| node.inputs.first().copied())
+    {
+        Some(signature) => store.node(signature)?.map(|node| node.kind),
+        None => None,
+    };
+    let (Some(name), Some(Kind::Signature(signature))) = (name, signature) else {
+        return Ok(None);
+    };
+    let mut names = name.params.into_iter().peekable();
+    for ty in &signature.params {
+        names.next_if(|name| !name.starts_with('('));
+        fields(ty, &mut names);
+    }
+    Ok(Some(fields(&signature.result, &mut names)))
 }
 
 /// A type as text, with the names of its fields. A tuple with the type
@@ -344,10 +390,11 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
     fn atom(&mut self) -> Result<Hash> {
         self.more();
         let rest = self.rest();
+        let start = self.at;
         if self.eat("(") {
             let inner = self.expr(0)?;
             self.expect(")")?;
-            return Ok(inner);
+            return self.fields(inner, start);
         }
         if rest.starts_with('"') {
             return self.text_literal();
@@ -362,8 +409,9 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
             self.at += end;
             return self.node(json!({ "kind": "Int", "value": number }));
         }
-        let start = self.at;
         let name = self.ident().ok_or_else(|| self.error("a value"))?;
+        // `order.total` is a parameter and then its fields.
+        let first = name.split('.').next().unwrap_or_default();
         match name.as_str() {
             "if" => {
                 let cond = self.expr(0)?;
@@ -383,7 +431,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
             .rev()
             .enumerate()
             .find_map(|(depth, (params, own))| {
-                if let Some(index) = params.iter().position(|(param, ..)| *param == name) {
+                if let Some(index) = params.iter().position(|(param, ..)| param == first) {
                     let ty = nodes::from_type(&params[index].1);
                     return Some(
                         json!({ "kind": "Param", "depth": depth, "index": index, "type": ty }),
@@ -393,55 +441,49 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
                 Some(json!({ "kind": "Self", "depth": depth, "type": nodes::from_type(ty) }))
             });
         let callee = match local {
-            Some(json) => self.node(json)?,
-            None => match (self.field(&name, start)?, self.store.name(&name)?) {
-                (Some(field), _) => field,
-                (_, Some(named)) => named.hash,
-                _ => return self.generic(&name, start),
+            Some(json) => {
+                self.at = start + first.len();
+                self.node(json)?
+            }
+            None => match self.store.name(&name)? {
+                Some(named) => named.hash,
+                None => return self.generic(&name, start),
             },
         };
-        if !self.rest().starts_with('(') {
-            return Ok(callee);
+        let mut value = callee;
+        if self.rest().starts_with('(') {
+            let mut inputs = vec![callee];
+            inputs.extend(self.args()?);
+            value = self.kind("Call", &inputs)?;
         }
-        let mut inputs = vec![callee];
-        inputs.extend(self.args()?);
-        self.kind("Call", &inputs)
+        self.fields(value, start)
     }
 
-    /// `order.total`: a field of a parameter whose tuple names its fields.
-    fn field(&mut self, name: &str, start: usize) -> Result<Option<Hash>> {
-        let mut path = name.split('.');
-        let first = path.next().unwrap_or_default();
-        let found = self
-            .scopes
-            .iter()
-            .rev()
-            .enumerate()
-            .find_map(|(depth, (params, _))| {
-                let index = params.iter().position(|(param, ..)| param == first)?;
-                Some((
-                    depth,
-                    index,
-                    params[index].1.clone(),
-                    params[index].2.clone(),
-                ))
-            });
-        let Some((depth, index, ty, mut fields)) = found.filter(|_| name.contains('.')) else {
-            return Ok(None);
-        };
-        let ty = nodes::from_type(&ty);
-        let param = json!({ "kind": "Param", "depth": depth, "index": index, "type": ty });
-        let mut hash = self.node(param)?;
-        for part in path {
-            let Some(at) = fields.names.iter().position(|field| field == part) else {
-                self.at = start;
-                return Err(self.error(&format!("a field of {first}")));
+    /// `.total.count` after a value whose tuple names its fields. The
+    /// value starts at `start`.
+    fn fields(&mut self, mut hash: Hash, start: usize) -> Result<Hash> {
+        while let Some(rest) = self.rest().strip_prefix('.') {
+            let before = self.at;
+            self.at = self.text.len() - rest.len();
+            let path = self.ident().unwrap_or_default();
+            let scopes = &self.scopes;
+            let param = |depth: u32, index: u32| {
+                let scope = scopes.len().checked_sub(depth as usize + 1)?;
+                Some(scopes[scope].0.get(index as usize)?.2.clone())
             };
-            let field = json!({ "kind": "Field", "index": at, "inputs": [hash.to_string()] });
-            hash = self.node(field)?;
-            fields = fields.inner.swap_remove(at);
+            let mut fields = known(&*self.store, hash, &param)?.unwrap_or_default();
+            for part in path.split('.') {
+                let Some(at) = fields.names.iter().position(|field| field == part) else {
+                    let value = self.text[start..before].trim().to_string();
+                    self.at = start;
+                    return Err(self.error(&format!("a field of {value}")));
+                };
+                let field = json!({ "kind": "Field", "index": at, "inputs": [hash.to_string()] });
+                hash = self.node(field)?;
+                fields = fields.inner.swap_remove(at);
+            }
         }
-        Ok(Some(hash))
+        Ok(hash)
     }
 
     /// `(a, b)` right after a name.
@@ -678,7 +720,7 @@ struct Writer<'a, S> {
     fresh: usize,
 }
 
-impl<S: NodeStore> Writer<'_, S> {
+impl<S: NodeStore + NameStore> Writer<'_, S> {
     fn node(&self, hash: Hash) -> Result<Node> {
         Ok(self
             .store
@@ -726,36 +768,42 @@ impl<S: NodeStore> Writer<'_, S> {
         Ok(items?.join(", "))
     }
 
-    /// `order.total` for a field of a parameter whose tuple names its fields.
-    fn path(&self, hash: Hash) -> Result<Option<String>> {
-        let (mut node, mut places) = (self.node(hash)?, vec![]);
-        while let (Kind::Field(place), [input]) = (&node.kind, &node.inputs[..]) {
+    /// `order(p).total` for fields of a value whose tuple names its fields.
+    fn path(&mut self, hash: Hash) -> Result<Option<String>> {
+        let (mut root, mut places) = (hash, vec![]);
+        loop {
+            let node = self.node(root)?;
+            let (Kind::Field(place), [input]) = (&node.kind, &node.inputs[..]) else {
+                break;
+            };
             places.push(*place as usize);
-            node = self.node(*input)?;
+            root = *input;
         }
-        let Kind::Param { depth, index, .. } = node.kind else {
+        let scopes = &self.scopes;
+        let param = |depth: u32, index: u32| {
+            let scope = scopes.len().checked_sub(depth as usize + 1)?;
+            Some(scopes[scope].0.get(index as usize)?.1.clone())
+        };
+        let Some(mut fields) = known(self.store, root, &param)? else {
             return Ok(None);
         };
-        let scope = self.scopes.len().checked_sub(depth as usize + 1);
-        let param = scope.and_then(|scope| self.scopes[scope].0.get(index as usize));
-        let Some((mut text, mut fields)) = param.map(|(name, fields)| (name.clone(), fields))
-        else {
-            return Ok(None);
-        };
+        let mut path = String::new();
         for place in places.into_iter().rev() {
             let Some(name) = fields.names.get(place) else {
                 return Ok(None);
             };
-            text = format!("{text}.{name}");
-            fields = &fields.inner[place];
+            path = format!("{path}.{name}");
+            fields = fields.inner.swap_remove(place);
         }
-        Ok(Some(text))
+        Ok(Some(format!("{}{path}", self.expr(root, ATOM)?)))
     }
 
     /// The text of a node, in brackets if it binds less than `level`.
     fn expr(&mut self, hash: Hash, level: u8) -> Result<String> {
         let node = self.node(hash)?;
-        if let (Kind::Field(_), Some(path)) = (&node.kind, self.path(hash)?) {
+        if let Kind::Field(_) = node.kind
+            && let Some(path) = self.path(hash)?
+        {
             return Ok(path);
         }
         let inputs = &node.inputs[..];
@@ -868,6 +916,10 @@ fn total(order: (total: Money, count: Int)) -> Money = order.total
 fn city(user: (name: Text, home: (street: Text, city: Text))) -> Text = user.home.city
 fn mixed(a: (Int, Int), b: (x: Int, y: Int)) -> Int = Field[0](a) + b.y
 fn inner(p: (a: Int, b: Int)) -> Option<(n: Int, s: Text)> = Call(fn(q: (c: Int, d: Text)) -> Option<(n: Int, s: Text)> = Some(Tuple(q.c, q.d)), Tuple(p.b, "x"))
+fn order(p: Decimal) -> (price: Decimal, count: Int) = Tuple(p, 1)
+fn price_of(p: Decimal) -> Decimal = order(p).price + order(p).price
+fn pick(c: Bool, a: (x: Int, y: Int), b: (x: Int, y: Int)) -> Int = (if c then a else b).y
+fn via(f: Fn(Int) -> (n: Int, s: Text), k: Int) -> Text = f(k).s
 "#;
 
     fn added(store: &mut Memory) -> Vec<(String, Hash)> {
@@ -966,6 +1018,10 @@ fn first(items: List<Order>) -> Option<Order> = Get(items, 0)";
             unnamed.starts_with("line 1: want a field of o"),
             "{unnamed}"
         );
+        add(&mut store, "fn g(x: Int) -> (a: Int, b: Int) = Tuple(x, x)").unwrap();
+        let mut error = |text| add(&mut store, text).unwrap_err().to_string();
+        let call = error("fn f(x: Int) -> Int = g(x).c");
+        assert!(call.starts_with("line 1: want a field of g(x)"), "{call}");
         let data = error("fn f(t: Text) -> Option<(Int, Int)> = Parse[(a: Int, b: Int)](t)");
         assert!(data.starts_with("line 1: want"), "{data}");
     }
