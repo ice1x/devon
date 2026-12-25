@@ -2002,3 +2002,25 @@ fn orders(items: List<Order>) -> Int = Size(items)";
         "7.5\n"
     );
 }
+
+/// Bug tracker: fields of a call, not only of a parameter.
+#[test]
+fn fields_of_a_call_have_names() {
+    let (_folder, store) = store("call-fields");
+    let text = r#"type Bug = (title: Text, owner: (name: Text, team: Text))
+fn bug(title: Text) -> Bug = Tuple(title, Tuple("ann", "core"))
+fn team(title: Text) -> Text = bug(title).owner.team"#;
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    devon(&store, &["add", &file]);
+    let printed = ["Bug", "bug", "team"].map(|name| devon(&store, &["print", name]));
+    assert_eq!(printed.concat().trim_end(), text);
+    assert_eq!(devon(&store, &["run", "team", "crash"]), "core\n");
+    for target in ["python", "go"] {
+        assert_eq!(
+            devon(&store, &["run", "--target", target, "team", "crash"]),
+            "core\n"
+        );
+    }
+}
