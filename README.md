@@ -398,7 +398,7 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 | `print <name>` | Write a named function as text |
 | `name <name> <hash> [--params a,b]` | Set or move a name |
 | `update <name> <hash>` | Move a name and every name that uses it, if the examples pass |
-| `find <type>` | List the named functions of a type, like `"Fn(Int) -> Int"` |
+| `find <type>` | List the named functions of a type, like `"Fn(Int) -> Int"` or `"Fn(Order) -> Decimal"` |
 | `diff <old> <new>` | Print only the nodes that differ, and where they are |
 | `history <name>` | Print every hash a name had, oldest first |
 | `example --gives <result> <function> [args]` | Save an example and say if it passes |
@@ -648,7 +648,7 @@ Do not start before the PoC is done.
 - [x] 00101 - A flag after the arguments: `devon run net "(2.50, 3, 0.19)" --target python` gives a clear error ("put --target before the name") instead of reading `--target` as an argument
 - [x] 00102 - Case names: `type Status = Enum<open: Int, closed: Text>` names the cases of a variant; `closed("late")` makes `Case[1, Status]`; `print` writes the names back; names are outside the hash
 - [x] 00103 - Examples in text: a line `example price(10.555, 1.2) = 12.67 USD` in a `.dv` file saves an example; `add` fails if it does not pass; `print` writes the examples after the function
-- [ ] 00104 - Type names in `find`: `devon find "Fn(Order) -> Decimal"` reads type names, as the text syntax does
+- [x] 00104 - Type names in `find`: `devon find "Fn(Order) -> Decimal"` reads type names, as the text syntax does
 - [ ] 00105 - Fields of a self call: `.price` works after a call of the function itself (`fn walk(n: Int) -> Order = ... walk(n - 1).price ...`), as after a call of another named function
 - [ ] 00106 - Named dependents: `devon dependents <hash> --names` lists only the nearest named functions that use the hash, not every small node in between
 - [ ] 00107 - Print all: `devon print --all` writes every type name and named function as text, in an order `add` can read; `add` of that text in a new store gives the same hashes
