@@ -395,7 +395,7 @@ Text in and out, for people and for AI agents. Hashes are printed as a short uni
 |---|---|
 | `add-node <json>` | Check a node, save it, print its hash |
 | `add <file>` | Read functions written as text, save them with names |
-| `print <name>` | Write a named function as text |
+| `print <name>` or `print --all` | Write a named function as text, or every type name and function in an order `add` reads |
 | `name <name> <hash> [--params a,b]` | Set or move a name |
 | `update <name> <hash>` | Move a name and every name that uses it, if the examples pass |
 | `find <type>` | List the named functions of a type, like `"Fn(Int) -> Int"` or `"Fn(Order) -> Decimal"` |
@@ -651,7 +651,7 @@ Do not start before the PoC is done.
 - [x] 00104 - Type names in `find`: `devon find "Fn(Order) -> Decimal"` reads type names, as the text syntax does
 - [x] 00105 - Fields of a self call: `.price` works after a call of the function itself (`fn walk(n: Int) -> Order = ... walk(n - 1).price ...`), as after a call of another named function
 - [x] 00106 - Named dependents: `devon dependents <hash> --names` lists only the nearest named functions that use the hash, not every small node in between
-- [ ] 00107 - Print all: `devon print --all` writes every type name and named function as text, in an order `add` can read; `add` of that text in a new store gives the same hashes
+- [x] 00107 - Print all: `devon print --all` writes every type name and named function as text, in an order `add` can read; `add` of that text in a new store gives the same hashes
 
 Rules for this stage:
 

@@ -2007,6 +2007,32 @@ fn orders(items: List<Order>) -> Int = Size(items)";
     );
 }
 
+/// CBT journal: the whole codebase as one text, read into a new store.
+#[test]
+fn print_all_moves_a_codebase_as_text() {
+    let (_other, copy) = store("print-all-copy");
+    let (_folder, store) = store("print-all");
+    let text = r#"type Entry = (mood: Int, thought: Text)
+fn worse(e: Entry) -> Bool = e.mood < 4
+fn alarm(e: Entry) -> Text = if worse(e) then "call" else "ok"
+example alarm((2, "bad day")) = call"#;
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    devon(&store, &["add", &file]);
+    let all = devon(&store, &["print", "--all"]);
+    assert_eq!(all.trim_end(), text);
+    let file = format!("{copy}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&copy).parent().unwrap()).unwrap();
+    std::fs::write(&file, &all).unwrap();
+    assert_eq!(
+        devon(&copy, &["add", &file]),
+        devon(&store, &["add", &file])
+    );
+    assert_eq!(devon(&copy, &["print", "--all"]), all);
+    assert!(fail(&copy, &["print"]).contains("give a name or --all"));
+}
+
 /// ERP: who uses the rate 100? Only the nearest named rules, not
 /// every small node between them.
 #[test]

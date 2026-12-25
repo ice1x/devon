@@ -254,7 +254,12 @@ enum Command {
     /// Read functions written as text from a file, save them with names
     Add { file: PathBuf },
     /// Write a named function as text
-    Print { name: String },
+    Print {
+        name: Option<String>,
+        /// Every type name and named function, in an order `add` reads
+        #[arg(long, conflicts_with = "name")]
+        all: bool,
+    },
 }
 
 /// A name or the start of a hash, as the user typed it.
@@ -1326,7 +1331,8 @@ fn run<S: NodeStore + GraphIndex + RecordStore>(
             });
             Ok(lines.collect::<Vec<_>>().join("\n"))
         }
-        Command::Print { name } => syntax::print(store, &name),
+        Command::Print { all: true, .. } => syntax::print_all(store),
+        Command::Print { name, .. } => syntax::print(store, &name.ok_or("give a name or --all")?),
         Command::Show { node } => {
             let hash = resolve(store, &known, &node)?;
             let mut json = json::from_node(&stored(store, hash)?, |hash| known.short(hash));
