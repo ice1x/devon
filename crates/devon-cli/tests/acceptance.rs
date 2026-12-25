@@ -2003,6 +2003,30 @@ fn orders(items: List<Order>) -> Int = Size(items)";
     );
 }
 
+/// Bug tracker: a bug is open for some days or closed with a reason.
+#[test]
+fn case_names_are_labels_next_to_the_code() {
+    let (_folder, store) = store("cases");
+    let text = r#"type State = Enum<open: Int, closed: Text>
+fn close(why: Text) -> State = closed(why)
+fn age(s: State) -> Int = Switch(s, fn(days: Int) -> Int = days, fn(why: Text) -> Int = 0)"#;
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    devon(&store, &["add", &file]);
+    let printed = ["State", "close", "age"].map(|name| devon(&store, &["print", name]));
+    assert_eq!(printed.concat().trim_end(), text);
+    for target in ["interpreter", "python", "go"] {
+        let mut args = vec!["run"];
+        if target != "interpreter" {
+            args.extend(["--target", target]);
+        }
+        let run = |name, arg| devon(&store, &[&args[..], &[name, arg]].concat());
+        assert_eq!(run("close", "late"), "1(\"late\")\n", "{target}");
+        assert_eq!(run("age", "0(4)"), "4\n", "{target}");
+    }
+}
+
 /// Bug tracker: fields of a call, not only of a parameter.
 #[test]
 fn fields_of_a_call_have_names() {

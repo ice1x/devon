@@ -14,7 +14,8 @@
 //! field names: a tuple type may name its fields, `(total: Money, count:
 //! Int)`, and `order.total` or `total(o).amount` reads a field.
 //! `type Order = (price: Decimal, count: Int)` names such a tuple; the
-//! name is a record, so the hash has only the structure.
+//! name is a record, so the hash has only the structure. So is
+//! `type State = Enum<open: Int, closed: Text>`: `closed(why)` makes a case.
 
 use crate::json as nodes;
 use devon_core::{Hash, Kind, Node, Type};
@@ -111,14 +112,35 @@ static NO_FIELDS: Fields = Fields {
     inner: vec![],
 };
 
-/// Kept names in text order: parameter names, and one entry for each
-/// tuple, `(total, count)` or `()`.
+/// Kept names in text order: parameter names, one entry for each
+/// tuple, `(total, count)` or `()`, and one for each variant with case
+/// names, `<open, closed>`.
 type Names = std::iter::Peekable<std::vec::IntoIter<String>>;
+
+/// An entry of field or case names, not a parameter name.
+fn entry(name: &str) -> bool {
+    name.starts_with(['(', '<'])
+}
+
+/// The variant type and place of a case name, if one type name has it.
+fn case(types: &[TypeName], name: &str) -> Option<(Type, u32)> {
+    let mut found = types.iter().filter_map(|(_, ty, entries)| {
+        let Type::Enum(_) = ty else { return None };
+        let cases = fields(ty, &mut entries.clone().into_iter().peekable()).names;
+        Some((
+            ty.clone(),
+            cases.iter().position(|case| case == name)? as u32,
+        ))
+    });
+    let one = found.next()?;
+    found.next().is_none().then_some(one)
+}
 
 /// The field names of `ty`, from the tuple entries that come next.
 fn fields(ty: &Type, names: &mut Names) -> Fields {
     let entry = match ty {
         Type::Tuple(_) => names.next_if(|entry| entry.starts_with('(')),
+        Type::Enum(_) => names.next_if(|entry| entry.starts_with('<')),
         _ => None,
     };
     let inner: Vec<_> = ty.inner().into_iter().map(|ty| fields(ty, names)).collect();
@@ -174,7 +196,7 @@ fn result<S: NodeStore + NameStore>(store: &S, hash: Hash) -> Result<Option<Fiel
     };
     let mut names = name.params.into_iter().peekable();
     for ty in &signature.params {
-        names.next_if(|name| !name.starts_with('('));
+        names.next_if(|name| !entry(name));
         fields(ty, &mut names);
     }
     Ok(Some(fields(&signature.result, &mut names)))
@@ -312,8 +334,13 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
         self.expect("=")?;
         let mut entries = vec![];
         let ty = self.ty(&mut entries)?;
-        if !matches!(ty, Type::Tuple(_)) || entries[0] == "()" {
-            return Err(self.error("a tuple with field names"));
+        let named = match ty {
+            Type::Tuple(_) => entries[0] != "()",
+            Type::Enum(_) => entries.first().is_some_and(|entry| entry.starts_with('<')),
+            _ => false,
+        };
+        if !named {
+            return Err(self.error("a tuple with field names or a variant with case names"));
         }
         let fields = std::iter::once(ty.to_string()).chain(entries.clone());
         self.store.write(TYPE, &name, fields.collect())?;
@@ -447,7 +474,16 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
             }
             None => match self.store.name(&name)? {
                 Some(named) => named.hash,
-                None => return self.generic(&name, start),
+                None => match case(&self.types, &name) {
+                    Some((ty, index)) => {
+                        let inputs: Vec<_> = self.args()?.iter().map(Hash::to_string).collect();
+                        let ty = nodes::from_type(&ty);
+                        let json =
+                            json!({ "kind": "Case", "index": index, "type": ty, "inputs": inputs });
+                        return self.node(json);
+                    }
+                    None => return self.generic(&name, start),
+                },
             },
         };
         let mut value = callee;
@@ -661,13 +697,23 @@ fn read_named<'t>(
         let (result, rest) = read_named(rest.strip_prefix(" -> ")?, names, types)?;
         return Some((Type::function(params, result), rest));
     }
+    if name == "Enum" {
+        let at = names.len();
+        names.push(String::new());
+        let mut cases = vec![];
+        let (items, rest) = list(rest.strip_prefix('<')?, '>', names, Some(&mut cases), types)?;
+        match cases.is_empty() {
+            true => _ = names.remove(at),
+            false => names[at] = format!("<{}>", cases.join(", ")),
+        }
+        return Some((Type::Enum(items.into()), rest));
+    }
     let (mut items, rest) = list(rest.strip_prefix('<')?, '>', names, None, types)?;
     let ty = match (name, items.len()) {
         ("Option", 1) => Type::option(items.remove(0)),
         ("List", 1) => Type::list(items.remove(0)),
         ("Result", 2) => Type::result(items.remove(0), items.remove(0)),
         ("Map", 2) => Type::map(items.remove(0), items.remove(0)),
-        ("Enum", _) => Type::Enum(items.into()),
         _ => return None,
     };
     Some((ty, rest))
@@ -740,7 +786,7 @@ impl<S: NodeStore + NameStore> Writer<'_, S> {
         let mut names = vec![];
         let mut params = vec![];
         for ty in &signature.params {
-            let name = self.names.next_if(|name| !name.starts_with('('));
+            let name = self.names.next_if(|name| !entry(name));
             let name = name.unwrap_or_else(|| {
                 self.fresh += 1;
                 format!("p{}", self.fresh)
@@ -761,6 +807,20 @@ impl<S: NodeStore + NameStore> Writer<'_, S> {
     fn own(&self, depth: u32) -> Option<String> {
         let scope = self.scopes.len().checked_sub(depth as usize + 1)?;
         self.scopes[scope].1.clone()
+    }
+
+    /// The name of a case, if `add` reads it back as this case.
+    fn case(&self, index: u32, ty: &Type) -> Result<Option<String>> {
+        let named = self.types.iter().find_map(|(_, other, entries)| {
+            let cases = fields(other, &mut entries.clone().into_iter().peekable()).names;
+            (other == ty).then(|| cases.get(index as usize).cloned())?
+        });
+        let Some(name) = named else { return Ok(None) };
+        let local = self.scopes.iter().any(|(params, own)| {
+            own.as_ref() == Some(&name) || params.iter().any(|(param, _)| *param == name)
+        });
+        let back = case(&self.types, &name) == Some((ty.clone(), index));
+        Ok((back && !local && self.store.name(&name)?.is_none()).then_some(name))
     }
 
     fn list(&mut self, inputs: &[Hash]) -> Result<String> {
@@ -807,6 +867,11 @@ impl<S: NodeStore + NameStore> Writer<'_, S> {
             return Ok(path);
         }
         let inputs = &node.inputs[..];
+        if let Kind::Case { index, ty } = &node.kind
+            && let Some(name) = self.case(*index, ty)?
+        {
+            return Ok(format!("{name}({})", self.list(inputs)?));
+        }
         let infix = INFIX.iter().find(|(_, kind, _)| *kind == node.kind.name());
         let (text, strength) = match (&node.kind, inputs) {
             _ if self.named.contains_key(&hash) => (self.named[&hash].clone(), ATOM),
@@ -999,6 +1064,30 @@ fn first(items: List<Order>) -> Option<Order> = Get(items, 0)";
         assert!(error("type Int = (a: Int, b: Int)").contains("want a new type name"));
         assert!(error("type Pair = (Int, Int)").contains("want a tuple with field names"));
         assert!(error("type Id = Int").contains("want a tuple with field names"));
+    }
+
+    #[test]
+    fn case_names_are_labels_outside_the_hash() {
+        let typed = "type Status = Enum<open: Int, closed: Text>
+fn close(why: Text) -> Status = closed(why)
+fn days(s: Status) -> Int = Switch(s, fn(n: Int) -> Int = n, fn(t: Text) -> Int = Length(t))
+fn both(s: (a: Status, b: Int)) -> Int = days(s.a) + s.b";
+        let plain = "fn close(why: Text) -> Enum<Int, Text> = Case[1, Enum<Int, Text>](why)";
+        let (mut a, mut b) = (Memory::default(), Memory::default());
+        let added = add(&mut a, typed).unwrap();
+        assert_eq!(added[..1], add(&mut b, plain).unwrap());
+        assert_eq!(print(&b, "close").unwrap(), plain);
+        let printed = ["Status", "close", "days", "both"].map(|name| print(&a, name).unwrap());
+        assert_eq!(printed.join("\n"), typed);
+        let value = crate::execute(&a, added[0].1, vec![devon_eval::Value::Text("late".into())]);
+        assert_eq!(value.unwrap().to_string(), "1(\"late\")");
+        // A case name of two types is not known.
+        add(&mut a, "type Other = Enum<open: Int, gone: Bool>").unwrap();
+        let error = add(&mut a, "fn f(n: Int) -> Status = open(n)").unwrap_err();
+        assert!(
+            error.to_string().contains("a known name or kind"),
+            "{error}"
+        );
     }
 
     #[test]
