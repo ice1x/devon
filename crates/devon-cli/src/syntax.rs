@@ -818,6 +818,56 @@ pub fn print<S: NodeStore + RecordStore>(store: &S, name: &str) -> Result<String
     Ok(text)
 }
 
+/// Every type name and named function as text, in an order `add` reads:
+/// the types, then each function after the functions it calls. A type
+/// shows only the type names before it.
+pub fn print_all<S: NodeStore + RecordStore>(store: &S) -> Result<String> {
+    let types = types(store)?;
+    let mut lines = vec![];
+    for (at, (name, ty, entries)) in types.iter().enumerate() {
+        let fields = fields(ty, &mut entries.clone().into_iter().peekable());
+        lines.push(format!("type {name} = {}", show(ty, &fields, &types[..at])));
+    }
+    let mut named: HashMap<Hash, Vec<String>> = HashMap::new();
+    for name in store.names()? {
+        if let Some(Kind::Fn) = store.node(name.hash)?.map(|node| node.kind) {
+            named.entry(name.hash).or_default().push(name.name);
+        }
+    }
+    let mut roots: Vec<_> = named.keys().copied().collect();
+    roots.sort();
+    let (mut seen, mut order) = (std::collections::HashSet::new(), vec![]);
+    for root in roots {
+        after_calls(store, root, &mut seen, &mut order)?;
+    }
+    for hash in order {
+        for name in named.get(&hash).into_iter().flatten() {
+            lines.push(print(store, name)?);
+        }
+    }
+    Ok(lines.join("\n"))
+}
+
+/// Put `hash` in `order` after every node under it.
+fn after_calls<S: NodeStore>(
+    store: &S,
+    hash: Hash,
+    seen: &mut std::collections::HashSet<Hash>,
+    order: &mut Vec<Hash>,
+) -> Result<()> {
+    if !seen.insert(hash) {
+        return Ok(());
+    }
+    let node = store
+        .node(hash)?
+        .ok_or_else(|| format!("node {hash} is not in the store"))?;
+    for input in node.inputs.iter() {
+        after_calls(store, *input, seen, order)?;
+    }
+    order.push(hash);
+    Ok(())
+}
+
 /// The parameters of a function being printed, with the names of their
 /// fields, its own name and the field names of its result.
 type Shown = (Vec<(String, Fields)>, Option<String>, Fields);
@@ -1195,6 +1245,41 @@ example label(("a = b, c", 1)) = a = b, c"#;
         assert!(bad.starts_with("line 1: want arguments"), "{bad}");
         let none = error("example nope(1) = 3");
         assert!(none.starts_with("line 1: want a named function"), "{none}");
+    }
+
+    #[test]
+    fn print_all_gives_text_that_add_reads_back() {
+        let mut a = Memory::default();
+        let typed = "type Item = (price: Decimal, count: Int)
+type Cart = (items: List<Item>, owner: Text)
+type State = Enum<open: Int, closed: Text>
+fn close(why: Text) -> State = closed(why)
+fn line(i: Item) -> Decimal = i.price * ToDecimal(i.count)
+example line((2.5, 2)) = 5";
+        add(&mut a, FUNCTIONS).unwrap();
+        add(&mut a, typed).unwrap();
+        let all = print_all(&a).unwrap();
+        let mut b = Memory::default();
+        add(&mut b, &all).unwrap();
+        let names = |store: &Memory| {
+            let mut names: Vec<_> = store
+                .names()
+                .unwrap()
+                .into_iter()
+                .map(|n| (n.name, n.hash))
+                .collect();
+            names.sort();
+            names
+        };
+        assert_eq!(names(&b), names(&a));
+        assert_eq!(print_all(&b).unwrap(), all);
+        assert!(
+            all.starts_with(
+                "type Cart = (items: List<(price: Decimal, count: Int)>, owner: Text)\ntype Item"
+            ),
+            "{all}"
+        );
+        assert!(all.contains("example line((2.5, 2)) = 5"), "{all}");
     }
 
     #[test]
