@@ -652,6 +652,7 @@ Do not start before the PoC is done.
 - [x] 00105 - Fields of a self call: `.price` works after a call of the function itself (`fn walk(n: Int) -> Order = ... walk(n - 1).price ...`), as after a call of another named function
 - [x] 00106 - Named dependents: `devon dependents <hash> --names` lists only the nearest named functions that use the hash, not every small node in between
 - [x] 00107 - Print all: `devon print --all` writes every type name and named function as text, in an order `add` can read; `add` of that text in a new store gives the same hashes
+- [x] 00108 - drevo v0.0.115: use the newest drevo; a store made with v0.0.109 opens and gives the same text
 
 Rules for this stage:
 

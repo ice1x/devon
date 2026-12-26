@@ -11,7 +11,7 @@ workspace = true
 
 [dependencies]
 devon-core = { version = "0.0.0", path = "../devon-core" }
-drevo = { git = "https://github.com/ice1x/drevo", tag = "v0.0.109", default-features = false }
+drevo = { git = "https://github.com/ice1x/drevo", tag = "v0.0.115", default-features = false }
 
 [dev-dependencies]
 tempfile = "3.27.0"
