@@ -653,6 +653,18 @@ Do not start before the PoC is done.
 - [x] 00106 - Named dependents: `devon dependents <hash> --names` lists only the nearest named functions that use the hash, not every small node in between
 - [x] 00107 - Print all: `devon print --all` writes every type name and named function as text, in an order `add` can read; `add` of that text in a new store gives the same hashes
 - [x] 00108 - drevo v0.0.115: use the newest drevo; a store made with v0.0.109 opens and gives the same text
+- [ ] 00109 - Add all or nothing: if one line of a file has an error, `devon add` saves no name; now `fn dv(a: Int, b: Int) -> Int = a / b` prints an error but keeps `dv` as `a`
+- [ ] 00110 - Clear errors in `add`: an error gives the line, the function name and the code, also for a type error (now `Mul #210035f2: input 1 must be Int`); an unknown operator like `/` is named
+- [ ] 00111 - More comparisons: `a > b`, `a <= b`, `a >= b` and `a != b` in the text syntax, made from `Less`, `Equal` and `Not`, with no new kinds; `print` writes them back
+- [ ] 00112 - `true` and `false`: a constant of type `Bool`, in place of `1 < 0`; in the text syntax, in every target and in the kit
+- [ ] 00113 - Comments: lines that start with `#` before a function are kept with its name, outside the hash; `print` writes them back
+- [ ] 00114 - Local names: `let x = a * 2 in x + x` names a node inside a body; the name is a label outside the hash; `print` writes it back
+- [ ] 00115 - Make a tuple by its type name: `Order(2.5, 3)` is a `Tuple` checked against `type Order`; `print` writes it back when the reader gives the same node
+- [ ] 00116 - Any order in a file: a function may call one that is written later in the same file; a circle of two functions is a clear error
+- [ ] 00117 - Add moves the callers: `devon add <file> --update` moves every named function that uses an old hash, as `devon update` does; without the flag, `add` says which names still use the old code
+- [ ] 00118 - Export a library: `devon export lib.py --names price,net` writes named functions as one file that other code can import, with no web app; first Python, TypeScript and Go, then the other targets
+- [ ] 00119 - JSON in web routes: a body and a response may be a tuple with field names, a list or a variant, as JSON; the same in every target with a web app
+- [ ] 00120 - Remove a name: `devon unname <name>` ends a name; its nodes and history stay; it fails if a route or a binding needs the name
 
 Rules for this stage:
 
