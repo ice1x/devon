@@ -3,7 +3,8 @@
 //! `fn max(a: Int, b: Int) -> Int = if a < b then b else a`
 //!
 //! `+ - * < == && || !` are `Add`, `Sub`, `Mul`, `Less`, `Equal`, `And`,
-//! `Or` and `Not`. `name(args)` calls a named function or a parameter.
+//! `Or` and `Not`. `a > b` is `b < a`, `a >= b` is `!(a < b)`, `a <= b` is
+//! `!(b < a)` and `a != b` is `!(a == b)`. `name(args)` calls a named function or a parameter.
 //! `fn(x: Int) -> Int = ...` is a function inside a body. A function
 //! calls itself by its own name (a `Self` node). Every other node is
 //! `Kind[data](inputs)`, like `Round[2, half_even](x)`.
@@ -26,15 +27,21 @@ use devon_store::{Draft, GraphIndex, Name, NameStore, NodeStore, RecordStore, Re
 use serde_json::{Value as Json, json};
 use std::collections::HashMap;
 
-/// Infix operators: text, kind and how strongly they bind.
-const INFIX: [(&str, &str, u8); 7] = [
-    ("||", "Or", 1),
-    ("&&", "And", 2),
-    ("==", "Equal", 3),
-    ("<", "Less", 3),
-    ("+", "Add", 4),
-    ("-", "Sub", 4),
-    ("*", "Mul", 5),
+/// Infix operators: text, kind, how strongly they bind, then for a
+/// comparison: is it under a `Not`, are its sides turned.
+const INFIX: [(&str, &str, u8, bool, bool); 11] = [
+    ("||", "Or", 1, false, false),
+    ("&&", "And", 2, false, false),
+    ("==", "Equal", 3, false, false),
+    ("!=", "Equal", 3, true, false),
+    // Before `<` and `>`, as they start with the same sign.
+    ("<=", "Less", 3, true, true),
+    (">=", "Less", 3, true, false),
+    ("<", "Less", 3, false, false),
+    (">", "Less", 3, false, true),
+    ("+", "Add", 4, false, false),
+    ("-", "Sub", 4, false, false),
+    ("*", "Mul", 5, false, false),
 ];
 /// How strongly `!` binds.
 const NOT: u8 = 6;
@@ -479,13 +486,23 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
 
     /// An expression whose operators bind at least as strongly as `level`.
     fn expr(&mut self, level: u8) -> Result<Hash> {
-        let start = self.at;
+        let (start, names) = (self.at, self.names.len());
         let mut left = self.unary()?;
         'more: loop {
-            for (text, kind, strength) in INFIX {
+            for (text, kind, strength, not, turned) in INFIX {
                 if strength >= level && self.eat(text) {
+                    let middle = self.names.len();
                     let right = self.expr(strength + 1)?;
-                    left = self.kind(start, kind, &[left, right])?;
+                    left = if turned {
+                        // `print` meets the right side first.
+                        self.names[names..].rotate_left(middle - names);
+                        self.kind(start, kind, &[right, left])?
+                    } else {
+                        self.kind(start, kind, &[left, right])?
+                    };
+                    if not {
+                        left = self.kind(start, "Not", &[left])?;
+                    }
                     continue 'more;
                 }
             }
@@ -1036,6 +1053,34 @@ impl<S: NodeStore + NameStore> Writer<'_, S> {
         Ok(Some(format!("{}{path}", self.expr(root, ATOM)?)))
     }
 
+    /// The operator of a node and its two sides, as the text has them.
+    fn infix(&self, node: &Node) -> Result<Option<(&'static str, u8, Hash, Hash)>> {
+        let under = match (&node.kind, &node.inputs[..]) {
+            (Kind::Not, [value]) => Some(self.node(*value)?),
+            _ => None,
+        };
+        let not = under.is_some();
+        let node = under.as_ref().unwrap_or(node);
+        let [a, b] = node.inputs[..] else {
+            return Ok(None);
+        };
+        let constant = |hash| {
+            let node = self.node(hash)?;
+            Ok::<_, devon_store::Error>(
+                node.inputs.is_empty() && !matches!(node.kind, Kind::Param { .. }),
+            )
+        };
+        // `a > 1`, not `1 < a`: the hash is the same.
+        let turned = matches!(node.kind, Kind::Less) && constant(a)? && !constant(b)?;
+        let found = INFIX
+            .iter()
+            .find(|infix| (infix.1, infix.3, infix.4) == (node.kind.name(), not, turned));
+        Ok(found.map(|&(text, _, strength, ..)| match turned {
+            true => (text, strength, b, a),
+            false => (text, strength, a, b),
+        }))
+    }
+
     /// The text of a node, in brackets if it binds less than `level`.
     fn expr(&mut self, hash: Hash, level: u8) -> Result<String> {
         let node = self.node(hash)?;
@@ -1050,7 +1095,7 @@ impl<S: NodeStore + NameStore> Writer<'_, S> {
         {
             return Ok(format!("{name}({})", self.list(inputs)?));
         }
-        let infix = INFIX.iter().find(|(_, kind, _)| *kind == node.kind.name());
+        let infix = self.infix(&node)?;
         let (text, strength) = match (&node.kind, inputs) {
             _ if self.named.contains_key(&hash) => (self.named[&hash].clone(), ATOM),
             (Kind::Int(n), _) => (n.to_string(), ATOM),
@@ -1074,13 +1119,12 @@ impl<S: NodeStore + NameStore> Writer<'_, S> {
                 (self.own(*depth).unwrap(), ATOM)
             }
             (Kind::Fn, _) => (format!("fn{}", self.function(hash, None)?), 0),
-            (Kind::Not, [value]) => (format!("!{}", self.expr(*value, NOT)?), NOT),
-            (_, [a, b]) if infix.is_some() => {
-                let (text, _, strength) = infix.unwrap();
-                let left = self.expr(*a, *strength)?;
-                let right = self.expr(*b, strength + 1)?;
-                (format!("{left} {text} {right}"), *strength)
+            _ if let Some((text, strength, a, b)) = infix => {
+                let left = self.expr(a, strength)?;
+                let right = self.expr(b, strength + 1)?;
+                (format!("{left} {text} {right}"), strength)
             }
+            (Kind::Not, [value]) => (format!("!{}", self.expr(*value, NOT)?), NOT),
             (Kind::Call, [callee, args @ ..])
                 if self.named.contains_key(callee)
                     || match self.node(*callee)?.kind {
@@ -1183,6 +1227,53 @@ fn deep(n: Int) -> Int = Field[0](Call(fn(k: Int) -> (a: Int, b: Int) = if k < 1
         // Reading the printed text again gives the same hashes.
         let mut again = Memory::default();
         assert_eq!(add(&mut again, &printed.join("\n")).unwrap(), added);
+    }
+
+    #[test]
+    fn comparisons_are_made_from_less_equal_and_not() {
+        let mut store = Memory::default();
+        let mut hash = |body: &str| {
+            let text = format!("fn f(a: Int, b: Int) -> Bool = {body}");
+            let hash = add(&mut store, &text).unwrap()[0].1;
+            (hash, print(&store, "f").unwrap()[31..].to_string())
+        };
+        // Text, the same nodes, and what `print` gives.
+        for (text, nodes, printed) in [
+            ("a > b", "Less(b, a)", "b < a"),
+            ("a <= b", "Not(Less(b, a))", "b >= a"),
+            ("a >= b", "Not(Less(a, b))", "a >= b"),
+            ("a != b", "Not(Equal(a, b))", "a != b"),
+            // A constant is on the right.
+            ("a > 0", "Less(0, a)", "a > 0"),
+            ("a <= 5", "Not(Less(5, a))", "a <= 5"),
+            (
+                "a + 1 >= b * 2 && !(a != b)",
+                "And(Not(Less(Add(a, 1), Mul(b, 2))), Not(Not(Equal(a, b))))",
+                "a + 1 >= b * 2 && !(a != b)",
+            ),
+            (
+                "(a > 0) != (b > 0)",
+                "Not(Equal(Less(0, a), Less(0, b)))",
+                "a > 0 != (b > 0)",
+            ),
+        ] {
+            let read = hash(text);
+            assert_eq!(read, hash(nodes), "{text}");
+            assert_eq!(read, (hash(printed).0, printed.to_string()), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_turned_comparison_keeps_the_names_of_functions_inside() {
+        let mut store = Memory::default();
+        let text = "fn f(n: Int) -> Bool = Loop(n, 0, fn(x: Int, y: Int) -> Int = x + y) > Loop(n, 1, fn(p: Int, q: Int) -> Int = p * q)";
+        let hash = add(&mut store, text).unwrap()[0].1;
+        let printed = print(&store, "f").unwrap();
+        assert_eq!(
+            printed,
+            "fn f(n: Int) -> Bool = Loop(n, 1, fn(p: Int, q: Int) -> Int = p * q) < Loop(n, 0, fn(x: Int, y: Int) -> Int = x + y)"
+        );
+        assert_eq!(add(&mut store, &printed).unwrap()[0].1, hash);
     }
 
     #[test]

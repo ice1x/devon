@@ -2111,6 +2111,38 @@ fn an_error_in_a_file_tells_the_place() {
     assert!(error.contains(want), "{error}");
 }
 
+/// ERP: a discount from some count on, for an open order.
+#[test]
+fn every_comparison_works_in_text_and_in_targets() {
+    let (_folder, store) = store("comparisons");
+    let text = "fn discount(count: Int, limit: Int, state: Text) -> Bool = count >= limit && count <= 100 && state != \"closed\"
+fn late(days: Int) -> Bool = days > 30";
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    std::fs::write(&file, text).unwrap();
+    devon(&store, &["add", &file]);
+    let printed = ["discount", "late"].map(|name| devon(&store, &["print", name]));
+    assert_eq!(printed.concat().trim_end(), text);
+    for target in ["interpreter", "python", "go"] {
+        let mut args = vec!["run"];
+        if target != "interpreter" {
+            args.extend(["--target", target]);
+        }
+        let run = |rest: &[&str]| devon(&store, &[&args[..], rest].concat());
+        for (count, state, want) in [
+            ("10", "open", "true\n"),
+            ("9", "open", "false\n"),
+            ("100", "open", "true\n"),
+            ("101", "open", "false\n"),
+            ("10", "closed", "false\n"),
+        ] {
+            assert_eq!(run(&["discount", count, "10", state]), want, "{target}");
+        }
+        assert_eq!(run(&["late", "30"]), "false\n", "{target}");
+        assert_eq!(run(&["late", "31"]), "true\n", "{target}");
+    }
+}
+
 /// Bug tracker: a bug is open for some days or closed with a reason.
 #[test]
 fn case_names_are_labels_next_to_the_code() {
