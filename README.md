@@ -11,7 +11,7 @@ Name: the first trees appeared in the Devonian period, and drevo means "tree". I
 You need [Rust](https://rustup.rs). Other languages are needed only to run code in them (here: Python 3).
 
 ```sh
-git clone https://github.com/ice1x/devon && cd devon && cargo build
+git clone https://github.com/ice1x/devon && cd devon && ./get-drevo.sh && cargo build
 echo 'fn price(amount: Decimal, rate: Decimal) -> Money = Round[2, half_even](Money[USD](amount) * rate)' > price.dv
 target/debug/devon add price.dv                          # price -> 33d1ba81
 target/debug/devon run price 10.555 1.2                  # 12.67 USD
@@ -665,6 +665,7 @@ Do not start before the PoC is done.
 - [ ] 00118 - Export a library: `devon export lib.py --names price,net` writes named functions as one file that other code can import, with no web app; first Python, TypeScript and Go, then the other targets
 - [ ] 00119 - JSON in web routes: a body and a response may be a tuple with field names, a list or a variant, as JSON; the same in every target with a web app
 - [ ] 00120 - Remove a name: `devon unname <name>` ends a name; its nodes and history stay; it fails if a route or a binding needs the name
+- [ ] 00121 - drevo as a git dependency again: remove `get-drevo.sh` when stable cargo can read SHA-256 repositories (rust-lang/cargo#16939); check when Rust 1.103 is out, 2027-03-18
 
 Rules for this stage:
 
