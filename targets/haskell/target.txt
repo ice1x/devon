@@ -50,6 +50,8 @@ False
 No
 == data Int
 (I ({n}))
+== data Bool
+(B {bool})
 == data Text
 (T {text})
 == data Decimal

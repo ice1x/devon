@@ -497,7 +497,7 @@ object Main {
     def fail(message: String) = new Fault(s"$kind $hash: $message")
 
     def strict(inputs: Array[Any]): Any = kind match {
-      case "Int" | "Text" | "Decimal" | "Date" | "DateTime" | "Duration" => data
+      case "Int" | "Bool" | "Text" | "Decimal" | "Date" | "DateTime" | "Duration" => data
       case "None" => NONE
       case "Some" | "Ok" | "Err" => Opt(kind, inputs(0))
       case "Money" => Money(inputs(0).asInstanceOf[Dec], data.asInstanceOf[String])

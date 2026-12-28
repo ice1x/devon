@@ -48,6 +48,8 @@ false
 null
 == data Int
 {n}L
+== data Bool
+{bool}
 == data Text
 {text}
 == data Decimal

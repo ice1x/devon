@@ -8,6 +8,8 @@ use crate::{Currency, Date, DateTime, Decimal, Duration, Hash, Rounding, Signatu
 pub enum Kind {
     /// A constant number.
     Int(i64),
+    /// `true` or `false`.
+    Bool(bool),
     Add,
     Sub,
     Mul,
@@ -197,6 +199,7 @@ impl Kind {
     pub fn name(&self) -> &'static str {
         match self {
             Self::Int(_) => "Int",
+            Self::Bool(_) => "Bool",
             Self::Add => "Add",
             Self::Sub => "Sub",
             Self::Div { .. } => "Div",

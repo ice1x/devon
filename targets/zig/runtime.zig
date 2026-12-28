@@ -991,7 +991,7 @@ fn strict(s: *const Site, a: []const Value) Fault!Value {
             return eql(u8, k, name);
         }
     }.f;
-    if (is(kind, "Int") or is(kind, "Text") or is(kind, "Decimal") or is(kind, "Date") or
+    if (is(kind, "Int") or is(kind, "Bool") or is(kind, "Text") or is(kind, "Decimal") or is(kind, "Date") or
         is(kind, "DateTime") or is(kind, "Duration")) return s.data;
     if (is(kind, "None")) return .none;
     if (is(kind, "Some")) return mkSome(a[0]);

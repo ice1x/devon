@@ -38,6 +38,8 @@ False
 None
 == data Int
 {n}
+== data Bool
+{bool}
 == data Text
 {text}
 == data Decimal

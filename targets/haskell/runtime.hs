@@ -454,7 +454,7 @@ splitOn by word = go word ""
 
 strict :: Site -> [V] -> IO V
 strict site inputs = case (kind site, inputs) of
-  (k, _) | k `elem` ["Int", "Text", "Decimal", "Date", "DateTime", "Duration"] -> pure (sdata site)
+  (k, _) | k `elem` ["Int", "Bool", "Text", "Decimal", "Date", "DateTime", "Duration"] -> pure (sdata site)
   ("None", _) -> pure none
   (k, [v]) | k `elem` ["Some", "Ok", "Err"] -> pure (O k (Just v))
   ("Money", [D d]) -> let T c = sdata site in pure (M d c)

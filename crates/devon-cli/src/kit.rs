@@ -77,11 +77,11 @@ fn cases(kit: &mut Kit) -> Vec<Case> {
         );
     }
     // Logic; a broken second input must run only when it decides.
-    let yes = kit.add(Kind::Equal, &[ints[0], ints[0]]);
-    let no = kit.add(Kind::Equal, &[ints[0], ints[1]]);
+    let [yes, no] = [true, false].map(|b| kit.add(Kind::Bool(b), &[]));
     let sum = kit.add(Kind::Add, &[ints[3], ints[3]]);
     let broken = kit.add(Kind::Less, &[sum, ints[0]]);
     for a in [yes, no] {
+        closed(&mut cases, a);
         closed(&mut cases, kit.add(Kind::Not, &[a]));
         for b in [yes, no, broken] {
             closed(&mut cases, kit.add(Kind::And, &[a, b]));
@@ -1099,7 +1099,7 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(
-            error.starts_with("25 of 2453 cases differ:\nFn "),
+            error.starts_with("25 of 2455 cases differ:\nFn "),
             "{error}"
         );
     }

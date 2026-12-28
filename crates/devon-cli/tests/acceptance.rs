@@ -959,7 +959,7 @@ fn a_user_adds_a_target_by_copying_one_and_changing_its_templates() {
         "5\n"
     );
     let said = devon(&store, &["kit", "loud"]);
-    assert!(said.starts_with("loud: 2453 cases, all the same"), "{said}");
+    assert!(said.starts_with("loud: 2455 cases, all the same"), "{said}");
     let text = fail(&store, &["run", "--target", "cobol", "max", "3", "5"]);
     assert_eq!(
         text,
@@ -1849,7 +1849,7 @@ fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target(
     // type, and a tag is found in a list of any type.
     let (_folder, store) = store("generic");
     let source = "fn latest(items: List<A>) -> Option<A> = Get(items, Size(items) - 1)\n\
-                  fn has(items: List<A>, x: A) -> Bool = Fold(items, 1 < 0, fn(found: Bool, item: A) -> Bool = found || item == x)\n\
+                  fn has(items: List<A>, x: A) -> Bool = Fold(items, false, fn(found: Bool, item: A) -> Bool = found || item == x)\n\
                   fn last_mood(moods: List<Int>) -> Option<Int> = latest(moods)\n\
                   fn tagged(tags: List<Text>, tag: Text) -> Bool = has(tags, tag)";
     let file = format!("{store}.dv");

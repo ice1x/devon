@@ -1,6 +1,7 @@
 //! Nodes as JSON, the text form of the command line.
 //!
 //! `{"kind": "Int", "value": 5}`
+//! `{"kind": "Bool", "value": true}`
 //! `{"kind": "Add", "inputs": ["<hash>", "<hash>"]}`
 //! `{"kind": "Param", "depth": 0, "index": 1, "type": "Int"}`
 //! `{"kind": "Self", "depth": 0, "type": {"params": ["Int"], "result": "Int"}}`
@@ -41,6 +42,11 @@ pub fn to_node(json: &Value, resolve: impl Fn(&str) -> Result<Hash>) -> Result<N
             json["value"]
                 .as_i64()
                 .ok_or("Int needs a whole number \"value\"")?,
+        ),
+        "Bool" => Kind::Bool(
+            json["value"]
+                .as_bool()
+                .ok_or("Bool needs true or false as \"value\"")?,
         ),
         "Add" => Kind::Add,
         "Sub" => Kind::Sub,
@@ -233,6 +239,7 @@ fn types(json: &Value, key: &str) -> Result<Vec<Type>> {
 pub fn from_node(node: &Node, show: impl Fn(Hash) -> String) -> Value {
     let mut json = match &node.kind {
         Kind::Int(value) => json!({ "value": value }),
+        Kind::Bool(value) => json!({ "value": value }),
         Kind::Param { depth, index, ty } => {
             json!({ "depth": depth, "index": index, "type": from_type(ty) })
         }

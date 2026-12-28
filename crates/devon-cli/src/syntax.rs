@@ -573,6 +573,10 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
                 return self.kind(start, "If", &[cond, then, other]);
             }
             "fn" => return self.function(None),
+            "true" | "false" => {
+                let json = json!({ "kind": "Bool", "value": name == "true" });
+                return self.node(start, json);
+            }
             _ => {}
         }
         // A parameter, or the function itself, the nearest first.
@@ -1099,6 +1103,7 @@ impl<S: NodeStore + NameStore> Writer<'_, S> {
         let (text, strength) = match (&node.kind, inputs) {
             _ if self.named.contains_key(&hash) => (self.named[&hash].clone(), ATOM),
             (Kind::Int(n), _) => (n.to_string(), ATOM),
+            (Kind::Bool(b), _) => (b.to_string(), ATOM),
             (Kind::Text(text), _) => (quote(text), ATOM),
             (Kind::Param { depth, index, .. }, _) => {
                 let scope = self.scopes.len().checked_sub(*depth as usize + 1);
@@ -1261,6 +1266,17 @@ fn deep(n: Int) -> Int = Field[0](Call(fn(k: Int) -> (a: Int, b: Int) = if k < 1
             assert_eq!(read, hash(nodes), "{text}");
             assert_eq!(read, (hash(printed).0, printed.to_string()), "{text}");
         }
+    }
+
+    #[test]
+    fn true_and_false_are_constants() {
+        let mut store = Memory::default();
+        let text = "fn f(a: Bool) -> Bool = if a == true then false else true && a";
+        let hash = add(&mut store, text).unwrap()[0].1;
+        assert_eq!(print(&store, "f").unwrap(), text);
+        let run = |a| crate::execute(&store, hash, vec![Value::Bool(a)]).unwrap();
+        assert_eq!(run(true).to_string(), "false");
+        assert_eq!(run(false).to_string(), "false");
     }
 
     #[test]

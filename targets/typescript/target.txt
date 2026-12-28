@@ -41,6 +41,8 @@ false
 null
 == data Int
 {n}n
+== data Bool
+{bool}
 == data Text
 {text}
 == data Decimal

@@ -505,6 +505,7 @@ fn line(store: &(impl NodeStore + NameStore), known: &Hashes, hash: Hash) -> Res
     let mut line = format!("{} {}", known.short(hash), node.kind.name());
     match node.kind {
         Kind::Int(value) => line += &format!(" {value}"),
+        Kind::Bool(value) => line += &format!(" {value}"),
         Kind::Text(text) => line += &format!(" {text:?}"),
         Kind::Decimal(decimal) => line += &format!(" {decimal}"),
         Kind::Date(date) => line += &format!(" {date}"),

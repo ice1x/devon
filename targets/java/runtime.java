@@ -700,6 +700,7 @@ final class Main {
     Object strict(Object[] inputs) {
       switch (kind) {
         case "Int":
+        case "Bool":
         case "Text":
         case "Decimal":
         case "Date":

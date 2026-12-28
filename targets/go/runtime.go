@@ -842,7 +842,7 @@ func (s *Site) fail(message string) fault {
 
 func (s *Site) strict(inputs []Value) Value {
 	switch s.kind {
-	case "Int", "Text", "Decimal", "Date", "DateTime", "Duration":
+	case "Int", "Bool", "Text", "Decimal", "Date", "DateTime", "Duration":
 		return s.data
 	case "None":
 		return Opt{"None", nil}
