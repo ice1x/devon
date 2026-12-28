@@ -465,7 +465,8 @@ fn sum_to(n: Int) -> Int = Loop(n, 0, fn(total: Int, i: Int) -> Int = total + i)
 fn price(amount: Decimal, rate: Decimal) -> Money = Round[2, half_even](Money[USD](amount) * rate)
 ```
 
-- `+ - * < == && || !` are `Add`, `Sub`, `Mul`, `Less`, `Equal`, `And`, `Or`, `Not`. `*` binds most, then `+ -`, `< ==`, `&&`, `||`.
+- `+ - * < == && || !` are `Add`, `Sub`, `Mul`, `Less`, `Equal`, `And`, `Or`, `Not`. `*` binds most, then `+ -`, the comparisons, `&&`, `||`.
+- `a > b` is `b < a`, `a >= b` is `!(a < b)`, `a <= b` is `!(b < a)` and `a != b` is `!(a == b)`: the same nodes and the same hash, no new kinds. So `print` cannot tell `a > b` from `b < a`; it puts a constant on the right (`days > 30`) and writes the others with `<` and `>=`.
 - `name(args)` calls a named function or a parameter. A function calls itself by its own name: `fn fact(n: Int) -> Int = if n < 1 then 1 else n * fact(n - 1)`. `fn(x: T) -> R = ...` is a function inside a body; it calls itself with `Call(Self[0, Fn(T) -> R], x)`.
 - Every other node is `Kind[data](inputs)`: `Decimal[12.5]`, `None[Int]`, `Map[Map<Text, Int>]`, `Field[1](pair)`, `Case[1, Enum<Int, Text>](t)`, `Switch(state, fn(n: Int) -> R = ..., fn(t: Text) -> R = ...)`.
 - Text is in quotes, with `\"`, `\\` and `\n`.
@@ -655,7 +656,7 @@ Do not start before the PoC is done.
 - [x] 00108 - drevo v0.0.115: use the newest drevo; a store made with v0.0.109 opens and gives the same text
 - [x] 00109 - Add all or nothing: if one line of a file has an error, `devon add` saves no name; now `fn dv(a: Int, b: Int) -> Int = a / b` prints an error but keeps `dv` as `a`
 - [x] 00110 - Clear errors in `add`: an error gives the line, the function name and the code, also for a type error (now `Mul #210035f2: input 1 must be Int`); an unknown operator like `/` is named
-- [ ] 00111 - More comparisons: `a > b`, `a <= b`, `a >= b` and `a != b` in the text syntax, made from `Less`, `Equal` and `Not`, with no new kinds; `print` writes them back
+- [x] 00111 - More comparisons: `a > b`, `a <= b`, `a >= b` and `a != b` in the text syntax, made from `Less`, `Equal` and `Not`, with no new kinds; `print` writes them back
 - [ ] 00112 - `true` and `false`: a constant of type `Bool`, in place of `1 < 0`; in the text syntax, in every target and in the kit
 - [ ] 00113 - Comments: lines that start with `#` before a function are kept with its name, outside the hash; `print` writes them back
 - [ ] 00114 - Local names: `let x = a * 2 in x + x` names a node inside a body; the name is a label outside the hash; `print` writes it back
