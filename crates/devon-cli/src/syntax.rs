@@ -22,7 +22,7 @@ use crate::json as nodes;
 use crate::records::{self, Example};
 use devon_core::{Hash, Kind, Node, Type};
 use devon_eval::Value;
-use devon_store::{GraphIndex, Name, NameStore, NodeStore, RecordStore, Result, save};
+use devon_store::{Draft, GraphIndex, Name, NameStore, NodeStore, RecordStore, Result, save};
 use serde_json::{Value as Json, json};
 use std::collections::HashMap;
 
@@ -42,16 +42,17 @@ const NOT: u8 = 6;
 const ATOM: u8 = 7;
 
 /// Read the functions of a text, save them and their names. Gives each
-/// name and hash.
+/// name and hash. A text with an error saves no names, types or examples.
 pub fn add<S>(store: &mut S, text: &str) -> Result<Vec<(String, Hash)>>
 where
     S: NodeStore + GraphIndex + RecordStore,
 {
+    let mut draft = Draft::new(store);
     let mut reader = Reader {
         text,
         at: 0,
-        types: types(store)?,
-        store,
+        types: types(&draft)?,
+        store: &mut draft,
         scopes: vec![],
         names: vec![],
     };
@@ -84,6 +85,7 @@ where
         })?;
         added.push((name, hash));
     }
+    draft.commit()?;
     Ok(added)
 }
 
@@ -1241,8 +1243,8 @@ example label(("a = b, c", 1)) = a = b, c"#;
             fails.starts_with("line 2: example fail [\"1\"] -> 3, got 2"),
             "{fails}"
         );
-        let bad = error("example f(x) = 3");
-        assert!(bad.starts_with("line 1: want arguments"), "{bad}");
+        let bad = error("fn f(x: Int) -> Int = x + 1\nexample f(x) = 3");
+        assert!(bad.starts_with("line 2: want arguments"), "{bad}");
         let none = error("example nope(1) = 3");
         assert!(none.starts_with("line 1: want a named function"), "{none}");
     }
@@ -1280,6 +1282,25 @@ example line((2.5, 2)) = 5";
             "{all}"
         );
         assert!(all.contains("example line((2.5, 2)) = 5"), "{all}");
+    }
+
+    #[test]
+    fn a_file_with_an_error_saves_no_records() {
+        let mut store = Memory::default();
+        let good = "type Order = (price: Decimal, count: Int)
+fn id(n: Int) -> Int = n
+example id(1) = 1
+";
+        for bad in ["fn dv(a: Int, b: Int) -> Int = a / b", "example id(1) = 2"] {
+            add(&mut store, &format!("{good}{bad}")).unwrap_err();
+            for kind in ["name", TYPE, "example"] {
+                assert_eq!(store.current(kind).unwrap(), [], "{bad}");
+            }
+        }
+        add(&mut store, good).unwrap();
+        // An old name stays where it was.
+        add(&mut store, "fn id(n: Int) -> Int = n + 1\nfn").unwrap_err();
+        assert!(print(&store, "id").unwrap().contains("= n\n"));
     }
 
     #[test]

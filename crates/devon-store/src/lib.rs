@@ -7,9 +7,11 @@
 
 #[cfg(test)]
 mod contract;
+mod draft;
 mod drevo;
 mod memory;
 
+pub use draft::Draft;
 pub use drevo::Drevo;
 pub use memory::Memory;
 

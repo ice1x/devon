@@ -11,7 +11,7 @@ Name: the first trees appeared in the Devonian period, and drevo means "tree". I
 You need [Rust](https://rustup.rs). Other languages are needed only to run code in them (here: Python 3).
 
 ```sh
-git clone https://github.com/ice1x/devon && cd devon && cargo build
+git clone https://github.com/ice1x/devon && cd devon && ./get-drevo.sh && cargo build
 echo 'fn price(amount: Decimal, rate: Decimal) -> Money = Round[2, half_even](Money[USD](amount) * rate)' > price.dv
 target/debug/devon add price.dv                          # price -> 33d1ba81
 target/debug/devon run price 10.555 1.2                  # 12.67 USD
@@ -457,7 +457,7 @@ A type is a name like `"Int"` or `"Money"`, a function type `{"params": [...], "
 
 ### Text syntax
 
-`devon add <file>` reads functions, `devon print <name>` writes one back. One function is one line:
+`devon add <file>` reads functions, `devon print <name>` writes one back. A file with an error saves no names, types or examples. One function is one line:
 
 ```
 fn max(a: Int, b: Int) -> Int = if a < b then b else a
@@ -653,7 +653,7 @@ Do not start before the PoC is done.
 - [x] 00106 - Named dependents: `devon dependents <hash> --names` lists only the nearest named functions that use the hash, not every small node in between
 - [x] 00107 - Print all: `devon print --all` writes every type name and named function as text, in an order `add` can read; `add` of that text in a new store gives the same hashes
 - [x] 00108 - drevo v0.0.115: use the newest drevo; a store made with v0.0.109 opens and gives the same text
-- [ ] 00109 - Add all or nothing: if one line of a file has an error, `devon add` saves no name; now `fn dv(a: Int, b: Int) -> Int = a / b` prints an error but keeps `dv` as `a`
+- [x] 00109 - Add all or nothing: if one line of a file has an error, `devon add` saves no name; now `fn dv(a: Int, b: Int) -> Int = a / b` prints an error but keeps `dv` as `a`
 - [ ] 00110 - Clear errors in `add`: an error gives the line, the function name and the code, also for a type error (now `Mul #210035f2: input 1 must be Int`); an unknown operator like `/` is named
 - [ ] 00111 - More comparisons: `a > b`, `a <= b`, `a >= b` and `a != b` in the text syntax, made from `Less`, `Equal` and `Not`, with no new kinds; `print` writes them back
 - [ ] 00112 - `true` and `false`: a constant of type `Bool`, in place of `1 < 0`; in the text syntax, in every target and in the kit
@@ -665,6 +665,7 @@ Do not start before the PoC is done.
 - [ ] 00118 - Export a library: `devon export lib.py --names price,net` writes named functions as one file that other code can import, with no web app; first Python, TypeScript and Go, then the other targets
 - [ ] 00119 - JSON in web routes: a body and a response may be a tuple with field names, a list or a variant, as JSON; the same in every target with a web app
 - [ ] 00120 - Remove a name: `devon unname <name>` ends a name; its nodes and history stay; it fails if a route or a binding needs the name
+- [ ] 00121 - drevo as a git dependency again: remove `get-drevo.sh` when stable cargo can read SHA-256 repositories (rust-lang/cargo#16939); check when Rust 1.103 is out, 2027-03-18
 
 Rules for this stage:
 
