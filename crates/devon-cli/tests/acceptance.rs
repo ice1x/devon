@@ -1876,7 +1876,10 @@ fn a_generic_function_works_for_any_type_in_the_interpreter_and_in_every_target(
     // real types.
     std::fs::write(&file, "fn bad(x: A) -> A = x + 1").unwrap();
     let text = fail(&store, &["add", &file]);
-    assert!(text.ends_with("does not work when input 0 is A"), "{text}");
+    assert!(
+        text.contains("does not work when input 0 is A, at \"x + 1\" in bad"),
+        "{text}"
+    );
     let text = fail(&store, &["run", "latest", "[1]"]);
     assert_eq!(text, "error: a value of type List<A> cannot be an argument");
 }
@@ -1944,7 +1947,7 @@ fn a_typo_in_node_data_gives_its_line() {
         error.starts_with("error: line 2: want data of Field ("),
         "{error}"
     );
-    assert!(error.ends_with("at \"[O](bug)\""), "{error}");
+    assert!(error.ends_with("at \"[O](bug)\" in title"), "{error}");
 }
 
 /// ERP: an order names its fields; the names change no hash and no code.
@@ -2092,6 +2095,20 @@ example late(9, 5) = true";
     std::fs::write(&file, "fn late(a: Int, b: Int) -> Bool = a < b / 2").unwrap();
     fail(&store, &["add", &file]);
     assert_eq!(devon(&store, &["print", "late"]).trim_end(), text);
+}
+
+/// ERP: the error of a price file says where to look.
+#[test]
+fn an_error_in_a_file_tells_the_place() {
+    let (_folder, store) = store("text-errors");
+    let file = format!("{store}.dv");
+    std::fs::create_dir_all(std::path::Path::new(&store).parent().unwrap()).unwrap();
+    let good = "fn net(price: Decimal, count: Int) -> Decimal = price * ToDecimal(count)";
+    let bad = "fn gross(price: Decimal, count: Int) -> Decimal =\n  net(price, count) * count";
+    std::fs::write(&file, format!("{good}\n{bad}")).unwrap();
+    let error = fail(&store, &["add", &file]);
+    let want = r#"line 3: Mul: input 1 must be Decimal, but it is Int, at "net(price, count) * count" in gross"#;
+    assert!(error.contains(want), "{error}");
 }
 
 /// Bug tracker: a bug is open for some days or closed with a reason.

@@ -457,7 +457,7 @@ A type is a name like `"Int"` or `"Money"`, a function type `{"params": [...], "
 
 ### Text syntax
 
-`devon add <file>` reads functions, `devon print <name>` writes one back. A file with an error saves no names, types or examples. One function is one line:
+`devon add <file>` reads functions, `devon print <name>` writes one back. A file with an error saves no names, types or examples; the error gives the line, the code and the function: `line 3: Mul: input 1 must be Int, but it is Text, at "a * t" in bad`. One function is one line:
 
 ```
 fn max(a: Int, b: Int) -> Int = if a < b then b else a
@@ -654,7 +654,7 @@ Do not start before the PoC is done.
 - [x] 00107 - Print all: `devon print --all` writes every type name and named function as text, in an order `add` can read; `add` of that text in a new store gives the same hashes
 - [x] 00108 - drevo v0.0.115: use the newest drevo; a store made with v0.0.109 opens and gives the same text
 - [x] 00109 - Add all or nothing: if one line of a file has an error, `devon add` saves no name; now `fn dv(a: Int, b: Int) -> Int = a / b` prints an error but keeps `dv` as `a`
-- [ ] 00110 - Clear errors in `add`: an error gives the line, the function name and the code, also for a type error (now `Mul #210035f2: input 1 must be Int`); an unknown operator like `/` is named
+- [x] 00110 - Clear errors in `add`: an error gives the line, the function name and the code, also for a type error (now `Mul #210035f2: input 1 must be Int`); an unknown operator like `/` is named
 - [ ] 00111 - More comparisons: `a > b`, `a <= b`, `a >= b` and `a != b` in the text syntax, made from `Less`, `Equal` and `Not`, with no new kinds; `print` writes them back
 - [ ] 00112 - `true` and `false`: a constant of type `Bool`, in place of `1 < 0`; in the text syntax, in every target and in the kit
 - [ ] 00113 - Comments: lines that start with `#` before a function are kept with its name, outside the hash; `print` writes them back

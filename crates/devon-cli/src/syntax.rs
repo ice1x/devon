@@ -20,7 +20,7 @@
 
 use crate::json as nodes;
 use crate::records::{self, Example};
-use devon_core::{Hash, Kind, Node, Type};
+use devon_core::{Hash, Kind, Node, Problem, Type, TypeError};
 use devon_eval::Value;
 use devon_store::{Draft, GraphIndex, Name, NameStore, NodeStore, RecordStore, Result, save};
 use serde_json::{Value as Json, json};
@@ -53,11 +53,13 @@ where
         at: 0,
         types: types(&draft)?,
         store: &mut draft,
+        item: String::new(),
         scopes: vec![],
         names: vec![],
     };
     let mut added = vec![];
     while reader.more() {
+        reader.item.clear();
         if reader.word("type").is_ok() {
             reader.type_name()?;
             continue;
@@ -70,6 +72,7 @@ where
         let name = reader
             .ident()
             .ok_or_else(|| reader.error("a function name"))?;
+        reader.item = name.clone();
         let hash = reader.function(Some(name.clone()))?;
         let mut params = std::mem::take(&mut reader.names);
         if params
@@ -260,6 +263,8 @@ struct Reader<'a, S> {
     at: usize,
     store: &'a mut S,
     types: Vec<TypeName>,
+    /// The name of the function being read, for errors.
+    item: String,
     /// The functions around, the nearest last.
     scopes: Vec<Scope>,
     /// Every parameter name so far, in the order of the text.
@@ -276,13 +281,36 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
         self.at < self.text.len()
     }
 
-    fn line(&self) -> usize {
-        self.text[..self.at].lines().count().max(1)
+    /// An error with the line of the place `at` and the function name.
+    fn at(&self, at: usize, what: &str) -> devon_store::Error {
+        let line = self.text[..at].matches('\n').count() + 1;
+        let item = match &self.item[..] {
+            "" => String::new(),
+            name => format!(" in {name}"),
+        };
+        format!("line {line}: {what}{item}").into()
     }
 
     fn error(&self, want: &str) -> devon_store::Error {
         let near: String = self.rest().chars().take(20).collect();
-        format!("line {}: want {want} at \"{near}\"", self.line()).into()
+        self.at(self.at, &format!("want {want} at \"{}\"", near.trim_end()))
+    }
+
+    /// An error of the check of a node, with its code: the text from
+    /// `start` up to here.
+    fn wrong(&self, start: usize, error: devon_store::Error) -> devon_store::Error {
+        let Some(TypeError::Node { kind, problem, .. }) = error.downcast_ref() else {
+            return error;
+        };
+        let what = match (*kind, problem) {
+            ("Fn", Problem::Input { want, got, .. }) => {
+                format!("the body must be {want}, but it is {got}")
+            }
+            _ => format!("{kind}: {problem}"),
+        };
+        let code = &self.text[start..self.at];
+        let start = self.at - code.trim_start().len();
+        self.at(start, &format!("{what}, at \"{}\"", code.trim()))
     }
 
     /// Take `token` if the text goes on with it.
@@ -333,14 +361,18 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
         Ok(ty)
     }
 
-    fn node(&mut self, json: Json) -> Result<Hash> {
-        let node: Node = nodes::to_node(&json, |text| Ok(text.parse()?))?;
-        save(self.store, &node)
+    /// Save the node of the text from `start` up to here.
+    fn node(&mut self, start: usize, json: Json) -> Result<Hash> {
+        let node: Node = nodes::to_node(&json, |text| Ok(text.parse()?)).map_err(|error| {
+            self.at = start;
+            self.error(&format!("a known name or kind ({error})"))
+        })?;
+        save(self.store, &node).map_err(|error| self.wrong(start, error))
     }
 
-    fn kind(&mut self, kind: &str, inputs: &[Hash]) -> Result<Hash> {
+    fn kind(&mut self, start: usize, kind: &str, inputs: &[Hash]) -> Result<Hash> {
         let inputs: Vec<_> = inputs.iter().map(Hash::to_string).collect();
-        self.node(json!({ "kind": kind, "inputs": inputs }))
+        self.node(start, json!({ "kind": kind, "inputs": inputs }))
     }
 
     /// `Order = (price: Decimal, count: Int)`, after `type`.
@@ -373,6 +405,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
     /// saved only if it passes.
     fn example(&mut self) -> Result<()> {
         let name = self.ident().unwrap_or_default();
+        self.item = name.clone();
         let Some(named) = self.store.name(&name)? else {
             return Err(self.error("a named function"));
         };
@@ -395,7 +428,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
         let got = crate::execute(&*self.store, named.hash, args.to_vec());
         match records::line(&example, got.map(|value| value.to_string())) {
             (true, _) => records::save_example(self.store, &example),
-            (false, line) => Err(format!("line {}: example {line}", self.line()).into()),
+            (false, line) => Err(self.at(self.at, &format!("example {line}"))),
         }
     }
 
@@ -434,33 +467,56 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
             result.clone(),
         );
         self.scopes.push((params, own.map(|own| (own, ty)), fields));
+        let start = self.at;
         let body = self.expr(0);
         self.scopes.pop();
+        let body = body?;
         let signature =
             json!({ "kind": "Signature", "params": types, "result": nodes::from_type(&result) });
-        let signature = self.node(signature)?;
-        self.kind("Fn", &[signature, body?])
+        let signature = self.node(start, signature)?;
+        self.kind(start, "Fn", &[signature, body])
     }
 
     /// An expression whose operators bind at least as strongly as `level`.
     fn expr(&mut self, level: u8) -> Result<Hash> {
+        let start = self.at;
         let mut left = self.unary()?;
         'more: loop {
             for (text, kind, strength) in INFIX {
                 if strength >= level && self.eat(text) {
                     let right = self.expr(strength + 1)?;
-                    left = self.kind(kind, &[left, right])?;
+                    left = self.kind(start, kind, &[left, right])?;
                     continue 'more;
                 }
             }
-            return Ok(left);
+            return match self.unknown_operator() {
+                Some(error) => Err(error),
+                None => Ok(left),
+            };
         }
     }
 
+    /// An error if the text goes on with an operator that is not in `INFIX`.
+    fn unknown_operator(&mut self) -> Option<devon_store::Error> {
+        self.more();
+        let rest = self.rest();
+        let end = rest.find(|c| !"/%^&|<>=!?~+-*:".contains(c));
+        let operator = &rest[..end.unwrap_or(rest.len())];
+        if operator.is_empty() || INFIX.iter().any(|(text, ..)| rest.starts_with(text)) {
+            return None;
+        }
+        let hint = match operator {
+            "/" => ", use Div[places, mode](a, b)",
+            _ => "",
+        };
+        Some(self.error(&format!("an operator (\"{operator}\" is not one{hint})")))
+    }
+
     fn unary(&mut self) -> Result<Hash> {
+        let start = self.at;
         if self.eat("!") {
             let value = self.unary()?;
-            return self.kind("Not", &[value]);
+            return self.kind(start, "Not", &[value]);
         }
         self.atom()
     }
@@ -485,7 +541,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
                     .len();
             let number: i64 = rest[..end].parse().map_err(|_| self.error("an Int"))?;
             self.at += end;
-            return self.node(json!({ "kind": "Int", "value": number }));
+            return self.node(start, json!({ "kind": "Int", "value": number }));
         }
         let name = self.ident().ok_or_else(|| self.error("a value"))?;
         // `order.total` is a parameter and then its fields.
@@ -497,7 +553,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
                 let then = self.expr(0)?;
                 self.word("else")?;
                 let other = self.expr(0)?;
-                return self.kind("If", &[cond, then, other]);
+                return self.kind(start, "If", &[cond, then, other]);
             }
             "fn" => return self.function(None),
             _ => {}
@@ -521,7 +577,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
         let callee = match local {
             Some(json) => {
                 self.at = start + first.len();
-                self.node(json)?
+                self.node(start, json)?
             }
             None => match self.store.name(&name)? {
                 Some(named) => named.hash,
@@ -531,7 +587,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
                         let ty = nodes::from_type(&ty);
                         let json =
                             json!({ "kind": "Case", "index": index, "type": ty, "inputs": inputs });
-                        return self.node(json);
+                        return self.node(start, json);
                     }
                     None => {
                         let value = self.generic(&name, start)?;
@@ -544,7 +600,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
         if self.rest().starts_with('(') {
             let mut inputs = vec![callee];
             inputs.extend(self.args()?);
-            value = self.kind("Call", &inputs)?;
+            value = self.kind(start, "Call", &inputs)?;
         }
         self.fields(value, start)
     }
@@ -573,7 +629,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
                     return Err(self.error(&format!("a field of {value}")));
                 };
                 let field = json!({ "kind": "Field", "index": at, "inputs": [hash.to_string()] });
-                hash = self.node(field)?;
+                hash = self.node(start, field)?;
                 fields = fields.inner.swap_remove(at);
             }
         }
@@ -608,10 +664,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
         }
         let inputs: Vec<_> = self.args()?.iter().map(Hash::to_string).collect();
         json["inputs"] = inputs.into();
-        self.node(json).map_err(|error| {
-            self.at = start;
-            self.error(&format!("a known name or kind ({error})"))
-        })
+        self.node(start, json)
     }
 
     fn text_literal(&mut self) -> Result<Hash> {
@@ -632,7 +685,7 @@ impl<'a, S: NodeStore + GraphIndex + RecordStore> Reader<'a, S> {
             }
         };
         self.at += end;
-        self.node(json!({ "kind": "Text", "value": text }))
+        self.node(self.at, json!({ "kind": "Text", "value": text }))
     }
 }
 
@@ -1282,6 +1335,38 @@ example line((2.5, 2)) = 5";
             "{all}"
         );
         assert!(all.contains("example line((2.5, 2)) = 5"), "{all}");
+    }
+
+    #[test]
+    fn an_error_tells_the_line_the_code_and_the_function() {
+        let mut store = Memory::default();
+        let mut error = |text| add(&mut store, text).unwrap_err().to_string();
+        assert_eq!(
+            error("fn ok(a: Int) -> Int = a\nfn bad(a: Int, t: Text) -> Int =\n  a + (a * t)"),
+            "line 3: Mul: input 1 must be Int, but it is Text, at \"a * t\" in bad"
+        );
+        assert_eq!(
+            error("fn f(x: Int) -> Bool = x + 1"),
+            "line 1: the body must be Bool, but it is Int, at \"x + 1\" in f"
+        );
+        assert_eq!(
+            error("fn f(x: Int) -> Int = Length(x)"),
+            "line 1: Length: input 0 must be Text, but it is Int, at \"Length(x)\" in f"
+        );
+        assert_eq!(
+            error("fn half(a: Int) -> Int = a / 2"),
+            "line 1: want an operator (\"/\" is not one, use Div[places, mode](a, b)) at \"/ 2\" in half"
+        );
+        let args = error("fn f(a: Int) -> Int = f(a % 2)");
+        assert!(
+            args.contains("want an operator (\"%\" is not one)"),
+            "{args}"
+        );
+        let name = error("\nfn f(x: Int) -> Int = nope(x)");
+        assert_eq!(
+            name,
+            "line 2: want a known name or kind (unknown kind \"nope\") at \"nope(x)\" in f"
+        );
     }
 
     #[test]
