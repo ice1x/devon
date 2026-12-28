@@ -2088,6 +2088,10 @@ example late(9, 5) = true";
     std::fs::write(&file, "example late(1, 5) = true").unwrap();
     let error = fail(&store, &["add", &file]);
     assert!(error.contains("line 1: example fail"), "{error}");
+    // A file with an error changes nothing, so the good line is not kept.
+    std::fs::write(&file, "fn late(a: Int, b: Int) -> Bool = a < b / 2").unwrap();
+    fail(&store, &["add", &file]);
+    assert_eq!(devon(&store, &["print", "late"]).trim_end(), text);
 }
 
 /// Bug tracker: a bug is open for some days or closed with a reason.
