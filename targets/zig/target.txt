@@ -59,6 +59,8 @@ std
 .nil
 == data Int
 mkInt({n})
+== data Bool
+mkBool({bool})
 == data Text
 {text}
 == data Decimal

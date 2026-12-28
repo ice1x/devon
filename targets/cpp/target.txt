@@ -50,6 +50,8 @@ false
 Value()
 == data Int
 num("{n}")
+== data Bool
+{bool}
 == data Text
 {text}
 == data Decimal

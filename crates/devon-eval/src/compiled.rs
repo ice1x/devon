@@ -405,7 +405,7 @@ fn typed(get: Lookup, steps: &[Step]) -> Result<Vec<Option<&'static str>>, EvalE
         let of: Vec<_> = step.inputs.iter().map(|input| types[*input]).collect();
         let all = |want| of.iter().all(|ty| *ty == Some(want));
         let fits = match step.node.kind {
-            Kind::Int(_) => true,
+            Kind::Int(_) | Kind::Bool(_) => true,
             Kind::Param {
                 depth: 0, index, ..
             } => index < 2 && ty == "i64",
@@ -433,6 +433,7 @@ fn typed_code(i: usize, step: &Step, typed: &[Option<&str>]) -> Option<String> {
     };
     Some(match &step.node.kind {
         Kind::Int(n) => format!("Ok({n}_i64)"),
+        Kind::Bool(b) => format!("Ok({b})"),
         Kind::Param { index, .. } => format!("Ok(p[{index}])"),
         Kind::Add => rule("checked_add"),
         Kind::Sub => rule("checked_sub"),
@@ -490,6 +491,7 @@ fn functions(
         };
         let body = match &node.kind {
             Kind::Int(_)
+            | Kind::Bool(_)
             | Kind::Text(_)
             | Kind::Decimal(_)
             | Kind::Date(_)

@@ -367,6 +367,7 @@ fn rule(kind: &Kind, inputs: &[Type]) -> Result<Type, Problem> {
     let literal = |ty: Type| expect(inputs, &[]).and(Ok(ty));
     match kind {
         Kind::Int(_) => literal(Int),
+        Kind::Bool(_) => literal(Bool),
         Kind::Text(_) => literal(Text),
         Kind::Decimal(_) => literal(Decimal),
         Kind::Date(_) => literal(Date),
@@ -742,7 +743,7 @@ mod tests {
                 let amount = literal(g, &Type::Decimal);
                 return g.add(Kind::Money("USD".parse().unwrap()), &[amount]);
             }
-            Type::Bool => return g.add(Kind::Less, &[g.int(1), g.int(2)]),
+            Type::Bool => Kind::Bool(true),
             other => panic!("no literal of {other}"),
         };
         g.add(kind, &[])

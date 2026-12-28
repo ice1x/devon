@@ -394,6 +394,7 @@ impl Target {
     fn data(&self, kind: &Kind) -> Result<Option<String>> {
         let fields: Vec<(&str, String)> = match kind {
             Kind::Int(number) => vec![("n", number.to_string())],
+            Kind::Bool(value) => vec![("bool", self.need(&value.to_string())?.into())],
             Kind::Text(text) => vec![("text", self.text(text)?)],
             Kind::Decimal(number) => {
                 vec![

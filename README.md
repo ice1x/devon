@@ -74,12 +74,13 @@ What changes over time is a record: a kind, a key, and versions by time. Nothing
 - `devon draw <name> [--depth N] > f.drawio` prints a function as a [draw.io](https://www.drawio.com) file: one row for each step down, an arrow from each input to the node that reads it, the input place on the arrow. `If` and `Switch` are diamonds, parameters are ovals. A named function inside is one box with its name; `--depth N` opens N names down. Signatures are not drawn. Cell ids are full hashes, so a new export keeps them.
 - `devon draw --systems` draws one box for each group of named functions that read each other (a part of the graph of names, if arrows had no direction). `devon draw --system <name>` draws the functions of the group of a name, with an arrow from each function to each one that reads it.
 - `devon draw <old> <new>` draws `new` and colors the nodes that `old` does not have: a changed node and every node above it up to the function, as each of them has a new hash.
-- `devon optimize <name>` (level O1) computes what is known before a run, then moves the name as `update` does, so the examples must pass. A node that reads no parameters becomes its value (`Int`, `Text` or `Decimal`); `If`, `And` and `Or` with a known first input keep one input. A rule is used only if its value is computed without an error, so an error is never hidden. `Call`, `Loop`, `Fold`, `Switch`, `Match` and the nodes above them are never run, as they could run for ever. Small functions are not put in place: a function may not read an argument that fails, and then the error would be hidden. The result is kept as a record, so a hash is optimized once; optimizing it again changes nothing. A test optimizes every program of the kit and checks the lines are the same.
+- `devon optimize <name>` (level O1) computes what is known before a run, then moves the name as `update` does, so the examples must pass. A node that reads no parameters becomes its value (`Int`, `Bool`, `Text` or `Decimal`); `If`, `And` and `Or` with a known first input keep one input. A rule is used only if its value is computed without an error, so an error is never hidden. `Call`, `Loop`, `Fold`, `Switch`, `Match` and the nodes above them are never run, as they could run for ever. Small functions are not put in place: a function may not read an argument that fails, and then the error would be hidden. The result is kept as a record, so a hash is optimized once; optimizing it again changes nothing. A test optimizes every program of the kit and checks the lines are the same.
 - A node is checked once, on save. Bad nodes are rejected, so stored code always type-checks.
 
 | Kind | Inputs | Output |
 |---|---|---|
 | `Int` | data: a number | `Int` |
+| `Bool` | data: `true` or `false` | `Bool` |
 | `Add`, `Sub`, `Mul` | `a: T`, `b: T` | `T` |
 | `Less`, `Equal` | `a: T`, `b: T` | `Bool` |
 | `If` | `cond: Bool`, `then: T`, `else: T` | `T` |
@@ -469,12 +470,13 @@ fn price(amount: Decimal, rate: Decimal) -> Money = Round[2, half_even](Money[US
 - `a > b` is `b < a`, `a >= b` is `!(a < b)`, `a <= b` is `!(b < a)` and `a != b` is `!(a == b)`: the same nodes and the same hash, no new kinds. So `print` cannot tell `a > b` from `b < a`; it puts a constant on the right (`days > 30`) and writes the others with `<` and `>=`.
 - `name(args)` calls a named function or a parameter. A function calls itself by its own name: `fn fact(n: Int) -> Int = if n < 1 then 1 else n * fact(n - 1)`. `fn(x: T) -> R = ...` is a function inside a body; it calls itself with `Call(Self[0, Fn(T) -> R], x)`.
 - Every other node is `Kind[data](inputs)`: `Decimal[12.5]`, `None[Int]`, `Map[Map<Text, Int>]`, `Field[1](pair)`, `Case[1, Enum<Int, Text>](t)`, `Switch(state, fn(n: Int) -> R = ..., fn(t: Text) -> R = ...)`.
+- `true` and `false` are `Bool` constants.
 - Text is in quotes, with `\"`, `\\` and `\n`.
 - A tuple type may name its fields: `fn net(order: (price: Decimal, count: Int)) -> Decimal = order.price * ToDecimal(order.count)`. `order.price` is `Field[0](order)`; it works on any value whose field names the code tells: a parameter, a field (`user.home.city`), a call of a named function, of a parameter or of the function itself (`total(o).amount`), brackets and `if`. Field names are labels, like parameter names: they are kept with the name, not in the hash, so the code of every target is the same. `print` gives them back. Names go in all fields of a tuple or in none; node data (`Parse[...]`) has no names.
 - `type Order = (price: Decimal, count: Int)` names a tuple type with field names. The name is a `type` record next to the code; the hash has only the structure. Then `fn net(order: Order) -> Decimal = order.price` works, and `print` writes `Order` back for a tuple with the same types and field names. `devon print Order` gives the line back.
 - `type State = Enum<open: Int, closed: Text>` names the cases of a variant. `closed(why)` is `Case[1, State](why)`, if only one type name has a case `closed`. Case names are labels too: the hash and the code of every target stay the same, and `print` writes the names back.
 - `example price(10.555, 1.2) = 12.67 USD` saves an example of a named function. The arguments are in the form of a tuple, so text is in quotes: `example label(("a", 1)) = a`. `add` runs the example and fails if it does not pass; `print` writes the examples of a function after it.
-- One capital letter is a type parameter: `fn has(items: List<A>, x: A) -> Bool = Fold(items, 1 < 0, fn(found: Bool, item: A) -> Bool = found || item == x)`.
+- One capital letter is a type parameter: `fn has(items: List<A>, x: A) -> Bool = Fold(items, false, fn(found: Bool, item: A) -> Bool = found || item == x)`.
 - The parameter names of a function and of the functions inside it are kept with its name. So `print` gives back the text that `add` read, and that text gives the same hashes again.
 
 Code: `crates/devon-cli/src/syntax.rs`.
@@ -657,7 +659,7 @@ Do not start before the PoC is done.
 - [x] 00109 - Add all or nothing: if one line of a file has an error, `devon add` saves no name; now `fn dv(a: Int, b: Int) -> Int = a / b` prints an error but keeps `dv` as `a`
 - [x] 00110 - Clear errors in `add`: an error gives the line, the function name and the code, also for a type error (now `Mul #210035f2: input 1 must be Int`); an unknown operator like `/` is named
 - [x] 00111 - More comparisons: `a > b`, `a <= b`, `a >= b` and `a != b` in the text syntax, made from `Less`, `Equal` and `Not`, with no new kinds; `print` writes them back
-- [ ] 00112 - `true` and `false`: a constant of type `Bool`, in place of `1 < 0`; in the text syntax, in every target and in the kit
+- [x] 00112 - `true` and `false`: a constant of type `Bool`, in place of `1 < 0`; in the text syntax, in every target and in the kit
 - [ ] 00113 - Comments: lines that start with `#` before a function are kept with its name, outside the hash; `print` writes them back
 - [ ] 00114 - Local names: `let x = a * 2 in x + x` names a node inside a body; the name is a label outside the hash; `print` writes it back
 - [ ] 00115 - Make a tuple by its type name: `Order(2.5, 3)` is a `Tuple` checked against `type Order`; `print` writes it back when the reader gives the same node

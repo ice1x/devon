@@ -53,6 +53,8 @@ false
 nil
 == data Int
 integer(num("{n}"))
+== data Bool
+boolean({bool})
 == data Text
 {text}
 == data Decimal

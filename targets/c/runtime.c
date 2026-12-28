@@ -1028,7 +1028,7 @@ static Value strict(const Site *site, Values in) {
   const char *kind = site->kind;
   Value *a = in.at, r;
   bool found;
-  if (!strcmp(kind, "Int") || !strcmp(kind, "Text") || !strcmp(kind, "Decimal") || !strcmp(kind, "Date") ||
+  if (!strcmp(kind, "Int") || !strcmp(kind, "Bool") || !strcmp(kind, "Text") || !strcmp(kind, "Decimal") || !strcmp(kind, "Date") ||
       !strcmp(kind, "DateTime") || !strcmp(kind, "Duration")) {
     return site->data;
   }

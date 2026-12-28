@@ -55,6 +55,7 @@ impl Node {
         self.inputs.iter().for_each(|h| out.extend(h.0));
         match &self.kind {
             Kind::Int(n) => out.extend(n.to_le_bytes()),
+            Kind::Bool(b) => out.push(u8::from(*b)),
             Kind::Param { depth, index, ty } => {
                 out.extend(depth.to_le_bytes());
                 out.extend(index.to_le_bytes());
@@ -238,6 +239,11 @@ impl Node {
                 ty: read_type(b)?,
             },
             62 => Kind::Switch,
+            63 => Kind::Bool(match take(b)? {
+                [0] => false,
+                [1] => true,
+                _ => return Err(DecodeError::Data),
+            }),
             other => return Err(DecodeError::Kind(other)),
         };
         if b.is_empty() {
@@ -251,6 +257,7 @@ impl Node {
 fn tag(kind: &Kind) -> u8 {
     match kind {
         Kind::Int(_) => 0,
+        Kind::Bool(_) => 63,
         Kind::Add => 1,
         Kind::Mul => 2,
         Kind::Less => 3,
@@ -471,6 +478,7 @@ mod tests {
     fn kind() -> impl Strategy<Value = Kind> {
         prop_oneof![
             any::<i64>().prop_map(Kind::Int),
+            any::<bool>().prop_map(Kind::Bool),
             signature().prop_map(Kind::Signature),
             (any::<u32>(), ty()).prop_map(|(depth, ty)| Kind::Recur { depth, ty }),
             (any::<u32>(), ty()).prop_map(|(index, ty)| Kind::Case { index, ty }),
@@ -597,6 +605,8 @@ mod tests {
         let bytes = |kind| Node::new(kind, []).to_bytes();
         let text = [1, 10, 0, 0, 0, 0, 3, 0, 0, 0, b'h', 0xc3, 0xa9];
         assert_eq!(bytes(Kind::Text("hé".into())), text);
+        assert_eq!(bytes(Kind::Bool(true)), [1, 63, 0, 0, 0, 0, 1]);
+        assert_eq!(bytes(Kind::Bool(false)), [1, 63, 0, 0, 0, 0, 0]);
         // 12.50 is 125 units with scale 1.
         let mut want = vec![1, 11, 0, 0, 0, 0, 125];
         want.extend([0; 15]);
@@ -687,7 +697,8 @@ mod tests {
         assert_eq!(node(16, &[2, 3]), Err(DecodeError::Data));
         assert_eq!(node(19, &[16]), Err(DecodeError::Type(16)));
         assert_eq!(node(27, &[2, 3]), Err(DecodeError::Data));
-        assert_eq!(node(63, &[]), Err(DecodeError::Kind(63)));
+        assert_eq!(node(63, &[2]), Err(DecodeError::Data));
+        assert_eq!(node(64, &[]), Err(DecodeError::Kind(64)));
         let route = Route {
             method: "GET".into(),
             path: "/a".into(),

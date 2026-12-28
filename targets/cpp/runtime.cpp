@@ -903,7 +903,7 @@ std::vector<string> chars(const string &text) {
 }
 
 Value Site::strict(const Values &inputs) {
-  if (kind == "Int" || kind == "Text" || kind == "Decimal" || kind == "Date" || kind == "DateTime" ||
+  if (kind == "Int" || kind == "Bool" || kind == "Text" || kind == "Decimal" || kind == "Date" || kind == "DateTime" ||
       kind == "Duration") {
     return data;
   }

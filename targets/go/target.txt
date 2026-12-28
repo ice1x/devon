@@ -44,6 +44,8 @@ false
 nil
 == data Int
 int64({n})
+== data Bool
+{bool}
 == data Text
 {text}
 == data Decimal

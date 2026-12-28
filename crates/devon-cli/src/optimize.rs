@@ -71,6 +71,7 @@ fn rewrite<S: NodeStore + GraphIndex>(store: &mut S, hash: Hash, done: &mut Done
         _ if !safe => new,
         _ => match value(store, new)? {
             Some(Value::Int(n)) => save(store, &Node::new(Kind::Int(n), []))?,
+            Some(Value::Bool(b)) => save(store, &Node::new(Kind::Bool(b), []))?,
             Some(Value::Text(text)) => save(store, &Node::new(Kind::Text(text.to_string()), []))?,
             Some(Value::Decimal(d)) => save(store, &Node::new(Kind::Decimal(d), []))?,
             _ => new,
@@ -134,7 +135,7 @@ mod tests {
         );
         assert_eq!(
             optimized("fn f(x: Int) -> Bool = 2 < 1 && x < 3"),
-            "fn f(x: Int) -> Bool = 2 < 1"
+            "fn f(x: Int) -> Bool = false"
         );
     }
 

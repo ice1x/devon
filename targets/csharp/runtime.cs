@@ -614,7 +614,7 @@ static class Devon
         {
             switch (Kind)
             {
-                case "Int" or "Text" or "Decimal" or "Date" or "DateTime" or "Duration": return data!;
+                case "Int" or "Bool" or "Text" or "Decimal" or "Date" or "DateTime" or "Duration": return data!;
                 case "None": return NONE;
                 case "Some" or "Ok" or "Err": return new Opt(Kind, inputs[0]);
                 case "Money": return new Money((Dec)inputs[0], (string)data!);

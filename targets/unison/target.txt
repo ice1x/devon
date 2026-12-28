@@ -46,6 +46,8 @@ false
 No
 == data Int
 (I (int "{n}"))
+== data Bool
+(B {bool})
 == data Text
 (T {text})
 == data Decimal

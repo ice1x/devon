@@ -564,6 +564,7 @@ impl<'a> Interpreter<'a> {
         let fail = |fault| EvalError::Node { hash, kind, fault };
         match &node.kind {
             Kind::Int(_)
+            | Kind::Bool(_)
             | Kind::Text(_)
             | Kind::Decimal(_)
             | Kind::Date(_)
@@ -752,6 +753,7 @@ pub fn strict(kind: &Kind, inputs: &[Value]) -> Result<Value, Fault> {
     use Value::*;
     let result = match (kind, inputs) {
         (Kind::Int(n), []) => Some(Int(*n)),
+        (Kind::Bool(b), []) => Some(Bool(*b)),
         (Kind::Text(text), []) => Some(Text(text.as_str().into())),
         (Kind::Decimal(decimal), []) => Some(Decimal(*decimal)),
         (Kind::Date(date), []) => Some(Date(*date)),

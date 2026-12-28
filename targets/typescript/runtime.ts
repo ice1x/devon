@@ -591,7 +591,7 @@ class Site {
 
   strict(inputs: Value[]): Value {
     const kind = this.kind;
-    if (["Int", "Text", "Decimal", "Date", "DateTime", "Duration"].includes(kind)) return this.data;
+    if (["Int", "Bool", "Text", "Decimal", "Date", "DateTime", "Duration"].includes(kind)) return this.data;
     if (["Some", "None", "Ok", "Err"].includes(kind)) return new Opt(kind, inputs[0]);
     if (kind === "Money") return new Money(inputs[0], this.data);
     if (kind === "Not") return !inputs[0];

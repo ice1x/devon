@@ -546,7 +546,7 @@ class Site:
 
     def strict(self, inputs):
         kind = self.kind
-        if kind in ("Int", "Text", "Decimal", "Date", "DateTime", "Duration"):
+        if kind in ("Int", "Bool", "Text", "Decimal", "Date", "DateTime", "Duration"):
             return self.data
         if kind in ("Some", "None", "Ok", "Err"):
             return (kind, *inputs)
